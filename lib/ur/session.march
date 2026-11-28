@@ -78,14 +78,18 @@ mod Ur.Session do
 
   fn begin_day(city : Ur.Sim.City) : SessionDayWork do day_with_traffic(city, S.day_traffic(city)) end
 
-  fn begin_coastal_day(city : Ur.Sim.City, coast : CoastSurvey) : CoastalDay do
+  fn begin_coastal_day(city : Ur.Sim.City, coast : CoastSurvey) : SessionDayWork do
+    begin_day({ city with sea_shoals: coast.shoals, sea_reefs: coast.reefs })
+  end
+
+  fn prepare_coastal_day(city : Ur.Sim.City, coast : CoastSurvey) : CoastalDay do
     if Ur.Ocean.settlement_touched(coast.source, city) do NeedCoastSurvey else
       let forecast = Ur.Sea.forecast(city)
       match List.find(coast.waves, fn waves -> Ur.Sea.matches_forecast(waves, forecast)) do
         None -> NeedCoastalWaves(forecast)
         Some(waves) ->
           let heights = Ur.Sea.forecast_seas(city, forecast, waves)
-          BeginCoastalDay(begin_day({ city with sea_shoals: coast.shoals, sea_reefs: coast.reefs, sea_heights: heights }))
+          BeginCoastalDay(begin_coastal_day({ city with sea_heights: heights }, coast))
       end
     end
   end
@@ -157,7 +161,7 @@ mod Ur.Session do
   -- Settle complete months under the traffic each morning produces.
   pfn advance_with_coast(city : Ur.Sim.City, months : Int, coast : CoastSurvey) : Ur.Sim.City do
     if months <= 0 do city else
-      match begin_coastal_day(city, coast) do
+      match prepare_coastal_day(city, coast) do
         NeedCoastSurvey -> advance_with_coast(city, months, survey_coast(city, Ur.Ocean.simulation_field(city)))
         NeedCoastalWaves(forecast) -> advance_with_coast(city, months, survey_waves(coast, forecast))
         BeginCoastalDay(work) ->

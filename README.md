@@ -34,9 +34,9 @@ to start in a prebuilt town with an overpass and commuters.
 
 The launcher builds this Ur checkout with the adapter in `../strata/browser/ur`.
 It needs Node.js, Python 3, LLVM Clang with `wasm-ld`, and a built March
-browser checkout. The default is `~/code/march-browser` at March revision
-`969f4c7b9` or newer. Build it with `dune build bin/main.exe
-forge/bin/main.exe`. Use `STRATA_UR_MARCH_HOME` and `STRATA_WASM_CLANG` to select
+browser checkout. Use the March revision required by the Strata adapter.
+The default checkout is `~/code/march-browser`. Build it with
+`dune build bin/main.exe forge/bin/main.exe`. Use `STRATA_UR_MARCH_HOME` and `STRATA_WASM_CLANG` to select
 the browser toolchain. Use `--build-only` to generate `.march/browser-preview/site`
 without starting a server, or set `UR_BROWSER_PORT` to change the port.
 
