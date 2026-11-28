@@ -6,6 +6,9 @@ mod Ur.Sea do
 
   -- The sea now: the wind's direction (unit, x and z), its speed over open water in km/h, the open sea's wave height in metres, and whitecaps 0..1.
   type State = { wind_x : Float, wind_z : Float, speed : Float, height : Float, whitecaps : Float }
+  type Coast = { water : NativeIntArr, depths : NativeF32Arr }
+  type Forecast = { sector : Int, wavelength : Float, height : Float }
+  type LocalWaves = { sector : Int, wavelength : Float, exposure : NativeF32Arr, amplitudes : NativeF32Arr }
 
   doc "Wave height in metres of a sea the wind has worked fully, at [speed] km/h over open water, before any storm."
   fn calm_height(speed : Float) : Float do
@@ -85,7 +88,10 @@ mod Ur.Sea do
   doc "How exposed each padded parcel's water is to a wind blowing toward [sector], 0..1, row-major over the map and its ring (Ur.Ocean.padded_cell): the square root of the open water upwind over 5 km, at least 0.15, averaged across the sector; land is 0."
   fn exposure(f : Ur.Ocean.Field, sector : Int) : NativeF32Arr do
     let mask = water_mask(f, NativeArray.make_int(O.ring_cells(), 0), 0)
-    fill(mask, sector_heading(sector), NativeArray.make_f32(O.ring_cells(), 0.0), 0)
+    exposure_from(mask, sector)
+  end
+  pfn exposure_from(water : NativeIntArr, sector : Int) : NativeF32Arr do
+    fill(water, sector_heading(sector), NativeArray.make_f32(O.ring_cells(), 0.0), 0)
   end
 
   doc "The swell's deep-water wavelength in metres for a sea [height] metres high: Pierson-Moskowitz, as Strata's sea state works it out (Vk.set_sea), kept to 6..60 m."
@@ -138,10 +144,17 @@ mod Ur.Sea do
   end
   doc "The swell refracted round the coast and the seawalls (Strata.Waves): 2 m cells over the map and its ring (`swell_depths`), the swell coming toward [heading] (radians) with deep-water [wavelength] metres. Pure: build it on a worker."
   fn swell(f : Ur.Ocean.Field, walls : NativeIntArr, heading : Float, wavelength : Float) : Strata.Waves.Swell do
+    swell_from(swell_depths(f, walls), heading, wavelength)
+  end
+  pfn swell_from(depths : NativeF32Arr, heading : Float, wavelength : Float) : Strata.Waves.Swell do
     let w = O.padded_width() * 4
     let h = O.padded_depth() * 4
     let corner = int_to_float(0 - O.ring()) *. 8.0
-    Strata.Waves.solve(swell_depths(f, walls), w, h, corner, corner, 2.0, Math.cos(heading), Math.sin(heading), wavelength)
+    Strata.Waves.solve(depths, w, h, corner, corner, 2.0, Math.cos(heading), Math.sin(heading), wavelength)
+  end
+
+  fn coast(field : Ur.Ocean.Field, walls : NativeIntArr) : Coast do
+    { water: water_mask(field, NativeArray.make_int(O.ring_cells(), 0), 0), depths: swell_depths(field, walls) }
   end
 
   -- ── Today's sea, as the city counts it ───────────────────────────────────
@@ -149,6 +162,11 @@ mod Ur.Sea do
   fn next_height(c : Ur.Sim.City) : Float do
     let s = state_at(c, S.day_seconds())
     s.height
+  end
+  fn forecast(c : Ur.Sim.City) : Forecast do
+    let sea = day_sea(c, S.absolute_day(c) + 1)
+    let heading = Math.atan2(Math.sin(sea.wind_x), Math.cos(sea.wind_x))
+    { sector: sector(heading), wavelength: wavelength(sea.height), height: sea.height }
   end
   pfn amp_at(swell : Option(Strata.Waves.Swell), px : Int, pz : Int) : Float do
     match swell do
@@ -159,20 +177,41 @@ mod Ur.Sea do
         if a < 0.0 do 0.0 else if a > 2.0 do 2.0 else a end end
     end
   end
-  pfn seas_go(c : Ur.Sim.City, height : Float, exposure : NativeF32Arr, swell : Option(Strata.Waves.Swell), a : NativeIntArr, i : Int) : NativeIntArr do
+  pfn samples_go(swell : Strata.Waves.Swell, a : NativeF32Arr, i : Int) : NativeF32Arr do
+    if i >= S.count() do a else
+      let amp = amp_at(Some(swell), i % S.width(), i / S.width())
+      samples_go(swell, NativeArray.set_f32(a, i, amp), i + 1)
+    end
+  end
+  fn sample_coast(coast : Coast, forecast : Forecast, previous : List(LocalWaves)) : LocalWaves do
+    let swell = swell_from(coast.depths, sector_heading(forecast.sector), forecast.wavelength)
+    let exposure = match List.find(previous, fn waves -> waves.sector == forecast.sector) do
+      Some(waves) -> waves.exposure
+      None -> exposure_from(coast.water, forecast.sector)
+    end
+    { sector: forecast.sector, wavelength: forecast.wavelength, exposure: exposure,
+      amplitudes: samples_go(swell, NativeArray.make_f32(S.count(), 0.0), 0) }
+  end
+  fn matches_forecast(waves : LocalWaves, forecast : Forecast) : Bool do
+    waves.sector == forecast.sector && waves.wavelength == forecast.wavelength
+  end
+  pfn seas_go(c : Ur.Sim.City, height : Float, exposure : NativeF32Arr, amplitude : Int -> Float, a : NativeIntArr, i : Int) : NativeIntArr do
     if i >= S.count() do a else
       let px = i % S.width()
       let pz = i / S.width()
       let cm = if S.get(c.heights, i) > 0 do 0 else
         let e = NativeArray.get_f32(exposure, O.padded_cell(px, pz))
-        float_to_int(height *. e *. amp_at(swell, px, pz) *. 100.0 +. 0.5)
+        float_to_int(height *. e *. amplitude(i) *. 100.0 +. 0.5)
       end
-      seas_go(c, height, exposure, swell, NativeArray.set_int(a, i, cm), i + 1)
+      seas_go(c, height, exposure, amplitude, NativeArray.set_int(a, i, cm), i + 1)
     end
   end
   doc "Today's sea at every map parcel in centimetres (City.sea_heights): the open sea's [height] metres times the parcel's [exposure] (Ur.Sea.exposure) times the refracted swell's amplitude at its centre (1 without one); 0 on land. Pure: it runs with the day roll, on its worker."
   fn daily_seas(c : Ur.Sim.City, height : Float, exposure : NativeF32Arr, swell : Option(Strata.Waves.Swell)) : NativeIntArr do
-    seas_go(c, height, exposure, swell, NativeArray.make_int(S.count(), 0), 0)
+    seas_go(c, height, exposure, fn i -> amp_at(swell, i % S.width(), i / S.width()), NativeArray.make_int(S.count(), 0), 0)
+  end
+  fn forecast_seas(c : Ur.Sim.City, forecast : Forecast, waves : LocalWaves) : NativeIntArr do
+    seas_go(c, forecast.height, waves.exposure, fn i -> NativeArray.get_f32(waves.amplitudes, i), NativeArray.make_int(S.count(), 0), 0)
   end
   doc "The open sea on absolute day [day] as the city counts it (its Sea storms setting), in centimetres."
   fn counted_on(c : Ur.Sim.City, day : Int) : Int do

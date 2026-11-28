@@ -60,8 +60,8 @@ previous browser save available until you save again.
 Finish ongoing evacuations and eruptions on desktop before importing those saves.
 **Advance month** runs Ur's daily simulation through the next monthly settlement
 and yields to the browser between groups of simulation phases.
-Settlement advances fish stocks. Use the fish layer or inspect open water to
-see them.
+Settlement advances fish stocks and applies local wave conditions. Inspect
+open water for the wave height and fish stocks, or view stocks on the fish layer.
 
 Run `./scripts/verify-browser.sh` to build the preview and compare the native
 and WASM command and connected-region results. The default connected-region
