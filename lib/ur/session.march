@@ -41,6 +41,13 @@ mod Ur.Session do
     Ur.Save.decode_session_with_route(text)
   end
 
+  type CoastSurvey = { habitat : NativeIntArr, shoals : NativeIntArr, reefs : NativeIntArr }
+
+  fn survey_coast(city : Ur.Sim.City, field : Ur.Ocean.Field) : CoastSurvey do
+    let (shoals, reefs) = Ur.Ocean.shoals(field)
+    { habitat: Ur.Fish.habitat(city, field), shoals: shoals, reefs: reefs }
+  end
+
   -- Each phase only retains the inputs still needed. The browser can return
   -- to its collector between phases; native callers can run them directly.
   type SessionDayWork = PrepareCalendar(Ur.Clock.DayStart, Ur.Sim.City, NativeIntArr)
@@ -56,6 +63,10 @@ mod Ur.Session do
   end
 
   fn begin_day(city : Ur.Sim.City) : SessionDayWork do day_with_traffic(city, S.day_traffic(city)) end
+
+  fn begin_coastal_day(city : Ur.Sim.City, coast : CoastSurvey) : SessionDayWork do
+    begin_day({ city with sea_shoals: coast.shoals, sea_reefs: coast.reefs })
+  end
 
   fn step_day(work : SessionDayWork, parcel_batch : Int, live : Bool, before_close : (Ur.Sim.City) -> Ur.Sim.City) : SessionDayProgress do
     match work do
@@ -88,17 +99,17 @@ mod Ur.Session do
   end
 
   -- Settle complete months under the traffic each morning produces.
-  pfn advance_with_fish(city : Ur.Sim.City, months : Int, habitat : NativeIntArr) : Ur.Sim.City do
+  pfn advance_with_coast(city : Ur.Sim.City, months : Int, coast : CoastSurvey) : Ur.Sim.City do
     if months <= 0 do city else
-      let day = run_day(begin_day(city), false, fn next -> Ur.Fish.day(next, habitat))
-      advance_with_fish(day.city, months - (day.city.month - city.month), habitat)
+      let day = run_day(begin_coastal_day(city, coast), false, fn next -> Ur.Fish.day(next, coast.habitat))
+      advance_with_coast(day.city, months - (day.city.month - city.month), coast)
     end
   end
 
   fn advance(city : Ur.Sim.City, months : Int) : Ur.Sim.City do
     if months <= 0 do city else
-      let habitat = Ur.Fish.habitat(city, Ur.Ocean.simulation_field(city))
-      advance_with_fish(city, months, habitat)
+      let coast = survey_coast(city, Ur.Ocean.simulation_field(city))
+      advance_with_coast(city, months, coast)
     end
   end
 end
