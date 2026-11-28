@@ -78,8 +78,12 @@ mod Ur.Sand do
     end
   end
 
-  doc "City [c] once its storm has moved the sand: the storm's peak sea refracted from its sector over sea floor [f], `Strata.Seabed.rework` one step a storm day (at most 6) over the city's own floor as it stands (built afresh, so an edit [f] has not caught up with is kept), the changes kept against the floor without storms, the ferries' shoals measured again, and a notice. Pure: it runs on the day roll's worker."
-  fn storm(c : Ur.Sim.City, f : Ur.Ocean.Field) : Ur.Sim.City do
+  type StormWork = ShiftSand(Ur.Sim.City, Strata.Seabed.Features, Strata.Waves.Swell)
+    | RecordSand(Ur.Sim.City, Strata.Seabed.Features, Strata.Seabed.Features)
+    | MeasureSand(Ur.Sim.City, Ur.Sim.City)
+  type StormProgress = ContinueStorm(StormWork) | CompletedStorm(Ur.Sim.City, Ur.Ocean.Field)
+
+  fn begin_storm(c : Ur.Sim.City, f : Ur.Ocean.Field) : StormWork do
     let height = int_to_float(c.sand_peak) /. 100.0
     let heading = Ur.Sea.sector_heading(c.sand_sector)
     let w = O.padded_width() * 4
@@ -87,18 +91,51 @@ mod Ur.Sand do
     let corner = int_to_float(0 - O.ring()) *. 8.0
     let sw = Strata.Waves.solve_sea(Ur.Sea.swell_depths(f, c.seawalls), w, h, corner, corner, 2.0, Math.cos(heading), Math.sin(heading), Ur.Sea.wavelength(height), height)
     -- the city's own floor, not [f], which may be from before its latest edit
-    let own = O.field(c)
+    let own = O.simulation_field(c)
     let now = { floor: { depth: own.floor, w: O.cells_wide(), h: O.cells_deep() }, kind: own.kind }
-    let steps = S.clamp(c.sea_run, 1, 6)
-    let after = Strata.Seabed.rework(now, sw, height, steps, 1.0, 0.25, corner, corner, 24, 4)
+    ShiftSand(c, now, sw)
+  end
+
+  pfn record_storm(c : Ur.Sim.City, now : Strata.Seabed.Features, after : Strata.Seabed.Features) : Ur.Sim.City do
     let base = O.unsanded(c)
     let changes = diff_go(base, after, O.cells_wide() * O.cells_deep() - 1, Nil)
     let marks = marks_go(diff_go(now, after, O.cells_wide() * O.cells_deep() - 1, Nil), NativeArray.make_int(S.count(), 0))
-    let moved = { c with sand_changes: to_array(changes, NativeArray.make_int(List.length(changes), 0), 0), sand_day: S.absolute_day(c) + 1, sand_marks: marks }
-    let moved = O.with_shoals(moved, O.field(moved))
-    let side = side_go(marks, 0, 0, 0, 0)
+    { c with sand_changes: to_array(changes, NativeArray.make_int(List.length(changes), 0), 0), sand_day: S.absolute_day(c) + 1, sand_marks: marks }
+  end
+
+  pfn finish_storm(c : Ur.Sim.City, moved : Ur.Sim.City, f : Ur.Ocean.Field) : Ur.Sim.City do
+    let moved = O.with_shoals(moved, f)
+    let side = side_go(moved.sand_marks, 0, 0, 0, 0)
     if side == "" do moved
     else { moved with message: "The storm moved the sand: new shallows off the " ++ side ++ " coast" ++ crossings_go(c, moved, 0) ++ "." } end
+  end
+
+  fn step_storm(work : StormWork) : StormProgress do
+    match work do
+      ShiftSand(city, before, swell) ->
+        let height = int_to_float(city.sand_peak) /. 100.0
+        let corner = int_to_float(0 - O.ring()) *. 8.0
+        let steps = S.clamp(city.sea_run, 1, 6)
+        let after = Strata.Seabed.rework(before, swell, height, steps, 1.0, 0.25, corner, corner, 24, 4)
+        ContinueStorm(RecordSand(city, before, after))
+      RecordSand(city, before, after) ->
+        ContinueStorm(MeasureSand(city, record_storm(city, before, after)))
+      MeasureSand(before, moved) ->
+        let field = O.simulation_field(moved)
+        CompletedStorm(finish_storm(before, moved, field), field)
+    end
+  end
+
+  pfn run_storm(work : StormWork) : Ur.Sim.City do
+    match step_storm(work) do
+      ContinueStorm(next) -> run_storm(next)
+      CompletedStorm(city, _) -> city
+    end
+  end
+
+  doc "City [c] once the storm moves the sand, with water depth and ferry crossings updated."
+  fn storm(c : Ur.Sim.City, f : Ur.Ocean.Field) : Ur.Sim.City do
+    run_storm(begin_storm(c, f))
   end
 
   pfn count_go(c : Ur.Sim.City, day : Int, last : Int, run : Int, storms : Int, cm_needed : Int, days_needed : Int) : Int do
