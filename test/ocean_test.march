@@ -145,6 +145,12 @@ mod OceanTest do
     Test.assert_true(O.depth(rf, dx, dz) <= 4 && O.depth(rf, dx, dz) >= 1, "a reef's top is 4 voxels down at most, still water")
     Test.assert_true(Option.is_some(O.rebuild(f, c, dredged)), "dredging rebuilds the ocean")
     Test.assert_true(O.parcel_changed(f, df, O.padded_cell(deep_lot % S.width(), deep_lot / S.width())), "and redraws the dredged parcel")
+    let district = Ur.Scenario.connected_region()
+    let shoreline = S.index(23, 15)
+    let built = { district with buildings: NativeArray.set_int(district.buildings, shoreline, 1) }
+    let taller = { built with buildings: NativeArray.set_int(built.buildings, shoreline, 2) }
+    Test.assert_true(O.settlement_touched(district, built), "development dries part of a low shoreline without a height edit")
+    Test.assert_true(!O.settlement_touched(built, taller), "adding floors to an existing building keeps the shoreline")
     Authority.must(println("Ocean checks passed"))
   end
 end

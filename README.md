@@ -34,9 +34,9 @@ to start in a prebuilt town with an overpass and commuters.
 
 The launcher builds this Ur checkout with the adapter in `../strata/browser/ur`.
 It needs Node.js, Python 3, LLVM Clang with `wasm-ld`, and a built March
-browser checkout. The default is `~/code/march-browser` at March revision
-`969f4c7b9` or newer. Build it with `dune build bin/main.exe
-forge/bin/main.exe`. Use `STRATA_UR_MARCH_HOME` and `STRATA_WASM_CLANG` to select
+browser checkout. Use the March revision required by the Strata adapter.
+The default checkout is `~/code/march-browser`. Build it with
+`dune build bin/main.exe forge/bin/main.exe`. Use `STRATA_UR_MARCH_HOME` and `STRATA_WASM_CLANG` to select
 the browser toolchain. Use `--build-only` to generate `.march/browser-preview/site`
 without starting a server, or set `UR_BROWSER_PORT` to change the port.
 
@@ -60,8 +60,10 @@ previous browser save available until you save again.
 Finish ongoing evacuations and eruptions on desktop before importing those saves.
 **Advance month** runs Ur's daily simulation through the next monthly settlement
 and yields to the browser between groups of simulation phases.
-Settlement advances fish stocks. Use the fish layer or inspect open water to
-see them.
+Settlement advances fish stocks and applies local wave conditions. Inspect
+open water for the wave height and fish stocks, or view stocks on the fish layer.
+When a sustained coastal storm passes, the seabed changes the shoals and
+the following days' fishing grounds and waves.
 
 Run `./scripts/verify-browser.sh` to build the preview and compare the native
 and WASM command and connected-region results. The default connected-region

@@ -27,6 +27,13 @@ mod SandTest do
     if i >= NativeArray.length_int(a) do NativeArray.length_int(a) == NativeArray.length_int(b) else if NativeArray.get_int(a, i) != NativeArray.get_int(b, i) do false else arrays_same(a, b, i + 1) end end
   end
 
+  pfn close_coastal_day(work : Ur.Session.SessionDayWork, coast : Ur.Session.CoastSurvey) : Ur.Sim.City do
+    match Ur.Session.step_coastal_day(work, 64, coast) do
+      ContinueDay(next) -> close_coastal_day(next, coast)
+      CompletedDay(day) -> day.city
+    end
+  end
+
   fn main(_cap : Cap(IO)) : Unit do
     let c = S.unclaimed_seeded(7)
     -- four days of 3 m seas make a shaping storm, which moves the sand on the first calm day
@@ -55,6 +62,21 @@ mod SandTest do
     end
     -- and the ocean knows to rebuild
     Test.assert_true(O.seabed_touched(c, after), "a storm that moved sand changes the floor")
+
+    -- Construction can flatten part of the shore before the storm closes.
+    let district = Ur.Scenario.connected_region()
+    let coast_field = O.simulation_field(district)
+    let survey = Ur.Session.survey_coast(district, coast_field)
+    let shoreline = S.index(23, 15)
+    let changed = { district with buildings: NativeArray.set_int(district.buildings, shoreline, 1),
+      sea_run: 4, sand_peak: 450, sand_sector: 3 }
+    Test.assert_true(O.settlement_touched(district, changed), "development changes the closing day's coast")
+    let desktop = Ur.Sand.day(Ur.Fish.day(changed, survey.habitat), coast_field)
+    let closing = Ur.Session.CloseCalendar(Ur.Clock.day_start(district), changed, S.day_traffic(district))
+    let phased = close_coastal_day(closing, survey)
+    Test.assert_true(NativeArray.length_int(desktop.sand_changes) > 0, "the closing day shapes the shore")
+    Test.assert_true(arrays_same(desktop.sand_changes, phased.sand_changes, 0), "the phased storm refracts over the morning coast and moves the updated floor")
+    Test.assert_true(arrays_same(desktop.sea_shoals, phased.sea_shoals, 0), "terrain changes produce the same shoals")
     Authority.must(println("Sand checks passed"))
   end
 end
