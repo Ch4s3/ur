@@ -1,0 +1,104 @@
+-- The host-independent lifecycle. A city is the session state. Hosts own
+-- input, rendering, and storage, and keep earlier cities for undo.
+mod Ur.Session do
+  alias Ur.Sim as S
+  alias Ur.Clock as Clock
+
+  type CitySnapshot = { width : Int, depth : Int, heights : NativeIntArr, roads : NativeIntArr, zones : NativeIntArr,
+    buildings : NativeIntArr, harbour : Int, month : Int, cash : Int, clock_ms : Int }
+
+  fn new() : Ur.Sim.City do S.unclaimed() end
+  fn new_seeded(seed : Int, setup : NativeIntArr) : Ur.Sim.City do S.unclaimed_setup(seed, setup) end
+
+  fn apply(city : Ur.Sim.City, command : Ur.Command.CityCommand) : Option(Ur.Command.CommandReceipt) do
+    Ur.Command.apply(city, command)
+  end
+
+  fn snapshot(city : Ur.Sim.City) : CitySnapshot do
+    { width: S.width(), depth: S.depth(), heights: city.heights, roads: city.roads, zones: city.zones,
+      buildings: city.buildings, harbour: city.harbour, month: city.month, cash: city.cash, clock_ms: city.clock_ms }
+  end
+
+  fn clock_seconds(city : Ur.Sim.City) : Float do int_to_float(city.clock_ms) /. 1000.0 end
+
+  fn starter_guide(step : Int, wait_instruction : String) : (String, String, String) do
+    match step do
+      1 -> ("Choose a harbour", "Click a cyan parcel on a low shoreline.", "The harbour opens trade and starts your utility networks.")
+      2 -> ("Build your first street", "Roads / Streets / Local street", "Drag inland from the harbour to give buildings frontage.")
+      3 -> ("Connect a power source", "Utilities / Power / Solar array", "Use Lay power line to connect it to the harbour.")
+      4 -> ("Secure fresh water", "Utilities / Water / Rain collector or Freshwater well", "Lay pipe to connect it. Collectors fill after rainfall.")
+      5 -> ("Set up sewage", "Utilities / Water / Ocean outfall", "Pipe it to the shore. A trade school unlocks water recycling.")
+      6 -> ("Zone your first blocks", "Zoning / Land use / Housing zone and Employment zone", "Zone beside the street, within reach of pipes and power.")
+      _ -> ("Wait for construction", wait_instruction, "Check a parcel for any remaining service or demand limits.")
+    end
+  end
+
+  fn save(session : Ur.Save.Session, route : Option(List(Ur.Volcano.LavaRun))) : String do
+    Ur.Save.encode_session_with_route(session, route)
+  end
+
+  fn load(text : String) : Result((Ur.Save.Session, Option(List(Ur.Volcano.LavaRun))), String) do
+    Ur.Save.decode_session_with_route(text)
+  end
+
+  -- Each phase only retains the inputs still needed. The browser can return
+  -- to its collector between phases; native callers can run them directly.
+  type SessionDayWork = PrepareCalendar(Ur.Clock.DayStart, Ur.Sim.City, NativeIntArr)
+    | SettleCalendar(Ur.Clock.DayStart, Ur.Sim.City, NativeIntArr)
+    | SampleEnergy(Ur.Clock.DayStart, Ur.Sim.MonthBudgetWork, NativeIntArr)
+    | DevelopParcels(Ur.Clock.DayStart, Ur.Sim.MonthSettlement, NativeIntArr)
+    | CloseCalendar(Ur.Clock.DayStart, Ur.Sim.City, NativeIntArr)
+    | ReportCalendar(Int, Ur.Sim.City)
+  type SessionDayProgress = ContinueDay(SessionDayWork) | CompletedDay(Ur.Clock.Day)
+
+  pfn day_with_traffic(city : Ur.Sim.City, traffic : NativeIntArr) : SessionDayWork do
+    PrepareCalendar(Clock.day_start(city), city, traffic)
+  end
+
+  fn begin_day(city : Ur.Sim.City) : SessionDayWork do day_with_traffic(city, S.day_traffic(city)) end
+
+  fn step_day(work : SessionDayWork, parcel_batch : Int, live : Bool, before_close : (Ur.Sim.City) -> Ur.Sim.City) : SessionDayProgress do
+    match work do
+      PrepareCalendar(start, city, traffic) ->
+        ContinueDay(SettleCalendar(start, S.prepare_calendar_day(city, traffic), traffic))
+      SettleCalendar(start, city, traffic) ->
+        if S.calendar_month_due(city) do ContinueDay(SampleEnergy(start, S.begin_month_budget(city), traffic))
+        else ContinueDay(CloseCalendar(start, S.finish_regular_day(city), traffic)) end
+      SampleEnergy(start, budget, traffic) ->
+        if S.month_energy_done(budget) do ContinueDay(DevelopParcels(start, S.finish_month_budget(budget), traffic))
+        else ContinueDay(SampleEnergy(start, S.sample_month_energy(budget), traffic)) end
+      DevelopParcels(start, settlement, traffic) ->
+        if S.month_projects_done(settlement) do ContinueDay(CloseCalendar(start, S.finish_month_settlement(settlement), traffic))
+        else ContinueDay(DevelopParcels(start, S.advance_month_projects(settlement, S.clamp(parcel_batch, 1, S.count())), traffic)) end
+      CloseCalendar(start, city, traffic) ->
+        ContinueDay(ReportCalendar(start.month, Clock.prepare_close(start, before_close(city), traffic)))
+      ReportCalendar(month, city) -> CompletedDay(Clock.finish_close(month, city, live))
+    end
+  end
+
+  pfn run_day(work : SessionDayWork, live : Bool, before_close : (Ur.Sim.City) -> Ur.Sim.City) : Ur.Clock.Day do
+    match step_day(work, S.count(), live, before_close) do
+      ContinueDay(next) -> run_day(next, live, before_close)
+      CompletedDay(day) -> day
+    end
+  end
+
+  fn advance_day(city : Ur.Sim.City, traffic : NativeIntArr, live : Bool, before_close : (Ur.Sim.City) -> Ur.Sim.City) : Ur.Clock.Day do
+    run_day(day_with_traffic(city, traffic), live, before_close)
+  end
+
+  -- Settle complete months under the traffic each morning produces.
+  pfn advance_with_fish(city : Ur.Sim.City, months : Int, habitat : NativeIntArr) : Ur.Sim.City do
+    if months <= 0 do city else
+      let day = run_day(begin_day(city), false, fn next -> Ur.Fish.day(next, habitat))
+      advance_with_fish(day.city, months - (day.city.month - city.month), habitat)
+    end
+  end
+
+  fn advance(city : Ur.Sim.City, months : Int) : Ur.Sim.City do
+    if months <= 0 do city else
+      let habitat = Ur.Fish.habitat(city, Ur.Ocean.simulation_field(city))
+      advance_with_fish(city, months, habitat)
+    end
+  end
+end

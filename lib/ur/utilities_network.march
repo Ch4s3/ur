@@ -3,13 +3,16 @@
 -- reroute earlier deliveries without withdrawing service from a customer.
 mod Ur.UtilitiesNetwork do
   type Network = { width : Int, size : Int, capacity : NativeIntArr, source : NativeIntArr, flow : NativeIntArr }
-  type Search = { next : NativeIntArr, queue : NativeIntArr, tail : Int, origin : Int }
+  type Search = { next : NativeIntArr, queue : NativeIntArr, tail : Int }
 
   fn new(width : Int, size : Int, capacity : NativeIntArr) : Network do
     { width: width, size: size, capacity: capacity, source: NativeArray.make_int(size, 0), flow: NativeArray.make_int(size * 5, 0) }
   end
+  pfn capacity_at(size : Int, capacities : NativeIntArr, lot : Int) : Int do
+    if lot < 0 || lot >= size do 0 else NativeArray.get_int(capacities, lot) end
+  end
   fn capacity(n : Network, lot : Int) : Int do
-    if lot < 0 || lot >= n.size do 0 else NativeArray.get_int(n.capacity, lot) end
+    capacity_at(n.size, n.capacity, lot)
   end
   fn used(n : Network, lot : Int) : Int do NativeArray.get_int(n.flow, lot * 5 + 4) end
   fn remaining(n : Network, lot : Int) : Int do NativeArray.get_int(n.source, lot) end
@@ -28,23 +31,15 @@ mod Ur.UtilitiesNetwork do
     let flow = n.flow
     { width: width, size: size, capacity: capacity, source: NativeArray.set_int(source, lot, v), flow: flow }
   end
-  pfn add_flow(n : Network, index : Int, change : Int) : Network do
-    let width = n.width
-    let size = n.size
-    let capacity = n.capacity
-    let source = n.source
-    let flow = n.flow
-    let was = NativeArray.get_int(flow, index)
-    { width: width, size: size, capacity: capacity, source: source, flow: NativeArray.set_int(flow, index, was + change) }
-  end
-  fn peer(n : Network, lot : Int, arm : Int) : Int do
+  pfn neighbour(width : Int, size : Int, lot : Int, arm : Int) : Int do
     match arm do
-      0 -> if lot % n.width == 0 do -1 else lot - 1 end
-      1 -> if lot % n.width == n.width - 1 do -1 else lot + 1 end
-      2 -> if lot < n.width do -1 else lot - n.width end
-      _ -> if lot + n.width >= n.size do -1 else lot + n.width end
+      0 -> if lot % width == 0 do -1 else lot - 1 end
+      1 -> if lot % width == width - 1 do -1 else lot + 1 end
+      2 -> if lot < width do -1 else lot - width end
+      _ -> if lot + width >= size do -1 else lot + width end
     end
   end
+  fn peer(n : Network, lot : Int, arm : Int) : Int do neighbour(n.width, n.size, lot, arm) end
   pfn opposite_arm(arm : Int) : Int do if arm % 2 == 0 do arm + 1 else arm - 1 end end
   doc "Net flow from this segment toward its neighbour on the given arm."
   fn arm_flow(n : Network, lot : Int, arm : Int) : Int do
@@ -55,8 +50,8 @@ mod Ur.UtilitiesNetwork do
       end
     end
   end
-  pfn direction(n : Network, from : Int, to : Int) : Int do
-    if from / n.width == to / n.width do (if to < from do 0 else 1 end)
+  pfn direction(width : Int, from : Int, to : Int) : Int do
+    if from / width == to / width do (if to < from do 0 else 1 end)
     else if to < from do 2 else 3 end end
   end
   fn tap(n : Network, lot : Int, arm : Int) : Int do
@@ -67,83 +62,107 @@ mod Ur.UtilitiesNetwork do
       if capacity(n, beside) > 0 do beside else tap(n, lot, arm + 1) end
     end end end
   end
-  pfn edge(n : Network, from : Int, to : Int, units : Int) : (Int, Int) do
+  pfn edge(width : Int, from : Int, to : Int, units : Int) : (Int, Int) do
     let a = from / 2
     let b = to / 2
     if a == b do (a * 5 + 4, if from % 2 == 0 do units else 0 - units end)
-    else if from % 2 == 1 do (a * 5 + direction(n, a, b), units)
-    else (b * 5 + direction(n, b, a), 0 - units) end end
+    else if from % 2 == 1 do (a * 5 + direction(width, a, b), units)
+    else (b * 5 + direction(width, b, a), 0 - units) end end
   end
   pfn push(s : Search, from : Int, to : Int) : Search do
     let next = s.next
     let queue = s.queue
     let tail = s.tail
-    let origin = s.origin
-    if NativeArray.get_int(next, from) >= 0 do { next: next, queue: queue, tail: tail, origin: origin } else
-      { next: NativeArray.set_int(next, from, to), queue: NativeArray.set_int(queue, tail, from), tail: tail + 1, origin: origin }
+    if NativeArray.get_int(next, from) >= 0 do { next: next, queue: queue, tail: tail } else
+      { next: NativeArray.set_int(next, from, to), queue: NativeArray.set_int(queue, tail, from), tail: tail + 1 }
     end
   end
-  pfn incoming(n : Network, s : Search, node : Int, arm : Int) : Search do
-    if arm == 4 do s else
-      let lot = node / 2
-      let j = peer(n, lot, arm)
-      let s = if capacity(n, j) > 0 do
-        if node % 2 == 0 do push(s, 2 * j + 1, node)
-        else if NativeArray.get_int(n.flow, lot * 5 + arm) > 0 do push(s, 2 * j, node) else s end end
-      else s end
-      incoming(n, s, node, arm + 1)
+  pfn predecessor(width : Int, size : Int, capacities : NativeIntArr, flow : NativeIntArr, node : Int, arm : Int) : Int do
+    let lot = node / 2
+    let inlet = node % 2 == 0
+    if arm < 0 do
+      let used = NativeArray.get_int(flow, lot * 5 + 4)
+      if inlet do (if used > 0 do node + 1 else -1 end)
+      else if capacity_at(size, capacities, lot) > used do node - 1 else -1 end end
+    else
+      let j = neighbour(width, size, lot, arm)
+      if capacity_at(size, capacities, j) <= 0 do -1
+      else if inlet do 2 * j + 1
+      else if NativeArray.get_int(flow, lot * 5 + arm) > 0 do 2 * j else -1 end end end
     end
   end
-  pfn search(n : Network, s : Search, head : Int) : Search do
-    if head == s.tail do s else
-      let node = NativeArray.get_int(s.queue, head)
-      let lot = node / 2
-      let inlet = node % 2 == 0
-      if inlet && remaining(n, lot) > 0 do { s with origin: node } else
-        let internal = if inlet do used(n, lot) else capacity(n, lot) - used(n, lot) end
-        let s = if internal > 0 do push(s, if inlet do node + 1 else node - 1 end, node) else s end
-        search(n, incoming(n, s, node, 0), head + 1)
+  -- The queue and predecessor arrays stay as separate owners through the
+  -- flood. Each node visits its internal edge before its four neighbour arms.
+  pfn search(width : Int, size : Int, capacities : NativeIntArr, source : NativeIntArr, flow : NativeIntArr,
+    next : NativeIntArr, queue : NativeIntArr, head : Int, tail : Int, arm : Int) : (NativeIntArr, NativeIntArr, Int, Int) do
+    if head == tail do (next, queue, tail, -1)
+    else if arm == 4 do search(width, size, capacities, source, flow, next, queue, head + 1, tail, -1) else
+      let node = NativeArray.get_int(queue, head)
+      if arm < 0 && node % 2 == 0 && NativeArray.get_int(source, node / 2) > 0 do (next, queue, tail, node) else
+        let from = predecessor(width, size, capacities, flow, node, arm)
+        if from < 0 || NativeArray.get_int(next, from) >= 0 do
+          search(width, size, capacities, source, flow, next, queue, head, tail, arm + 1)
+        else
+          let next = NativeArray.set_int(next, from, node)
+          let queue = NativeArray.set_int(queue, tail, from)
+          search(width, size, capacities, source, flow, next, queue, head, tail + 1, arm + 1)
+        end
       end
-    end
+    end end
   end
-  pfn search_for(n : Network, target : Int) : Search do
-    let start = { next: NativeArray.set_int(NativeArray.make_int(n.size * 2, -1), target, target),
-      queue: NativeArray.set_int(NativeArray.make_int(n.size * 2, 0), 0, target), tail: 1, origin: -1 }
-    search(n, start, 0)
+  pfn search_for(width : Int, size : Int, capacities : NativeIntArr, source : NativeIntArr, flow : NativeIntArr, target : Int) : (NativeIntArr, NativeIntArr, Int, Int) do
+    let next = NativeArray.set_int(NativeArray.make_int(size * 2, -1), target, target)
+    let queue = NativeArray.set_int(NativeArray.make_int(size * 2, 0), 0, target)
+    search(width, size, capacities, source, flow, next, queue, 0, 1, -1)
   end
-  pfn path_room(n : Network, next : NativeIntArr, from : Int, target : Int, amount : Int) : Int do
+  pfn path_room(width : Int, capacities : NativeIntArr, flows : NativeIntArr, next : NativeIntArr, from : Int, target : Int, amount : Int) : Int do
     if from == target do amount else
       let to = NativeArray.get_int(next, from)
-      let (index, direction) = edge(n, from, to, 1)
-      let flow = NativeArray.get_int(n.flow, index)
+      let (index, direction) = edge(width, from, to, 1)
+      let flow = NativeArray.get_int(flows, index)
       let room = if direction < 0 do flow else
-        if from / 2 == to / 2 do capacity(n, from / 2) - flow else amount end end
-      path_room(n, next, to, target, if room < amount do room else amount end)
+        if from / 2 == to / 2 do NativeArray.get_int(capacities, from / 2) - flow else amount end end
+      path_room(width, capacities, flows, next, to, target, if room < amount do room else amount end)
     end
   end
-  pfn transfer(n : Network, next : NativeIntArr, from : Int, target : Int, units : Int) : Network do
-    if from == target do n else
+  pfn transfer(width : Int, flow : NativeIntArr, next : NativeIntArr, from : Int, target : Int, units : Int) : NativeIntArr do
+    if from == target do flow else
       let to = NativeArray.get_int(next, from)
-      let (index, change) = edge(n, from, to, units)
-      transfer(add_flow(n, index, change), next, to, target, units)
+      let (index, change) = edge(width, from, to, units)
+      let was = NativeArray.get_int(flow, index)
+      transfer(width, NativeArray.set_int(flow, index, was + change), next, to, target, units)
     end
   end
-  pfn draw_to(n : Network, target : Int, units : Int, delivered : Int) : (Network, Int) do
-    if delivered == units do (n, delivered) else
-      let route = search_for(n, target)
-      if route.origin < 0 do (n, delivered) else
-        let lot = route.origin / 2
-        let supply = remaining(n, lot)
+  pfn draw_to(width : Int, size : Int, capacities : NativeIntArr, source : NativeIntArr, flow : NativeIntArr,
+    target : Int, units : Int, delivered : Int, keep_flow : Bool) : (Network, Int) do
+    if delivered == units do ({ width: width, size: size, capacity: capacities, source: source, flow: flow }, delivered) else
+      let (next, _, _, origin) = search_for(width, size, capacities, source, flow, target)
+      if origin < 0 do ({ width: width, size: size, capacity: capacities, source: source, flow: flow }, delivered) else
+        let lot = origin / 2
+        let supply = NativeArray.get_int(source, lot)
         let request = units - delivered
-        let amount = path_room(n, route.next, route.origin, target, if supply < request do supply else request end)
-        let n = set_source(n, lot, supply - amount)
-        draw_to(transfer(n, route.next, route.origin, target, amount), target, units, delivered + amount)
+        let amount = path_room(width, capacities, flow, next, origin, target, if supply < request do supply else request end)
+        if !keep_flow && amount == request do
+          ({ width: width, size: size, capacity: capacities, source: source, flow: flow }, units)
+        else
+          let source = NativeArray.set_int(source, lot, supply - amount)
+          let flow = transfer(width, flow, next, origin, target, amount)
+          draw_to(width, size, capacities, source, flow, target, units, delivered + amount, keep_flow)
+        end
       end
     end
   end
   fn draw(n : Network, lot : Int, units : Int) : (Network, Int) do
     let site = tap(n, lot, 0)
-    if site < 0 || units <= 0 do (n, 0) else draw_to(n, site * 2 + 1, units, 0) end
+    if site < 0 || units <= 0 do (n, 0) else draw_to(n.width, n.size, n.capacity, n.source, n.flow, site * 2 + 1, units, 0, true) end
+  end
+  doc "Report the amount a draw could deliver without committing the final transfer."
+  fn drawable(n : Network, lot : Int, units : Int) : Int do
+    let site = tap(n, lot, 0)
+    if site < 0 || units <= 0 do 0 else
+      let (_, delivered) = draw_to(n.width, n.size, n.capacity, n.source, n.flow, site * 2 + 1, units, 0, false)
+      delivered
+    end
   end
   pfn outgoing(n : Network, s : Search, node : Int, arm : Int) : Search do
     if arm == 4 do s else
@@ -172,12 +191,12 @@ mod Ur.UtilitiesNetwork do
       seed_inlets(n, s, lot + 1)
     end
   end
-  pfn binding_edge(n : Network, supply : NativeIntArr, route : Search, head : Int) : Int do
-    if head == route.tail do -1 else
-      let node = NativeArray.get_int(route.queue, head)
+  pfn binding_edge(n : Network, supply : NativeIntArr, queue : NativeIntArr, tail : Int, head : Int) : Int do
+    if head == tail do -1 else
+      let node = NativeArray.get_int(queue, head)
       if node % 2 == 1 && capacity(n, node / 2) == used(n, node / 2) &&
         NativeArray.get_int(supply, node - 1) >= 0 do node / 2
-      else binding_edge(n, supply, route, head + 1) end
+      else binding_edge(n, supply, queue, tail, head + 1) end
     end
   end
   -- A saturated inlet-to-outlet edge can be the sole constraint only if its
@@ -185,34 +204,43 @@ mod Ur.UtilitiesNetwork do
   doc "Find the nearest full segment whose added capacity alone would permit another unit at this tap."
   fn binding_segment(n : Network, tap : Int) : Int do
     if capacity(n, tap) == 0 do -1 else
-      let route = search_for(n, tap * 2 + 1)
-      if route.origin >= 0 do -1 else
+      let (_, queue, tail, origin) = search_for(n.width, n.size, n.capacity, n.source, n.flow, tap * 2 + 1)
+      if origin >= 0 do -1 else
         let start = { next: NativeArray.make_int(n.size * 2, -1),
-          queue: NativeArray.make_int(n.size * 2, 0), tail: 0, origin: -1 }
+          queue: NativeArray.make_int(n.size * 2, 0), tail: 0 }
         let supplied = reach_outward(n, seed_inlets(n, start, 0), 0)
-        binding_edge(n, supplied, route, 0)
+        binding_edge(n, supplied, queue, tail, 0)
       end
     end
   end
   -- Reachability ignores capacity usage. It distinguishes a local restriction
   -- from a parcel that has no path to an installed source at all.
-  pfn reach_edges(n : Network, s : Search, lot : Int, arm : Int) : Search do
-    if arm == 4 do s else
-      let j = peer(n, lot, arm)
-      let s = if capacity(n, j) > 0 do push(s, j, lot) else s end
-      reach_edges(n, s, lot, arm + 1)
-    end
+  pfn reach_from(width : Int, size : Int, capacities : NativeIntArr, next : NativeIntArr, queue : NativeIntArr,
+    head : Int, tail : Int, arm : Int) : NativeIntArr do
+    if head == tail do next
+    else if arm == 4 do reach_from(width, size, capacities, next, queue, head + 1, tail, 0) else
+      let lot = NativeArray.get_int(queue, head)
+      let j = neighbour(width, size, lot, arm)
+      if capacity_at(size, capacities, j) <= 0 || NativeArray.get_int(next, j) >= 0 do
+        reach_from(width, size, capacities, next, queue, head, tail, arm + 1)
+      else
+        let next = NativeArray.set_int(next, j, lot)
+        let queue = NativeArray.set_int(queue, tail, j)
+        reach_from(width, size, capacities, next, queue, head, tail + 1, arm + 1)
+      end
+    end end
   end
-  pfn reach_from(n : Network, s : Search, head : Int) : NativeIntArr do
-    if head == s.tail do s.next else reach_from(n, reach_edges(n, s, NativeArray.get_int(s.queue, head), 0), head + 1) end
-  end
-  pfn seed(n : Network, s : Search, lot : Int) : Search do
-    if lot == n.size do s else
-      let s = if remaining(n, lot) > 0 do push(s, lot, lot) else s end
-      seed(n, s, lot + 1)
-    end
+  pfn seed_connections(width : Int, size : Int, capacities : NativeIntArr, source : NativeIntArr,
+    next : NativeIntArr, queue : NativeIntArr, tail : Int, lot : Int) : NativeIntArr do
+    if lot == size do reach_from(width, size, capacities, next, queue, 0, tail, 0)
+    else if NativeArray.get_int(source, lot) <= 0 do seed_connections(width, size, capacities, source, next, queue, tail, lot + 1) else
+      let next = NativeArray.set_int(next, lot, lot)
+      let queue = NativeArray.set_int(queue, tail, lot)
+      seed_connections(width, size, capacities, source, next, queue, tail + 1, lot + 1)
+    end end
   end
   fn connected(n : Network) : NativeIntArr do
-    reach_from(n, seed(n, { next: NativeArray.make_int(n.size, -1), queue: NativeArray.make_int(n.size, 0), tail: 0, origin: -1 }, 0), 0)
+    let size = n.size
+    seed_connections(n.width, size, n.capacity, n.source, NativeArray.make_int(size, -1), NativeArray.make_int(size, 0), 0, 0)
   end
 end

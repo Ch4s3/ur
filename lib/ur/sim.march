@@ -2516,10 +2516,9 @@ mod Ur.Sim do
     let dock = get(c.canal_docks, lot)
     get(c.ferries, lot) > 0 && (dock == 2 || (c.founding_map && dock == 0))
   end
-  pfn visit(c : City, network : Int, dist : NativeIntArr, queue : NativeIntArr, tail : Int, i : Int, d : Int) : (NativeIntArr, NativeIntArr, Int) do
-    if d >= 4 do (dist, queue, tail)
-    else
-      let j = neighbour(i, d)
+  pfn access_neighbour(c : City, network : Int, i : Int, arm : Int) : Int do
+    let j = neighbour(i, arm)
+    if !valid(j) do -1 else
       let accessible = if network == 1 do get(c.pipes, j) > 0
         else if network == 2 do get(c.grid, j) > 0
         else
@@ -2527,10 +2526,7 @@ mod Ur.Sim do
           (street || access_ferry_terminal(c, j)) && canal_land_link(c, i, j) &&
             int_abs(get(c.heights, i) - get(c.heights, j)) <= 12
         end end
-      let next = if valid(j) && accessible && get(dist, j) < 0 do
-        (NativeArray.set_int(dist, j, get(dist, i) + 1), NativeArray.set_int(queue, tail, j), tail + 1)
-      else (dist, queue, tail) end
-      match next do (ds, qs, n) -> visit(c, network, ds, qs, n, i, d + 1) end
+      if accessible do j else -1 end
     end
   end
   pfn access_bank_edges(c : City, i : Int) : List(Int) do
@@ -2539,33 +2535,48 @@ mod Ur.Sim do
     else if canal_water(c, i) do Nil
     else List.flat_map([0, 1, 2, 3], fn side -> canal_bank_entry(c, i, side)) end end
   end
-  pfn add_access_banks(c : City, i : Int, dist : NativeIntArr, queue : NativeIntArr, tail : Int) : (NativeIntArr, NativeIntArr, Int) do
-    let steps = walk_node_value(dist, i) + 1
-    List.fold_left(access_bank_edges(c, i), (dist, queue, tail), fn (state, node) ->
-      let (ds, qs, n) = state
-      if walk_node_value(ds, node) >= 0 do state else
-        (NativeArray.set_int(ds, node, steps), NativeArray.set_int(qs, n, node), n + 1)
-      end)
+  -- Each queue entry gets its bank paths, ferry, and grade link before its four
+  -- ordinary neighbours. Keep the writable arrays separate through the flood.
+  pfn flood_edges(c : City, network : Int, dist : NativeIntArr, queue : NativeIntArr,
+    head : Int, tail : Int, arm : Int, banks : List(Int)) : NativeIntArr do
+    if head >= tail do dist else
+      let i = NativeArray.get_int(queue, head)
+      if arm == -4 do
+        let banks = if network == 4 do access_bank_edges(c, i) else Nil end
+        flood_edges(c, network, dist, queue, head, tail, -3, banks)
+      else if arm == -3 do
+        match banks do
+          Cons(node, rest) ->
+            if walk_node_value(dist, node) >= 0 do flood_edges(c, network, dist, queue, head, tail, arm, rest)
+            else
+              let steps = walk_node_value(dist, i) + 1
+              let next = NativeArray.set_int(dist, node, steps)
+              let queue = NativeArray.set_int(queue, tail, node)
+              flood_edges(c, network, next, queue, head, tail + 1, arm, rest)
+            end
+          Nil ->
+            if canal_walk_node(i) do flood_edges(c, network, dist, queue, head + 1, tail, -4, Nil)
+            else flood_edges(c, network, dist, queue, head, tail, -2, Nil) end
+        end
+      else if arm == 4 do flood_edges(c, network, dist, queue, head + 1, tail, -4, Nil)
+      else
+        let road_network = network != 1 && network != 2
+        let j = if arm == -2 do
+            if road_network && access_ferry_terminal(c, i) do ferry_peer(c, i) else -1 end
+          else if arm == -1 do (if road_network do grade_peer(c, i) else -1 end)
+          else access_neighbour(c, network, i, arm) end end
+        if !valid(j) || get(dist, j) >= 0 do flood_edges(c, network, dist, queue, head, tail, arm + 1, Nil)
+        else
+          let steps = get(dist, i) + 1
+          let next = NativeArray.set_int(dist, j, steps)
+          let queue = NativeArray.set_int(queue, tail, j)
+          flood_edges(c, network, next, queue, head, tail + 1, arm + 1, Nil)
+        end
+      end end end
+    end
   end
   pfn flood(c : City, network : Int, dist : NativeIntArr, queue : NativeIntArr, head : Int, tail : Int) : NativeIntArr do
-    if head >= tail do dist
-    else
-      let i = NativeArray.get_int(queue, head)
-      let (dist, queue, tail) = if network == 4 do add_access_banks(c, i, dist, queue, tail) else (dist, queue, tail) end
-      if canal_walk_node(i) do flood(c, network, dist, queue, head + 1, tail) else
-      let road_network = network != 1 && network != 2
-      let j = if road_network && access_ferry_terminal(c, i) do ferry_peer(c, i) else -1 end
-      let next = if valid(j) && get(dist, j) < 0 do (NativeArray.set_int(dist, j, get(dist, i) + 1), NativeArray.set_int(queue, tail, j), tail + 1)
-        else (dist, queue, tail) end
-      let (dist, queue, tail) = next
-      let peer = grade_peer(c, i)
-      let (dist, queue, tail) = if road_network && valid(peer) && get(dist, peer) < 0 do
-        (NativeArray.set_int(dist, peer, get(dist, i) + 1), NativeArray.set_int(queue, tail, peer), tail + 1)
-      else (dist, queue, tail) end
-      match visit(c, network, dist, queue, tail, i, 0) do
-      (ds, qs, n) -> flood(c, network, ds, qs, head + 1, n)
-      end
-    end end
+    flood_edges(c, network, dist, queue, head, tail, -4, Nil)
   end
   pfn park_visit(a : NativeIntArr, q : NativeIntArr, tail : Int, i : Int, d : Int) : (NativeIntArr, NativeIntArr, Int) do
     if d == 4 do (a, q, tail) else
@@ -5204,13 +5215,18 @@ mod Ur.Sim do
         jobs || (served && (zone == 2 || zone == 3 || zone == 4)))
     end end
   end
+  pfn startup_street(c : City, roads : NativeIntArr, i : Int) : Bool do
+    if i == count() do false else
+      (i != c.harbour && get(c.roads, i) > 0 && get(roads, i) >= 0) || startup_street(c, roads, i + 1)
+    end
+  end
   pfn startup_step(c : City, roads : NativeIntArr, water : Services, power : Int, used : Int, people : Int, work : Int) : Int do
     if !c.founding_map do 0
     else if !valid(c.harbour) do 1
     else
-      let street = frontage_distance(c, roads, c.harbour, 0, -1)
-      if street < 0 do 2
-      else if power <= 24 do 3
+      if !startup_street(c, roads, 0) do 2
+      -- A finished, connected solar array still meets the goal after sunset.
+      else if power <= 24 && utility_count(c, roads, grid_access(c), 13, 0, 0) == 0 do 3
       else
         let pipes = pipe_access(c)
         let added_water = water.wells + water.desal + water.recycled > 0 ||
@@ -8402,7 +8418,7 @@ mod Ur.Sim do
       if !valid(tap) do 1
       else if get(delivery.connections, tap) < 0 do 2
       else
-        let (_, amount) = Net.draw(delivery.flow, lot, demand)
+        let amount = Net.drawable(delivery.flow, lot, demand)
         if amount == demand do 0
         else if array_total(delivery.flow.source, 0, 0) < demand - amount do 2 else 3 end end
       end end
@@ -8640,8 +8656,8 @@ mod Ur.Sim do
   fn investment_starts(people : Int) : Int do clamp(1 + people / 160, 1, 4) end
   -- Days between investor turns: every fifth day on a founded map, monthly otherwise.
   fn investment_turn_days(c : City) : Int do if c.founding_map do 1 else days_per_month() end end
-  pfn develop(c : City, a : NativeIntArr, commutes : NativeIntArr, civic : NativeIntArr, walk : ParkWalk, capacity : UtilityReservation, offset : Int, period : Int, tries : Int, pop : Int, work : Int, labor : Labor, food_ok : Bool, starts : Int) : City do
-    if tries >= count() || starts <= 0 do c else
+  pfn develop_range(c : City, a : NativeIntArr, commutes : NativeIntArr, civic : NativeIntArr, walk : ParkWalk, capacity : UtilityReservation, offset : Int, period : Int, tries : Int, pop : Int, work : Int, labor : Labor, food_ok : Bool, starts : Int, through : Int) : (City, Int, Int) do
+    if tries >= through || starts <= 0 do (c, tries, starts) else
       let i = (offset + tries) % count()
       if get(c.zones, i) > 0 && get(c.construction, i) == 0 && !building_offline(c, i) && !housing_vacant(c, i) && !business_closed(c, i) && is_ready(blocked(c, a, commutes, civic, walk, i, pop, work, labor, capacity, food_ok)) do
         -- Taxes, energy and remoteness slow investment even before its hard limit.
@@ -8658,10 +8674,14 @@ mod Ur.Sim do
               else if zone == 3 do NativeArray.set_int(c.business_sector, i, if workshop_allowed(c, i) do 1 else 0 end)
               else c.business_sector end end }
           -- A founding start stays alone so the first households settle before the next.
-          develop(started, a, commutes, civic, walk, capacity, offset, period, tries + 1, pop, work, labor, food_ok, if first do 0 else starts - 1 end)
-        else develop(c, a, commutes, civic, walk, capacity, offset, period, tries + 1, pop, work, labor, food_ok, starts) end
-      else develop(c, a, commutes, civic, walk, capacity, offset, period, tries + 1, pop, work, labor, food_ok, starts) end
+          develop_range(started, a, commutes, civic, walk, capacity, offset, period, tries + 1, pop, work, labor, food_ok, if first do 0 else starts - 1 end, through)
+        else develop_range(c, a, commutes, civic, walk, capacity, offset, period, tries + 1, pop, work, labor, food_ok, starts, through) end
+      else develop_range(c, a, commutes, civic, walk, capacity, offset, period, tries + 1, pop, work, labor, food_ok, starts, through) end
     end
+  end
+  pfn develop(c : City, a : NativeIntArr, commutes : NativeIntArr, civic : NativeIntArr, walk : ParkWalk, capacity : UtilityReservation, offset : Int, period : Int, tries : Int, pop : Int, work : Int, labor : Labor, food_ok : Bool, starts : Int) : City do
+    let (next, _, _) = develop_range(c, a, commutes, civic, walk, capacity, offset, period, tries, pop, work, labor, food_ok, starts, count())
+    next
   end
   pfn advance_construction(c : City, roads : NativeIntArr, i : Int) : City do
     if i >= count() do c else
@@ -9875,21 +9895,20 @@ mod Ur.Sim do
   -- Power sold, generated and fuelled over the month: the mean of today and
   -- each earlier fifth day's weather, so one day's sky cannot decide the bill.
   type MonthEnergy = { used : Int, power : Int, fuel : Int, samples : Int }
-  pfn month_energy(c : City, roads : NativeIntArr, people : Int, day : Int, sum : MonthEnergy) : MonthEnergy do
-    if day >= c.calendar_day do { used: sum.used / sum.samples, power: sum.power / sum.samples, fuel: sum.fuel / sum.samples, samples: sum.samples } else
-      let sampled = { c with calendar_day: day }
-      let gen = generation(sampled, roads)
-      let report = utility_report(sampled, roads, gen, people)
-      month_energy(c, roads, people, day + utility_sample_days(),
-        { used: sum.used + report.electric.total, power: sum.power + power_total(gen), fuel: sum.fuel + gen.cost, samples: sum.samples + 1 })
-    end
-  end
-  doc "The month's books are struck at midnight, when the sun is down: they are judged at midday supply, then the clock is put back."
-  pfn settle_month(c : City) : City do
-    let settled = settle_month_at({ c with hour: 12 })
-    { settled with hour: c.hour }
-  end
-  pfn settle_month_at(c : City) : City do
+  type MonthBudgetWork = { city : City, hour : Int, weekday : Int, census : NativeIntArr, roads : NativeIntArr,
+    people : Int, work : Int, generation : Power, networks : UtilityReport, services : Services, trash : Waste,
+    running : NativeIntArr, transport : Transport, labor : Labor, profit_tax : Int, energy : MonthEnergy, energy_day : Int }
+  type MonthSettlement = { city : City, hour : Int, weekday : Int, census : NativeIntArr, roads : NativeIntArr,
+    commutes : NativeIntArr, civic : NativeIntArr, walk : ParkWalk, reservations : UtilityReservation,
+    period : Int, tried : Int, starts : Int, people : Int, work : Int, labor : Labor, food_ok : Bool,
+    departures : Int, traffic : NativeIntArr, running : NativeIntArr, buses : BusNetwork,
+    prior_rents : NativeIntArr, prior_market : List(NativeIntArr), exposed : Int, closed : Int }
+
+  doc "Prepare the month's books at midday supply and capture the inputs to the energy samples."
+  fn begin_month_budget(c : City) : MonthBudgetWork do
+    let hour = c.hour
+    let weekday = (c.street_day + 1) % 7
+    let c = { c with hour: 12 }
     let census = if D.initialized(c.census) do c.census else D.seed(population(c)) end
     let a = access(c)
     let c = reconcile_households(advance_construction(c, a, 0))
@@ -9906,13 +9925,52 @@ mod Ur.Sim do
     let trash = waste(c, a)
     let running = transit_service(c, power)
     let transport = transport_report_with(c, a, running, pop, work)
-    let operating = operating_city(c, transport.buses)
-    let traffic = transport.traffic
-    let riders = transport.riders
     let hiring = transport.hiring
     let labor = labor_with_fares(hiring.labor, transport.buses.fares)
     let profit_tax = business_receipts(c, a, hiring, pop, work)
-    let energy = month_energy(c, a, pop, utility_sample_days() - 1, { used: networks.electric.total, power: power, fuel: gen.cost, samples: 1 })
+    { city: c, hour: hour, weekday: weekday, census: census, roads: a, people: pop, work: work,
+      generation: gen, networks: networks, services: r, trash: trash, running: running, transport: transport,
+      labor: labor, profit_tax: profit_tax, energy: { used: networks.electric.total, power: power, fuel: gen.cost, samples: 1 },
+      energy_day: utility_sample_days() - 1 }
+  end
+
+  fn month_energy_done(month : MonthBudgetWork) : Bool do month.energy_day >= month.city.calendar_day end
+
+  fn sample_month_energy(month : MonthBudgetWork) : MonthBudgetWork do
+    if month_energy_done(month) do month else
+      let sampled = { month.city with calendar_day: month.energy_day }
+      let gen = generation(sampled, month.roads)
+      let report = utility_report(sampled, month.roads, gen, month.people)
+      let sum = month.energy
+      { month with energy_day: month.energy_day + utility_sample_days(),
+        energy: { used: sum.used + report.electric.total, power: sum.power + power_total(gen),
+          fuel: sum.fuel + gen.cost, samples: sum.samples + 1 } }
+    end
+  end
+
+  pfn collect_month_energy(month : MonthBudgetWork) : MonthBudgetWork do
+    if month_energy_done(month) do month else collect_month_energy(sample_month_energy(month)) end
+  end
+
+  fn finish_month_budget(pending : MonthBudgetWork) : MonthSettlement do
+    let c = pending.city
+    let a = pending.roads
+    let pop = pending.people
+    let work = pending.work
+    let gen = pending.generation
+    let networks = pending.networks
+    let r = pending.services
+    let trash = pending.trash
+    let running = pending.running
+    let transport = pending.transport
+    let operating = operating_city(c, transport.buses)
+    let traffic = transport.traffic
+    let riders = transport.riders
+    let labor = pending.labor
+    let profit_tax = pending.profit_tax
+    let totals = pending.energy
+    let energy = { used: totals.used / totals.samples, power: totals.power / totals.samples,
+      fuel: totals.fuel / totals.samples, samples: totals.samples }
     let monthly = budget(c, traffic, pop, labor, profit_tax, energy.used, energy.power, r, trash, energy.fuel, transport.buses.lines)
     let net = balance(monthly)
     let commutes = economic_commutes(operating, traffic, running, transport.buses)
@@ -9955,21 +10013,43 @@ mod Ur.Sim do
       { next with livability_history: Cons(sample, List.take(c.livability_history, 23)) }
     else next end
     let next = settle_land(next, a, commutes, civic, walk)
-    let next = develop(next, a, commutes, civic, walk, reservations, (c.month * 37) % count(), c.month, 0, pop, work, labor, food_room(next, a, reserved_people, networks, gen), investment_starts(pop))
-    let next = advance_population(next, census, labor, a, departing)
+    { city: next, hour: pending.hour, weekday: pending.weekday, census: pending.census, roads: a, commutes: commutes, civic: civic, walk: walk,
+      reservations: reservations, period: c.month, tried: 0, starts: investment_starts(pop), people: pop, work: work,
+      labor: labor, food_ok: food_room(next, a, reserved_people, networks, gen), departures: departing,
+      traffic: traffic, running: running, buses: transport.buses, prior_rents: c.rent_pressure,
+      prior_market: c.market_history, exposed: occupancy.exposed, closed: occupancy.closed }
+  end
+
+  fn month_projects_done(month : MonthSettlement) : Bool do month.tried >= count() || month.starts == 0 end
+
+  -- Process a slice of the existing investment turn in its original parcel order.
+  fn advance_month_projects(month : MonthSettlement, parcels : Int) : MonthSettlement do
+    let (next, tried, starts) = develop_range(month.city, month.roads, month.commutes, month.civic,
+      month.walk, month.reservations, (month.period * 37) % count(), month.period, month.tried,
+      month.people, month.work, month.labor, month.food_ok, month.starts,
+      Math.min_int(count(), month.tried + parcels))
+    { month with city: next, tried: tried, starts: starts }
+  end
+
+  fn finish_month_settlement(month : MonthSettlement) : City do
+    let a = month.roads
+    let labor = month.labor
+    let next = advance_population(month.city, month.census, labor, a, month.departures)
     let residents = population(next)
     let next = advance_education(next, a, labor, residents)
     let next = { next with business_sector: open_specialists(next, a, residents, 0, next.business_sector) }
     let tiers = rent_tier_counts(next, a, 0, NativeArray.make_int(10, 0))
-    let next = { next with rent_pressure: update_rent_pressure(c.rent_pressure, tiers) }
+    let next = { next with rent_pressure: update_rent_pressure(month.prior_rents, tiers) }
     let positions = jobs(next)
-    let current_labor = (employment_with(operating_city(next, transport.buses), a, { traffic: traffic, running: running, buses: transport.buses }, residents, positions)).labor
-    let sample = market_sample(next, a, commutes, current_labor, residents, positions, occupancy.exposed, occupancy.closed)
+    let current_labor = (employment_with(operating_city(next, month.buses), a,
+      { traffic: month.traffic, running: month.running, buses: month.buses }, residents, positions)).labor
+    let sample = market_sample(next, a, month.commutes, current_labor, residents, positions, month.exposed, month.closed)
     let freight = match next.freight do
       Some(route) -> Some({ route with duty: 0, expenses: 0, month_waste: 0, month_sales: 0, month_cost: 0, month_days: 0 })
       None -> None
     end
-    { next with freight: freight, market_history: Cons(sample, List.take(c.market_history, 23)) }
+    let next = { next with hour: month.hour, freight: freight, market_history: Cons(sample, List.take(month.prior_market, 23)) }
+    fresh_day(open_religion_day({ next with calendar_day: 0, street_day: month.weekday, clock_ms: 0 }))
   end
   fn development_changed(c : City, before : City, i : Int) : Bool do
     if i == count() do false else
@@ -10640,8 +10720,7 @@ mod Ur.Sim do
       else next end
     end
   end
-  fn advance_day_with_traffic(city : City, traffic : NativeIntArr) : City do fresh_day(roll_calendar(city, traffic)) end
-  pfn roll_calendar(city : City, traffic : NativeIntArr) : City do
+  fn prepare_calendar_day(city : City, traffic : NativeIntArr) : City do
     let city = if valid(city.harbour) && absolute_day(city) % 5 == 0 do update_facility_staff(city) else city end
     let city = open_religion_day(city)
     let day_number = waste_date(city)
@@ -10649,22 +10728,29 @@ mod Ur.Sim do
     let c = sanitation_day(c, traffic, day_number)
     let industry = c.production_freight.last_day >= 0 || has_industry(c, 0)
     let c = if industry do production_day(c, traffic, day_number) else freight_day(c, traffic, day_number) end
-    let c = advance_public_works(c)
+    advance_public_works(c)
+  end
+
+  fn calendar_month_due(c : City) : Bool do c.calendar_day + 1 >= days_per_month() end
+
+  fn finish_regular_day(c : City) : City do
     let day = c.calendar_day + 1
     let weekday = (c.street_day + 1) % 7
-    if day < days_per_month() do
-      let c = open_religion_day({ c with calendar_day: day, street_day: weekday, clock_ms: 0 })
-      if valid(c.harbour) do
-        let roads = access(c)
-        let c = if day % 3 == 0 do reconcile_households(advance_construction(c, roads, 0)) else c end
-        -- Private investment looks for a site every day; taxes and commutes
-        -- still space out each parcel's turn through develop's delay.
-        start_day_project(c, roads)
-      else c end
-    else
-      let next = settle_month(c)
-      open_religion_day({ next with calendar_day: 0, street_day: weekday, clock_ms: 0 })
-    end
+    let next = open_religion_day({ c with calendar_day: day, street_day: weekday, clock_ms: 0 })
+    let next = if valid(next.harbour) do
+      let roads = access(next)
+      let next = if day % 3 == 0 do reconcile_households(advance_construction(next, roads, 0)) else next end
+      start_day_project(next, roads)
+    else next end
+    fresh_day(next)
+  end
+
+  fn advance_day_with_traffic(city : City, traffic : NativeIntArr) : City do
+    let prepared = prepare_calendar_day(city, traffic)
+    if calendar_month_due(prepared) do
+      let budget = collect_month_energy(begin_month_budget(prepared))
+      finish_month_settlement(advance_month_projects(finish_month_budget(budget), count()))
+    else finish_regular_day(prepared) end
   end
   -- The road load a day runs under: the commute and freight traffic of the
   -- morning's city, as reported by `stats`.

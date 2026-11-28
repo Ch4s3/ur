@@ -1,0 +1,45 @@
+mod Ur.ParcelDetails do
+  alias Ur.Sim as S
+  type FacilityOperation = { status : String, action : String, detail : String }
+
+  fn facility_operation(c : Ur.Sim.City, lot : Int) : FacilityOperation do
+    let paused = S.facility_paused(c, lot)
+    let (active, idle, stop, resume, detail) = match S.get(c.plants, lot) do
+      11 -> ("Discharge enabled", "Discharge disabled", "Disable discharge", "Enable discharge", "Sewage needs another outlet or treatment.")
+      35 -> ("Ocean dumping enabled", "Ocean dumping disabled", "Disable ocean dumping", "Enable ocean dumping", "Severe coastal pollution harms fishing.")
+      36 -> ("Incineration enabled", "Incineration paused", "Pause burning", "Resume burning", int_to_string(S.get(c.waste_stock, lot)) ++ " ash awaiting pickup")
+      _ -> ("Teaching enabled", "Teaching paused", "Pause teaching", "Resume teaching",
+        if paused do "Campus and qualifications are retained." else "24 postgraduate seats" end)
+    end
+    { status: if paused do idle else active end, action: if paused do resume else stop end, detail: detail }
+  end
+
+  fn parcel_location(lot : Int) : String do
+    int_to_string(lot % S.width()) ++ ", " ++ int_to_string(lot / S.width())
+  end
+  fn zone_heading(c : Ur.Sim.City, lot : Int) : String do
+    match S.get(c.zones, lot) do
+      1 -> "Housing zone"
+      2 -> "Employment zone"
+      4 -> "Industrial zone"
+      _ -> "Mixed-use zone"
+    end
+  end
+  fn parcel_title(c : Ur.Sim.City, lot : Int) : String do
+    let road = S.get(c.roads, lot)
+    let kind = S.get(c.plants, lot)
+    let name = if lot == c.harbour do "Founding harbour" else if S.get(c.canal_docks, lot) == 2 do "Canal freight quay"
+      else if S.get(c.canal_docks, lot) == 1 do "Water taxi dock"
+      else if S.undeveloped_zone(c, lot) do zone_heading(c, lot) else if S.freight_port(c, lot) || S.get(c.ferries, lot) > 0 do "Freight dock" else if S.get(c.stops, lot) == 2 do "Bus stop" else if S.get(c.stops, lot) == 4 do "Subway station"
+      else if S.get(c.quays, lot) > 0 do "Waterfront promenade" else if road > 0 do S.road_name(road)
+      else if kind > 0 do S.building_name(c, lot)
+      else if S.fire_rebuilding(c, lot) do "Fire ruin"
+      else if S.get(c.buildings, lot) > 0 do S.building_name(c, lot)
+      else if S.get(c.public_parking, lot) > 0 do S.parking_name(S.get(c.public_parking, lot))
+      else if S.get(c.heights, lot) == 0 do "Water" else "Parcel" end end end end end end end end end end end end end end
+    if S.automatic_canal_gate(c, lot) do "Automatic flood gate"
+      else if S.canal_footbridge(c, lot) > 0 do "Canal footbridge"
+      else if S.water_bus_yard(c, lot) do "Water bus maintenance dock"
+      else if S.water_bus_site(c, lot) do "Water bus stop" else name end end end end
+  end
+end

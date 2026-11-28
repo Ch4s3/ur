@@ -2457,10 +2457,6 @@ mod Ur.Citizens do
         end))
     end
   end
-  pfn replan_all(c : Ur.Sim.City, events : List(WalkEvent), occupied : Occupied, clock : Int, tick_time : Float, walk_time : Float,
-    guard : Int -> Citizen -> Citizen -> WalkCheck) : List(WalkReplan) do
-    par_map(events, fn event -> replan(c, event, occupied, clock, tick_time, walk_time, guard))
-  end
   -- What applying a bucket's re-plans changes in the roster, carried in one record so a burst
   -- of thousands writes the 21-field roster once, not twice a walk (as queue_walk and the
   -- walk-count update each did).
@@ -2489,12 +2485,7 @@ mod Ur.Citizens do
         end
     end
   end
-  pfn finish_walks(c : Ur.Sim.City, events : List(WalkEvent), roster : Roster, occupied : Occupied, tick_time : Float,
-    guard : Int -> Citizen -> Citizen -> WalkCheck, waking : List(Actor)) : (Roster, List(Actor)) do
-    apply_replans(replan_all(c, events, occupied, roster.clock, tick_time, roster.walk_time, guard), roster, waking)
-  end
-  pfn dispatch_walks(c : Ur.Sim.City, roster : Roster, occupied : Occupied, tick_time : Float, through : Int,
-    guard : Int -> Citizen -> Citizen -> WalkCheck, waking : List(Actor)) : (Roster, List(Actor)) do
+  pfn dispatch_walks(roster : Roster, through : Int, plan : List(WalkEvent) -> List(WalkReplan), waking : List(Actor)) : (Roster, List(Actor)) do
     let roster = flush_walks(roster)
     if roster.walk_bucket >= through || Map.is_empty(roster.walk_events) do
       ({ roster with walk_bucket: through }, waking)
@@ -2502,11 +2493,11 @@ mod Ur.Citizens do
       let bucket = roster.walk_bucket + 1
       let roster = { roster with walk_bucket: bucket }
       match Map.get(roster.walk_events, bucket, Map.int_cmp) do
-        None -> dispatch_walks(c, roster, occupied, tick_time, through, guard, waking)
+        None -> dispatch_walks(roster, through, plan, waking)
         Some(events) ->
           let roster = { roster with walk_events: Map.remove(roster.walk_events, bucket, Map.int_cmp) }
-          let (roster, waking) = finish_walks(c, events, roster, occupied, tick_time, guard, waking)
-          dispatch_walks(c, roster, occupied, tick_time, through, guard, waking)
+          let (roster, waking) = apply_replans(plan(events), roster, waking)
+          dispatch_walks(roster, through, plan, waking)
       end
     end
   end
@@ -2549,7 +2540,8 @@ mod Ur.Citizens do
     end
   end
   pfn step_roster(c : Ur.Sim.City, walk : WalkMap, running : NativeIntArr, bus : Option(TransitService), roster : Roster, time : Float,
-    dt : Float, far_dt : Float, junctions : NativeIntArr, traffic_time : Float, guard : Int -> Citizen -> Citizen -> WalkCheck, schedule : Bool) : Roster do
+    dt : Float, far_dt : Float, junctions : NativeIntArr, traffic_time : Float, guard : Int -> Citizen -> Citizen -> WalkCheck, schedule : Bool,
+    batch : List(WalkEvent) -> (WalkEvent -> WalkReplan) -> List(WalkReplan)) : Roster do
     let hour = hour_at(time)
     let roster = if hour > roster.clock || roster.wake_from <= roster.clock do
       wake_through(c, roster, if hour > roster.clock do hour else roster.clock end, wake_budget(dt), Nil)
@@ -2561,7 +2553,9 @@ mod Ur.Citizens do
     else
       let occupancy = { walk: walk, lanes: NativeArray.make_int(S.count() * 16, 0), parking_keys: roster.reservations,
         junctions: junctions, crossings: reserve_walks(roster), signal_tick: S.signal_tick(traffic_time) }
-      let (roster, waking) = dispatch_walks(c, roster, occupancy, traffic_time, float_to_int(Math.floor(time *. 40.0)), guard, Nil)
+      let clock = roster.clock
+      let plan = fn events -> batch(events, fn event -> replan(c, event, occupancy, clock, traffic_time, time, guard))
+      let (roster, waking) = dispatch_walks(roster, float_to_int(Math.floor(time *. 40.0)), plan, Nil)
       let cars = roster.active
       let roster = { roster with active: Nil }
       let occupancy = { occupancy with crossings: reserve_walks(roster) }
@@ -2580,12 +2574,17 @@ mod Ur.Citizens do
   end
   fn step_guarded(c : Ur.Sim.City, walk : WalkMap, running : NativeIntArr, bus : Option(TransitService), roster : Roster, time : Float,
     dt : Float, junctions : NativeIntArr, traffic_time : Float, guard : Int -> Citizen -> Citizen -> WalkCheck) : Roster do
-    step_roster(c, walk, running, bus, roster, time, dt, dt, junctions, traffic_time, guard, true)
+    step_roster(c, walk, running, bus, roster, time, dt, dt, junctions, traffic_time, guard, true, fn (events, f) -> par_map(events, f))
+  end
+  doc "Step an indexed roster on the calling thread, retaining the scheduled walk queue."
+  fn step_sequential(c : Ur.Sim.City, walk : WalkMap, running : NativeIntArr, bus : Option(TransitService), roster : Roster, time : Float,
+    dt : Float, junctions : NativeIntArr, traffic_time : Float) : Roster do
+    step_roster(c, walk, running, bus, roster, time, dt, dt, junctions, traffic_time, fn (_, _, person) -> unguarded(person), true, fn (events, f) -> List.map(events, f))
   end
   doc "step_guarded, stepping citizens away from the camera by [far_dt] (see deferrable): the frame's whole time step in its last sub-step, 0.0 in the others."
   fn step_paced(c : Ur.Sim.City, walk : WalkMap, running : NativeIntArr, bus : Option(TransitService), roster : Roster, time : Float,
     dt : Float, far_dt : Float, junctions : NativeIntArr, traffic_time : Float, guard : Int -> Citizen -> Citizen -> WalkCheck) : Roster do
-    step_roster(c, walk, running, bus, roster, time, dt, far_dt, junctions, traffic_time, guard, true)
+    step_roster(c, walk, running, bus, roster, time, dt, far_dt, junctions, traffic_time, guard, true, fn (events, f) -> par_map(events, f))
   end
   fn step_indexed(c : Ur.Sim.City, running : NativeIntArr, bus : Option(TransitService), roster : Roster, time : Float,
     dt : Float, junctions : NativeIntArr, traffic_time : Float) : Roster do
@@ -2594,7 +2593,8 @@ mod Ur.Citizens do
   fn step_with_bus(c : Ur.Sim.City, running : NativeIntArr, bus : Option(TransitService), people : List(Citizen),
     time : Float, dt : Float, junctions : NativeIntArr, traffic_time : Float) : List(Citizen) do
     -- One-shot callers do not keep the event queue between updates.
-    snapshot(step_roster(c, walk_map(c), running, bus, index(c, people, time), time, dt, dt, junctions, traffic_time, fn (_, _, person) -> unguarded(person), false))
+    snapshot(step_roster(c, walk_map(c), running, bus, index(c, people, time), time, dt, dt, junctions, traffic_time,
+      fn (_, _, person) -> unguarded(person), false, fn (events, f) -> par_map(events, f)))
   end
   fn step_with(c : Ur.Sim.City, running : NativeIntArr, cars : List(Citizen), time : Float, dt : Float) : List(Citizen) do
     let junctions = S.junction_controls(c, NativeArray.make_int(S.count() * 4, 0), 0, NativeArray.make_int(S.count(), 0))

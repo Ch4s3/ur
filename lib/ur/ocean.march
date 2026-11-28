@@ -52,14 +52,14 @@ mod Ur.Ocean do
   end
   pfn least(a : Int, b : Int) : Int do if a < b do a else b end end
   -- each map parcel's dredging or reef over its 8 x 8 cells, easing two cells into its neighbours
-  pfn edits(c : Ur.Sim.City, f : Strata.Seabed.Seafloor, i : Int) : Strata.Seabed.Seafloor do
-    if i >= S.count() do f else
+  pfn edits(c : Ur.Sim.City, i : Int, pending : List(Strata.Seabed.Edit)) : List(Strata.Seabed.Edit) do
+    if i >= S.count() do List.reverse(pending) else
       let (dredged, reef) = S.seabed_edit(c, i)
       let x0 = i % S.width() * 8 + ring() * 8
       let z0 = i / S.width() * 8 + ring() * 8
-      let f = if dredged > 0 do Strata.Seabed.dig(f, x0, z0, x0 + 7, z0 + 7, dredged, 2)
-        else if reef > 0 do Strata.Seabed.raise(f, x0, z0, x0 + 7, z0 + 7, reef, 2) else f end end
-      edits(c, f, i + 1)
+      let pending = if dredged > 0 do Cons(Strata.Seabed.Dig(x0, z0, x0 + 7, z0 + 7, dredged, 2), pending)
+        else if reef > 0 do Cons(Strata.Seabed.Raise(x0, z0, x0 + 7, z0 + 7, reef, 2), pending) else pending end end
+      edits(c, i + 1, pending)
     end
   end
 
@@ -102,65 +102,77 @@ mod Ur.Ocean do
   end
   -- the sand storms moved, laid over the floor with its edits: each entry cell * 512 + kind * 128 + (change + 64); a cell that
   -- would come to 0 (land) stays a voxel under water, and nothing rises above -2 or sinks past 63
-  pfn sand(ft : Strata.Seabed.Features, changes : NativeIntArr, i : Int) : Strata.Seabed.Features do
-    if i >= NativeArray.length_int(changes) do ft else
+  pfn sand_cells(depth : NativeIntArr, kind : NativeIntArr, changes : NativeIntArr, i : Int) : (NativeIntArr, NativeIntArr) do
+    if i >= NativeArray.length_int(changes) do (depth, kind) else
       let v = NativeArray.get_int(changes, i)
       let cell = v / 512
-      if cell < 0 || cell >= cells_wide() * cells_deep() || NativeArray.get_int(ft.floor.depth, cell) == 0 ||
-        NativeArray.get_int(ft.kind, cell) == 5 do sand(ft, changes, i + 1) else
-        let f = ft.floor
-        let d = S.clamp(NativeArray.get_int(f.depth, cell) + v % 128 - 64, -2, 63)
-        sand({ floor: { f with depth: NativeArray.set_int(f.depth, cell, if d == 0 do 1 else d end) }, kind: NativeArray.set_int(ft.kind, cell, v / 128 % 4) }, changes, i + 1)
+      if cell < 0 || cell >= cells_wide() * cells_deep() || NativeArray.get_int(depth, cell) == 0 ||
+        NativeArray.get_int(kind, cell) == 5 do sand_cells(depth, kind, changes, i + 1) else
+        let d = S.clamp(NativeArray.get_int(depth, cell) + v % 128 - 64, -2, 63)
+        let depth = NativeArray.set_int(depth, cell, if d == 0 do 1 else d end)
+        let kind = NativeArray.set_int(kind, cell, v / 128 % 4)
+        sand_cells(depth, kind, changes, i + 1)
       end
     end
   end
   -- the cells of each parcel the city built a reef on that stand above the bare shelf: kind 3, reef the storms cannot move
-  pfn built_reefs(c : Ur.Sim.City, ft : Strata.Seabed.Features, shelf : NativeIntArr, i : Int) : Strata.Seabed.Features do
-    if i >= S.count() do ft else
+  pfn built_reefs(c : Ur.Sim.City, depth : NativeIntArr, kind : NativeIntArr, shelf : NativeIntArr, i : Int) : NativeIntArr do
+    if i >= S.count() do kind else
       let (_, reef) = S.seabed_edit(c, i)
-      let ft = if reef <= 0 do ft else mark_go(ft, shelf, i % S.width() * 8 + ring() * 8, i / S.width() * 8 + ring() * 8, 0) end
-      built_reefs(c, ft, shelf, i + 1)
+      let kind = if reef <= 0 do kind else mark_go(depth, kind, shelf, i % S.width() * 8 + ring() * 8, i / S.width() * 8 + ring() * 8, 0) end
+      built_reefs(c, depth, kind, shelf, i + 1)
     end
   end
-  pfn mark_go(ft : Strata.Seabed.Features, shelf : NativeIntArr, x0 : Int, z0 : Int, k : Int) : Strata.Seabed.Features do
-    if k >= 64 do ft else
+  pfn mark_go(depth : NativeIntArr, kind : NativeIntArr, shelf : NativeIntArr, x0 : Int, z0 : Int, k : Int) : NativeIntArr do
+    if k >= 64 do kind else
       let j = (z0 + k / 8) * cells_wide() + x0 + k % 8
-      let d = NativeArray.get_int(ft.floor.depth, j)
-      let ft = if d > 0 && d < NativeArray.get_int(shelf, j) && NativeArray.get_int(ft.kind, j) != 1 do { ft with kind: NativeArray.set_int(ft.kind, j, 3) } else ft end
-      mark_go(ft, shelf, x0, z0, k + 1)
+      let d = NativeArray.get_int(depth, j)
+      let kind = if d > 0 && d < NativeArray.get_int(shelf, j) && NativeArray.get_int(kind, j) != 1 do NativeArray.set_int(kind, j, 3) else kind end
+      mark_go(depth, kind, shelf, x0, z0, k + 1)
     end
   end
   -- the map's features with the city's edits on them
   pfn edited(c : Ur.Sim.City, shelf : Strata.Seabed.Seafloor, land : NativeIntArr) : Strata.Seabed.Features do
-    let ft0 = natural(c, shelf, land)
-    built_reefs(c, { ft0 with floor: edits(c, ft0.floor, 0) }, shelf.depth, 0)
+    let ft = natural(c, shelf, land)
+    let floor = Strata.Seabed.apply(ft.floor, edits(c, 0, Nil))
+    { floor: floor, kind: built_reefs(c, floor.depth, ft.kind, shelf.depth, 0) }
   end
   -- Ease each parcel's solid basalt into the surrounding shelf. The sand
   -- pass skips this rock and dry cells are handled by the terrain.
   pfn subsea(c : Ur.Sim.City, ft : Strata.Seabed.Features) : Strata.Seabed.Features do
     if !S.valid(c.subsea_vent) do ft else
-    let surfaced = List.filter(List.range(0, S.count()), fn lot ->
-      S.get(c.heights, lot) > 0 && S.subsea_owned(c, lot))
-    let rock = List.append(Map.keys(c.subsea_depths), surfaced)
-    List.fold_left(rock, ft, fn (ft, lot) ->
-      if S.canal_water(c, lot) || S.get(c.seawalls, lot) > 0 || S.get(c.seabed, lot) > 0 ||
-        S.canal_approach_mask(c, lot) > 0 do ft else
-        let x = (lot % S.width() + ring()) * 8
-        let z = (lot / S.width() + ring()) * 8
-        let (floor, kind) = List.fold_left(List.range(0, 64), (ft.floor.depth, ft.kind), fn (state, cell) ->
-          let (floor, kind) = state
-          let u = cell % 8
-          let v = cell / 8
-          let i = (z + v) * cells_wide() + x + u
-          let old = NativeArray.get_int(floor, i)
-          let wx = lot % S.width() * 32 + u * 4 + 2
-          let wz = lot / S.width() * 32 + v * 4 + 2
-          let raised = Math.max_int(1, 0 - S.subsea_elevation(c, wx, wz, lot))
-          if old <= 0 || raised >= old do state else
-            (NativeArray.set_int(floor, i, raised), NativeArray.set_int(kind, i, 5))
-          end)
-        { floor: { ft.floor with depth: floor }, kind: kind }
-      end) end
+      let surfaced = List.filter(List.range(0, S.count()), fn lot ->
+        S.get(c.heights, lot) > 0 && S.subsea_owned(c, lot))
+      let rock = List.append(Map.keys(c.subsea_depths), surfaced)
+      let (depth, kind) = subsea_lots(c, rock, ft.floor.depth, ft.kind)
+      { floor: { ft.floor with depth: depth }, kind: kind }
+    end
+  end
+  pfn subsea_lots(c : Ur.Sim.City, rock : List(Int), depth : NativeIntArr, kind : NativeIntArr) : (NativeIntArr, NativeIntArr) do
+    match rock do
+      Nil -> (depth, kind)
+      Cons(lot, rest) ->
+        if S.canal_water(c, lot) || S.get(c.seawalls, lot) > 0 || S.get(c.seabed, lot) > 0 ||
+          S.canal_approach_mask(c, lot) > 0 do subsea_lots(c, rest, depth, kind)
+        else
+          let (depth, kind) = subsea_cells(c, lot, 0, depth, kind)
+          subsea_lots(c, rest, depth, kind)
+        end
+    end
+  end
+  pfn subsea_cells(c : Ur.Sim.City, lot : Int, cell : Int, depth : NativeIntArr, kind : NativeIntArr) : (NativeIntArr, NativeIntArr) do
+    if cell >= 64 do (depth, kind) else
+      let x = lot % S.width() * 8 + cell % 8
+      let z = lot / S.width() * 8 + cell / 8
+      let i = (z + ring() * 8) * cells_wide() + x + ring() * 8
+      let old = NativeArray.get_int(depth, i)
+      let raised = Math.max_int(1, 0 - S.subsea_elevation(c, x * 4 + 2, z * 4 + 2, lot))
+      if old <= 0 || raised >= old do subsea_cells(c, lot, cell + 1, depth, kind) else
+        let depth = NativeArray.set_int(depth, i, raised)
+        let kind = NativeArray.set_int(kind, i, 5)
+        subsea_cells(c, lot, cell + 1, depth, kind)
+      end
+    end
   end
   doc "The sea floor of city [c] with its reefs, bars and the city's dredging and reefs but no storms: what sand changes (City.sand_changes) are measured against."
   fn unsanded(c : Ur.Sim.City) : Strata.Seabed.Features do
@@ -169,52 +181,91 @@ mod Ur.Ocean do
     subsea(c, edited(c, Strata.Seabed.shelf(land, cells_wide(), cells_deep(), 4, 2, 3, 20, 63), land))
   end
   -- Keep the engineered channel open through natural banks, sandbars and storm deposits.
-  pfn canal_beds(c : Ur.Sim.City, lot : Int, floor : NativeIntArr, kind : NativeIntArr) : (NativeIntArr, NativeIntArr) do
+  pfn canal_beds(c : Ur.Sim.City, lot : Int, cell : Int, canal : Bool, approach : Int, bed : Int,
+    floor : NativeIntArr, kind : NativeIntArr) : (NativeIntArr, NativeIntArr) do
     if lot >= S.count() do (floor, kind) else
-      let canal = S.canal_water(c, lot)
-      let approach = S.canal_approach_mask(c, lot)
-      if !canal && approach == 0 do canal_beds(c, lot + 1, floor, kind) else
+      if cell < 0 do
+        let canal = S.canal_water(c, lot)
+        let approach = S.canal_approach_mask(c, lot)
+        if !canal && approach == 0 do canal_beds(c, lot + 1, -1, false, 0, 0, floor, kind) else
+          let bed = Math.max_int(0, S.canal_depth() - S.canal_level(c, lot))
+          canal_beds(c, lot, 0, canal, approach, bed, floor, kind)
+        end
+      else if cell == 64 do canal_beds(c, lot + 1, -1, false, 0, 0, floor, kind)
+      else
         let x = (lot % S.width() + ring()) * 8
         let z = (lot / S.width() + ring()) * 8
-        let bed = Math.max_int(0, S.canal_depth() - S.canal_level(c, lot))
-        let (floor, kind) = List.fold_left(List.range(0, 64), (floor, kind), fn (state, cell) ->
-          let u = cell % 8 * 4 + 2
-          let v = cell / 8 * 4 + 2
-          let idx = (z + cell / 8) * cells_wide() + x + cell % 8
-          let (floor, kind) = state
-          if canal do
-            let depth = if S.canal_wet(c, lot, u, v) do bed else 0 end
-            (NativeArray.set_int(floor, idx, depth), NativeArray.set_int(kind, idx, 0))
-          else if S.canal_approach_cell(approach, u, v, 32) do
-            let depth = Math.max_int(S.canal_depth(), NativeArray.get_int(floor, idx))
-            let material = if S.canal_approach_cell(approach, u, v, 16) do 4 else 0 end
-            (NativeArray.set_int(floor, idx, depth), NativeArray.set_int(kind, idx, material))
-          else
-            -- A submerged shoulder eases the trench into the shelf. Keep dry
-            -- banks and existing reefs intact and leave the central draft alone.
-            let x_shoulder = int_and(approach, 3) != 0 && (v == 6 || v == 26)
-            let z_shoulder = int_and(approach, 12) != 0 && (u == 6 || u == 26)
-            let depth = NativeArray.get_int(floor, idx)
-            if (x_shoulder || z_shoulder) && depth > 0 && depth < S.canal_depth() - 2 &&
-              NativeArray.get_int(kind, idx) == 0 do
-              (NativeArray.set_int(floor, idx, S.canal_depth() - 2), kind)
-            else state end
-          end end)
-        canal_beds(c, lot + 1, floor, kind)
-      end
+        let u = cell % 8 * 4 + 2
+        let v = cell / 8 * 4 + 2
+        let idx = (z + cell / 8) * cells_wide() + x + cell % 8
+        if canal do
+          let depth = if S.canal_wet(c, lot, u, v) do bed else 0 end
+          let floor = NativeArray.set_int(floor, idx, depth)
+          let kind = NativeArray.set_int(kind, idx, 0)
+          canal_beds(c, lot, cell + 1, canal, approach, bed, floor, kind)
+        else if S.canal_approach_cell(approach, u, v, 32) do
+          let depth = Math.max_int(S.canal_depth(), NativeArray.get_int(floor, idx))
+          let material = if S.canal_approach_cell(approach, u, v, 16) do 4 else 0 end
+          let floor = NativeArray.set_int(floor, idx, depth)
+          let kind = NativeArray.set_int(kind, idx, material)
+          canal_beds(c, lot, cell + 1, canal, approach, bed, floor, kind)
+        else
+          -- Ease the trench into the shelf without disturbing dry banks or reefs.
+          let x_shoulder = int_and(approach, 3) != 0 && (v == 6 || v == 26)
+          let z_shoulder = int_and(approach, 12) != 0 && (u == 6 || u == 26)
+          let depth = NativeArray.get_int(floor, idx)
+          let floor = if (x_shoulder || z_shoulder) && depth > 0 && depth < S.canal_depth() - 2 &&
+            NativeArray.get_int(kind, idx) == 0 do NativeArray.set_int(floor, idx, S.canal_depth() - 2)
+          else floor end
+          canal_beds(c, lot, cell + 1, canal, approach, bed, floor, kind)
+        end end
+      end end
     end
   end
+  type FieldWork = BuildShelf(Ur.Sim.City, NativeIntArr)
+    | AddFeatures(Ur.Sim.City, NativeIntArr, Strata.Seabed.Seafloor)
+    | CutCanals(Ur.Sim.City, NativeIntArr, Strata.Seabed.Features)
+  type FieldProgress = ContinueField(FieldWork) | CompletedField(Field)
+
+  fn begin_field(c : Ur.Sim.City) : FieldWork do
+    let n = cells_wide() * cells_deep()
+    BuildShelf(c, seed(c, NativeArray.make_int(n, 0), 0))
+  end
+
+  doc "Build one stage of the coast field for simulation, leaving coral meshes for the renderer."
+  fn step_field(work : FieldWork) : FieldProgress do
+    match work do
+      BuildShelf(c, land) ->
+        let shelf = Strata.Seabed.shelf(land, cells_wide(), cells_deep(), 4, 2, 3, 20, 63)
+        ContinueField(AddFeatures(c, land, shelf))
+      AddFeatures(c, land, shelf) ->
+        -- A dredged channel silts when storms move sand over the city's edits.
+        let ft = subsea(c, edited(c, shelf, land))
+        let (depth, kind) = sand_cells(ft.floor.depth, ft.kind, c.sand_changes, 0)
+        ContinueField(CutCanals(c, shelf.depth, { floor: { ft.floor with depth: depth }, kind: kind }))
+      CutCanals(c, shelf, ft) ->
+        let rt = reef_type(c)
+        let (floor, kind) = canal_beds(c, 0, -1, false, 0, 0, ft.floor.depth, ft.kind)
+        CompletedField({ floor: floor, kind: kind, shelf: shelf, reef_type: rt,
+          corals: Nil, canals: c.canals })
+    end
+  end
+
+  pfn finish_field(work : FieldWork) : Field do
+    match step_field(work) do
+      ContinueField(next) -> finish_field(next)
+      CompletedField(field) -> field
+    end
+  end
+
+  fn simulation_field(c : Ur.Sim.City) : Field do
+    finish_field(begin_field(c))
+  end
+
   doc "The sea floor of city [c]: a shelf 2 voxels deep at the shore deepening 3 voxels in 20 to 63, with the map's reefs and sand bars, the city's dredging and reefs, and the sand storms moved."
   fn field(c : Ur.Sim.City) : Field do
-    let n = cells_wide() * cells_deep()
-    let land = seed(c, NativeArray.make_int(n, 0), 0)
-    let shelf = Strata.Seabed.shelf(land, cells_wide(), cells_deep(), 4, 2, 3, 20, 63)
-    -- the city's edits, then the sand storms moved over them: a dredged channel silts, and dredging it again digs deeper
-    let ft = sand(subsea(c, edited(c, shelf, land)), c.sand_changes, 0)
-    let rt = reef_type(c)
-    let (floor, kind) = canal_beds(c, 0, ft.floor.depth, ft.kind)
-    { floor: floor, kind: kind, shelf: shelf.depth, reef_type: rt,
-      corals: if has_reef(kind, 0) do coral_set(rt) else Nil end, canals: c.canals }
+    let measured = simulation_field(c)
+    { measured with corals: if has_reef(measured.kind, 0) do coral_set(measured.reef_type) else Nil end }
   end
 
   pfn shoal_cells(f : Field, px : Int, pz : Int, k : Int, least : Int, reef : Int) : (Int, Int) do

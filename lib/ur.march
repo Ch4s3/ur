@@ -166,13 +166,12 @@ mod Ur do
   pfn roll_day(c : Ur.Sim.City, traffic : NativeIntArr, completed : List(Int), flood_drill : Bool, sea : SeaView) : DayResult do
     let runs = List.filter(c.waste_runs, fn run -> List.any(completed, fn site -> site == run.pickup))
     let seas = Ur.Sea.daily_seas(c, Ur.Sea.next_height(c), sea.exposure, sea.swell)
-    let next = S.advance_day_with_traffic(Ur.Ocean.with_shoals({ c with waste_runs: runs, sea_heights: seas }, sea.ocean), traffic)
-    -- the day's fishing, growth and spreading of the fish (Ur.Fish), over the sea floor the day was measured on
-    let next = Ur.Fish.day(next, Ur.Fish.habitat(next, sea.ocean))
-    -- a long storm, once over, moves the sand (Ur.Sand)
-    let next = Ur.Sand.day(next, sea.ocean)
-    let next = if flood_drill do Ur.Scenario.flood_backup_turn(next) else next end
-    let day = Ur.Clock.close_day(c, next, traffic, true)
+    let city = Ur.Ocean.with_shoals({ c with waste_runs: runs, sea_heights: seas }, sea.ocean)
+    let day = Ur.Session.advance_day(city, traffic, true, fn next ->
+      -- Fish and sand use the sea floor the day's conditions were measured on.
+      let next = Ur.Fish.day(next, Ur.Fish.habitat(next, sea.ocean))
+      let next = Ur.Sand.day(next, sea.ocean)
+      if flood_drill do Ur.Scenario.flood_backup_turn(next) else next end)
     let stats = match day.stats do
       Some(st) -> st
       None -> S.stats(day.city)
@@ -311,7 +310,7 @@ mod Ur do
         seaworks_demo(next, rest, if i >= 0 do Cons(i, used) else used end)
     end
   end
-  pfn clock_phase(c : Ur.Sim.City) : Float do int_to_float(c.clock_ms) /. 1000.0 end
+  pfn clock_phase(c : Ur.Sim.City) : Float do Ur.Session.clock_seconds(c) end
   pfn utility_stamp(c : Ur.Sim.City, elapsed : Float) : Int do S.absolute_day(c) * 24 + S.street_hour(elapsed) end
   pfn no_forecast() : ForecastKey do { tool: 0, layer: 0, target: -1, project: -1, tiles: Nil, revision: 0 } end
   pfn empty_forecast() : Forecast do { key: no_forecast(), since: 0.0, job: None, result: None, finished: true } end
@@ -397,6 +396,10 @@ mod Ur do
   pfn stamp_clock(c : Ur.Sim.City, elapsed : Float) : Ur.Sim.City do
     { c with clock_ms: float_to_int(elapsed *. 1000.0) }
   end
+  pfn read_saved_game(path : String) : Result((Ur.Save.Session, Option(List(Ur.Volcano.LavaRun))), String) do
+    let? text = Ur.Save.read_text(path)
+    Ur.Session.load(text)
+  end
   pfn restore(p : Play, game : Ur.Save.Game, trips : List(Ur.Citizens.EvacuationTrip),
     saved_route : Option(List(Ur.Volcano.LavaRun)), new_region : Bool) : Play do
     let c = { game.city with shelter_demand: Ur.Citizens.shelter_demand(trips) }
@@ -411,7 +414,8 @@ mod Ur do
     let c = S.with_volcanic_shade(c, ash, clock_phase(c))
     let stats = S.stats(c)
     let walk_map = Ur.Citizens.walk_map(c)
-    let layer = if c.harbour < 0 do 8 else 0 end
+    let view = Ur.Session.snapshot(c)
+    let layer = if view.harbour < 0 do 8 else 0 end
     let people = Ur.Citizens.restore_with(c, trips, stats.routes, stats.people, stats.job_matches)
     let citizens = Ur.Citizens.index(c, people, int_to_float(S.absolute_day(c)) *. S.day_seconds() +. clock_phase(c))
     let food = Ur.Food.traffic(c, stats)
@@ -472,13 +476,13 @@ mod Ur do
         let game = { city: { city with volcano_ms: volcano_ms }, cx: p.cx, cz: p.cz, zoom: p.zoom, yaw: p.yaw, paused: p.paused, speed: p.speed }
         let evacuation = Ur.Citizens.evacuation_trips(Ur.Citizens.snapshot(p.citizens))
         let route = if p.city.volcanic && Ur.Volcano.animating(p.volcano_time) do Some(p.volcano_flow) else None end
-        match Ur.Save.save_session_with_route(p.save_path, { game: game, evacuation: evacuation }, route) do
+        match Ur.Save.write_text(p.save_path, Ur.Session.save({ game: game, evacuation: evacuation }, route)) do
           Ok(_) -> { p with saved: true, notice: "City saved.", confirm: :nothing }
           Err(error) -> { p with notice: error, confirm: :nothing }
         end
       :load_city ->
         if !p.boot && p.confirm != :load_city do { p with confirm: :load_city, notice: "Click Load again to replace the current city." } else
-          match Ur.Save.load_session_with_route(p.save_path) do
+          match read_saved_game(p.save_path) do
             Ok((session, route)) -> restore(p, session.game, session.evacuation, route, false)
             Err(error) -> { p with notice: error, confirm: :nothing }
           end
@@ -563,7 +567,7 @@ mod Ur do
         else if setup_row == 17 do { p with world_seed: int_mod_euclid(Authority.must(System.now_ms()), 2147483646) + 1 }
         else { p with setup: setup } end end
       let p = if setup_row == 19 do
-        restore(p, { city: S.unclaimed_setup(p.world_seed, p.setup), cx: S.overview_x(), cz: S.overview_z(), zoom: S.overview_zoom(), yaw: 0.55, paused: true, speed: 1 }, Nil, None, true)
+        restore(p, { city: Ur.Session.new_seeded(p.world_seed, p.setup), cx: S.overview_x(), cz: S.overview_z(), zoom: S.overview_zoom(), yaw: 0.55, paused: true, speed: 1 }, Nil, None, true)
       else p end
       let action = if was_setup || setup_row >= 0 || was_lighting do :nothing
         else if pressed(keys, p.keys, 15) do (if p.boot do :quit else :resume end)
@@ -898,7 +902,8 @@ mod Ur do
       let next_property = if property_requested do S.transact_property(c, parcel_focus) else c end
       let property_changed = S.get(next_property.property_status, parcel_focus) != previous_property
       let undo = if property_changed do Cons(stamp_clock(c, p.elapsed), List.take(undo, 15)) else undo end
-      let operation_changed = popup_action == 2 && popup == p.popup && !undone && S.can_pause_facility(next_property, popup)
+      let operation = Ur.Command.ToggleOperation(popup)
+      let operation_requested = popup_action == 2 && popup == p.popup && !undone && Ur.Command.available(next_property, operation)
       let service_changed = (popup_action == 3 || popup_action == 4) && popup == p.popup && !undone && S.get(next_property.stops, popup) == 2
       let freight_changed = popup_action >= 5 && popup_action <= 9 && popup == p.popup && !undone
       let (staff_lot, staff_delta) = if undone do (-1, 0)
@@ -906,14 +911,27 @@ mod Ur do
         else if parcel_open && p.sidebar_visible && p.sidebar_tab == 1 && click && !over_toolbar do
           (p.parcel_focus, Ur.Hud.parcel_staffing_at(mx, my, w, h))
         else (-1, 0) end end end
-      let next_staff = if staff_delta == 0 do next_property else S.adjust_staffing(next_property, staff_lot, staff_delta) end
-      let staffing_changed = S.get(next_staff.staffing_targets, staff_lot) != S.get(next_property.staffing_targets, staff_lot)
+      let facility_edit = if operation_requested do Ur.Session.apply(next_property, operation)
+        else if !service_changed && !freight_changed && staff_delta != 0 do
+          Ur.Session.apply(next_property, Ur.Command.AdjustStaffing(staff_lot, staff_delta))
+        else None end end
+      let (operation_changed, staffing_changed) = match facility_edit do
+        Some(edit) -> match edit.change do
+          ToggledOperation(_) -> (true, false)
+          AdjustedStaffing(_) -> (false, true)
+          _ -> (false, false)
+        end
+        None -> (false, false)
+      end
       let undo = if operation_changed || service_changed || freight_changed || staffing_changed do Cons(stamp_clock(next_property, p.elapsed), List.take(undo, 15)) else undo end
-      let c = if operation_changed do S.toggle_facility(next_property, popup)
-        else if service_changed do
-          if popup_action == 4 do S.cycle_bus_fare(next_property) else S.act(next_property, popup, 39) end
-        else if freight_changed do S.freight_action(next_property, popup, popup_action - 5)
-        else if staffing_changed do S.update_facility_staff(next_staff) else next_property end end end end
+      let c = match facility_edit do
+        Some(edit) -> edit.city
+        None ->
+          if service_changed do
+            if popup_action == 4 do S.cycle_bus_fare(next_property) else S.act(next_property, popup, 39) end
+          else if freight_changed do S.freight_action(next_property, popup, popup_action - 5)
+          else next_property end end
+      end
       let policy_changed = policy_changed || property_changed || operation_changed || service_changed || freight_changed || staffing_changed
       let preview_tool = if safety_open || parcel_open do 0 else tool end
       let sidewalk = S.sidewalk_tool(preview_tool) && c.harbour >= 0
@@ -1051,7 +1069,11 @@ mod Ur do
         None -> !List.is_empty(critical)
         Some(pending) -> List.any(critical, fn lot -> !List.any(pending.lots, fn old -> old == lot))
       end
-      let paint = requested_paint && !newly_affected
+      let construction_edit = if requested_paint && !newly_affected do
+        let command = if c.harbour < 0 do Ur.Command.FoundHarbour(preview.city.harbour) else Ur.Command.Construct(tool, preview) end
+        Ur.Session.apply(c, command)
+      else None end
+      let paint = Option.is_some(construction_edit)
       let cut = if newly_affected do Some({ route: route, lots: critical })
         else if route_commit do None else cut end end
       let route_cleared = utility_drafting && (paint || (route_release && !newly_affected) ||
@@ -1064,7 +1086,10 @@ mod Ur do
         else cleared end
       else draft end
       let undo = if paint do Cons(stamp_clock(c, p.elapsed), List.take(undo, 15)) else undo end
-      let c = if paint do Ur.Council.settle(Ur.Council.invest(c, preview.city, tool, preview.tiles)) else if (release || confirm || route_commit) && !preview.valid do { c with message: preview.reason } else c end end
+      let c = match construction_edit do
+        Some(edit) -> edit.city
+        None -> if (release || confirm || route_commit) && !preview.valid do { c with message: preview.reason } else c end
+      end
       let undo = if paint && S.patron(p.city) == 0 && S.patron(c) > 0 do Nil else undo end
       let anchor = if mouse do active else -1 end
       let just_landed = p.city.harbour < 0 && c.harbour >= 0
@@ -1805,7 +1830,7 @@ mod Ur do
           let days = S.clamp(Authority.must(Env.get_int("UR_FLOOD_DAYS", 1)), 0, 20)
           Ur.Scenario.advance_freight_days(Ur.Scenario.storm_site(), days)
         else if demo == 27 do Ur.Scenario.religious_city()
-        else if demo > 0 && !road_demo do Ur.Clock.advance(Ur.Scenario.civic_region(Ur.Scenario.connected_region()), 480) else Ur.Sim.unclaimed() end end end end end end end end end end end end end end end end end end end end end end end end end
+        else if demo > 0 && !road_demo do Ur.Clock.advance(Ur.Scenario.civic_region(Ur.Scenario.connected_region()), 480) else Ur.Session.new() end end end end end end end end end end end end end end end end end end end end end end end end end
       let c = match road_fixture do Some(setup) -> setup.city | None -> c end
       -- UR_WORLD_SEED=n starts on the unclaimed region generated from seed n, for screenshots of a generated map
       let volcano_demo = Authority.must(Env.get_int("UR_VOLCANO_VIEW", 0))
@@ -1813,7 +1838,7 @@ mod Ur do
       let subsea_view = volcano_demo == 4 || volcano_demo == 5
       let world_seed = Authority.must(Env.get_int("UR_WORLD_SEED",
         if subsea_view do Ur.Subsea.preview_seed() else if volcano_view do Ur.Caldera.preview_seed() else 0 end end))
-      let c = if world_seed > 0 do S.unclaimed_setup(world_seed, S.default_setup()) else c end
+      let c = if world_seed > 0 do Ur.Session.new_seeded(world_seed, S.default_setup()) else c end
       let demo_hour = Authority.must(Env.get_int("UR_CLOCK_HOUR", if industrial do 12 else -1 end))
       -- UR_WEATHER (0 clear .. 4 severe rain) holds the drawn weather, for screenshots; the simulation keeps its own.
       let forced_weather = S.clamp(Authority.must(Env.get_int("UR_WEATHER", -1)), -1, 4)
@@ -1833,7 +1858,12 @@ mod Ur do
       let c = S.restore_rain(c)
       let landing_x = Authority.must(Env.get_int("UR_LAND_X", -1))
       let landing_z = Authority.must(Env.get_int("UR_LAND_Z", -1))
-      let c = if landing_x >= 0 && landing_x < S.width() && landing_z >= 0 && landing_z < S.depth() do S.land(c, S.index(landing_x, landing_z)) else c end
+      let c = if landing_x >= 0 && landing_x < S.width() && landing_z >= 0 && landing_z < S.depth() do
+        match Ur.Session.apply(c, Ur.Command.FoundHarbour(S.index(landing_x, landing_z))) do
+          Some(edit) -> edit.city
+          None -> c
+        end
+      else c end
       -- a demo may build a breakwater of UR_BREAKWATER seawall parcels across the swell on open water, to show its lee
       let wall_len = if demo > 0 do S.clamp(Authority.must(Env.get_int("UR_BREAKWATER", 0)), 0, 12) else 0 end
       let wall_sea = Ur.Sea.state_at(c, clock_phase(c))

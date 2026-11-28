@@ -1,0 +1,46 @@
+-- City edits shared by the desktop and browser. Input gestures, confirmation
+-- dialogs, and the lifetime of undo snapshots belong to the host.
+mod Ur.Command do
+  type CityCommand = FoundHarbour(Int) | Construct(Int, Ur.Build.Preview) | ToggleOperation(Int) | AdjustStaffing(Int, Int)
+
+  -- These are directly edited parcels. Networks and assignments can change
+  -- elsewhere, so the footprint alone is insufficient for scene invalidation.
+  type CityChange = FoundedHarbour(Int, Int) | Built(List(Int)) | ToggledOperation(Int) | AdjustedStaffing(Int)
+  type CommandReceipt = { city : Ur.Sim.City, change : CityChange }
+
+  -- A construction preview must describe this city snapshot and tool. The host
+  -- prepares the preview and confirms any utility cuts before applying it.
+  fn available(city : Ur.Sim.City, command : CityCommand) : Bool do
+    match command do
+      FoundHarbour(lot) -> Ur.Sim.can_land(city, lot)
+      Construct(_, preview) -> preview.valid && preview.changed
+      ToggleOperation(lot) ->
+        Ur.Sim.valid(lot) && Ur.Sim.can_pause_facility(city, lot) && !Ur.Sim.building_offline(city, lot)
+      AdjustStaffing(lot, delta) ->
+        if !Ur.Sim.valid(lot) || (delta != -1 && delta != 1) do false else
+          let target = Ur.Sim.staffing_target(city, lot) + delta
+          target >= 0 && target <= Ur.Sim.staffing_capacity(city, lot)
+        end
+    end
+  end
+
+  -- Only a committed edit returns a receipt. Keep the incoming city as the
+  -- undo snapshot and refresh simulation-derived views after a receipt.
+  fn apply(city : Ur.Sim.City, command : CityCommand) : Option(CommandReceipt) do
+    if !available(city, command) do None else
+      match command do
+        FoundHarbour(lot) ->
+          let next = Ur.Sim.land(city, lot)
+          Some({ city: next, change: FoundedHarbour(lot, next.harbour_basin) })
+        Construct(tool, preview) ->
+          let next = Ur.Council.settle(Ur.Council.invest(city, preview.city, tool, preview.tiles))
+          Some({ city: next, change: Built(preview.tiles) })
+        ToggleOperation(lot) ->
+          Some({ city: Ur.Sim.toggle_facility(city, lot), change: ToggledOperation(lot) })
+        AdjustStaffing(lot, delta) ->
+          let edited = Ur.Sim.adjust_staffing(city, lot, delta)
+          Some({ city: Ur.Sim.update_facility_staff(edited), change: AdjustedStaffing(lot) })
+      end
+    end
+  end
+end

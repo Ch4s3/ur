@@ -24,6 +24,58 @@ open .march/Ur.app
 
 The wrapper stays attached to this checkout; it is not a distributable bundle.
 
+## Browser preview
+
+Run `./scripts/browser-preview.sh` and open
+[Ur](http://127.0.0.1:8765/ur/) in your browser. Browsers without WebGPU use the
+top-down planning map. Found a harbour on a
+highlighted shoreline parcel to open the construction toolbar. Add `?traffic`
+to start in a prebuilt town with an overpass and commuters.
+
+The launcher builds this Ur checkout with the adapter in `../strata/browser/ur`.
+It needs Node.js, Python 3, LLVM Clang with `wasm-ld`, and a built March
+browser checkout. The default is `~/code/march-browser` at March revision
+`969f4c7b9` or newer. Build it with `dune build bin/main.exe
+forge/bin/main.exe`. Use `STRATA_UR_MARCH_HOME` and `STRATA_WASM_CLANG` to select
+the browser toolchain. Use `--build-only` to generate `.march/browser-preview/site`
+without starting a server, or set `UR_BROWSER_PORT` to change the port.
+
+The browser shares the desktop toolbar's groups, tabs, tool art, prices, and
+construction requirements. Drag to build or zone parcels. For planned streets
+and crossings, place pins and choose **Build** or press **Enter**. Use the
+planning view for parcel overlays. The city overview shows the next startup
+objective, residents, jobs filled, and development demand. Choose **Inspect**
+and click a parcel to see its conditions, traffic, occupancy, or development
+status in either view.
+The inspector also lets you pause or resume eligible operations and adjust
+staffing targets. In 3D, choose **Tunnel cutaway** in Layers or press **T** to
+see beneath the terrain and water along road tunnels.
+
+**Undo** or **Z** restores one of the last 16 building or facility edits, including the
+city's date before that edit. **Save city** stores one snapshot in this
+browser, including the camera and date. Reload the main preview to resume it.
+Use **Export city** to download a save or **Load file** to open one from either
+the desktop or browser game. **New city** opens a fresh region and keeps the
+previous browser save available until you save again.
+Finish ongoing evacuations and eruptions on desktop before importing those saves.
+**Advance month** runs Ur's daily simulation through the next monthly settlement
+and yields to the browser between groups of simulation phases.
+Settlement advances fish stocks. Use the fish layer or inspect open water to
+see them.
+
+Run `./scripts/verify-browser.sh` to build the preview and compare the native
+and WASM command and connected-region results. The default connected-region
+check covers months 0, 1, and 12. Add `--long` for months 120 and 600 as well.
+The check also loads the last native save in WASM and advances it one month.
+With a newer March checkout for the browser, set `UR_NATIVE_MARCH_HOME` to
+the desktop compiler checkout for the native side of this comparison.
+
+`Ur.Session` is the common game lifecycle. It creates a region, applies city
+commands, advances the calendar, publishes a parcel snapshot, and encodes or
+loads a save. Desktop keeps its scene, task scheduling, and file storage.
+The browser adapter runs the same calendar phases with collection between
+steps and stores saves in the browser.
+
 ## First playable loop
 
 Extend the harbour road. Zone housing and employment beside connected roads.
