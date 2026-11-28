@@ -424,6 +424,28 @@ mod Ur.Ocean do
   doc "Whether any seawall was built or removed between [a] and [b]: the swell must be refracted again round the new breakwaters, though the coast is the same."
   fn walls_touched(a : Ur.Sim.City, b : Ur.Sim.City) : Bool do walls_from(a, b, 0) end
 
+  pfn development_touched(a : Ur.Sim.City, b : Ur.Sim.City, lot : Int) : Bool do
+    if lot >= S.count() do false else
+      let developed = (S.get(a.buildings, lot) > 0) != (S.get(b.buildings, lot) > 0) ||
+        (S.get(a.construction, lot) > 0) != (S.get(b.construction, lot) > 0) ||
+        (S.get(a.plants, lot) > 0) != (S.get(b.plants, lot) > 0) ||
+        (S.get(a.fire_recovery, lot) > 0) != (S.get(b.fire_recovery, lot) > 0) ||
+        (S.get(a.flood_damage, lot) > 0) != (S.get(b.flood_damage, lot) > 0)
+      if developed && (low_or_shore(a, lot, 0) || low_or_shore(b, lot, 0)) &&
+        cells_wet_differ(a, b, lot, 0) do true
+      else development_touched(a, b, lot + 1) end
+    end
+  end
+
+  -- Settlement can level the ground under new construction without changing
+  -- its parcel height. Check those parcels at the sea floor's cell scale.
+  fn settlement_touched(a : Ur.Sim.City, b : Ur.Sim.City) : Bool do
+    seabed_touched(a, b) || walls_touched(a, b) ||
+      ((!same_ints(a.heights, b.heights, 0) || !same_ints(a.canals, b.canals, 0) ||
+        S.public_work_visuals_changed(a, b)) && coast_touched(a, b)) ||
+      development_touched(a, b, 0)
+  end
+
   -- A rebuilt coast: the new field and the padded parcels whose water changed.
   type Rebuild = { field : Field, changed : List(Int) }
   pfn changed_from(a : Field, b : Field, cell : Int, acc : List(Int)) : List(Int) do
