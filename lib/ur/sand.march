@@ -15,14 +15,34 @@ mod Ur.Sand do
   doc "How many rough days in a row make a shaping storm: 4 (tuned by UR_SAND_REPLAY over 20 years on the classic map and seeds 1..4: at Normal 0..17 storms, about one every three years on average; 3 days gave 1.3..4.5 a year)."
   fn run_needed() : Int do 4 end
 
+  type SandDay = CountedSea(Ur.Sim.City) | ShapeShore(Ur.Sim.City)
+
+  fn reset_run(c : Ur.Sim.City) : Ur.Sim.City do { c with sea_run: 0, sand_peak: 0 } end
+
+  pfn count_day(c : Ur.Sim.City, cm : Int, sector : Int) : SandDay do
+    if c.sea_features == 0 || S.sea_storms(c) == 0 do CountedSea({ c with sea_run: 0 })
+    else if cm >= rough() do
+      if c.sea_run == 0 || cm > c.sand_peak do CountedSea({ c with sea_run: c.sea_run + 1, sand_peak: cm, sand_sector: sector })
+      else CountedSea({ c with sea_run: c.sea_run + 1 }) end
+    else if c.sea_run >= run_needed() do ShapeShore(c)
+    else CountedSea(reset_run(c)) end end end
+  end
+
+  pfn shape_day(day : SandDay, shape : Ur.Sim.City -> Ur.Sim.City) : Ur.Sim.City do
+    match day do
+      CountedSea(city) -> city
+      ShapeShore(city) -> reset_run(shape(city))
+    end
+  end
+
   doc "City [c] after a day whose counted open sea was [cm] with the wind toward sector [sector]: the storm's run grows on a rough day; on the first calm day after a run long enough, [shape] moves the sand. Never on Calm, nor for a city saved before reefs and bars."
   fn day_with(c : Ur.Sim.City, cm : Int, sector : Int, shape : Ur.Sim.City -> Ur.Sim.City) : Ur.Sim.City do
-    if c.sea_features == 0 || S.sea_storms(c) == 0 do { c with sea_run: 0 }
-    else if cm >= rough() do
-      if c.sea_run == 0 || cm > c.sand_peak do { c with sea_run: c.sea_run + 1, sand_peak: cm, sand_sector: sector }
-      else { c with sea_run: c.sea_run + 1 } end
-    else if c.sea_run >= run_needed() do { (shape(c)) with sea_run: 0, sand_peak: 0 }
-    else { c with sea_run: 0, sand_peak: 0 } end end end
+    shape_day(count_day(c, cm, sector), shape)
+  end
+
+  fn begin_day(c : Ur.Sim.City) : SandDay do
+    let s = Ur.Sea.state_at(c, 0.0)
+    count_day(c, Ur.Sea.counted_on(c, S.absolute_day(c)), Ur.Sea.sector(Math.atan2(s.wind_z, s.wind_x)))
   end
 
   -- the changes against [base]: every cell whose depth or kind differs
@@ -83,17 +103,30 @@ mod Ur.Sand do
     | MeasureSand(Ur.Sim.City, Ur.Sim.City)
   type StormProgress = ContinueStorm(StormWork) | CompletedStorm(Ur.Sim.City, Ur.Ocean.Field)
 
-  fn begin_storm(c : Ur.Sim.City, f : Ur.Ocean.Field) : StormWork do
+  pfn storm_swell(c : Ur.Sim.City, depths : NativeF32Arr) : Strata.Waves.Swell do
     let height = int_to_float(c.sand_peak) /. 100.0
     let heading = Ur.Sea.sector_heading(c.sand_sector)
     let w = O.padded_width() * 4
     let h = O.padded_depth() * 4
     let corner = int_to_float(0 - O.ring()) *. 8.0
-    let sw = Strata.Waves.solve_sea(Ur.Sea.swell_depths(f, c.seawalls), w, h, corner, corner, 2.0, Math.cos(heading), Math.sin(heading), Ur.Sea.wavelength(height), height)
+    Strata.Waves.solve_sea(depths, w, h, corner, corner, 2.0, Math.cos(heading), Math.sin(heading), Ur.Sea.wavelength(height), height)
+  end
+
+  pfn shift_work(c : Ur.Sim.City, own : Ur.Ocean.Field, swell : Strata.Waves.Swell) : StormWork do
+    let now = { floor: { depth: own.floor, w: O.cells_wide(), h: O.cells_deep() }, kind: own.kind }
+    ShiftSand(c, now, swell)
+  end
+
+  -- Refract over the morning's coast and move sand on the day's updated floor.
+  fn begin_surveyed_storm(c : Ur.Sim.City, depths : NativeF32Arr, field : Ur.Ocean.Field) : StormWork do
+    shift_work(c, field, storm_swell(c, depths))
+  end
+
+  fn begin_storm(c : Ur.Sim.City, f : Ur.Ocean.Field) : StormWork do
+    let sw = storm_swell(c, Ur.Sea.swell_depths(f, c.seawalls))
     -- the city's own floor, not [f], which may be from before its latest edit
     let own = O.simulation_field(c)
-    let now = { floor: { depth: own.floor, w: O.cells_wide(), h: O.cells_deep() }, kind: own.kind }
-    ShiftSand(c, now, sw)
+    shift_work(c, own, sw)
   end
 
   pfn record_storm(c : Ur.Sim.City, now : Strata.Seabed.Features, after : Strata.Seabed.Features) : Ur.Sim.City do
@@ -154,7 +187,6 @@ mod Ur.Sand do
 
   doc "City [c] after today's sea over floor [f]: `day_with` the counted open sea and its wind, moving the sand with `storm` when a shaping storm ends."
   fn day(c : Ur.Sim.City, f : Ur.Ocean.Field) : Ur.Sim.City do
-    let s = Ur.Sea.state_at(c, 0.0)
-    day_with(c, Ur.Sea.counted_on(c, S.absolute_day(c)), Ur.Sea.sector(Math.atan2(s.wind_z, s.wind_x)), fn (x : Ur.Sim.City) -> storm(x, f))
+    shape_day(begin_day(c), fn (x : Ur.Sim.City) -> storm(x, f))
   end
 end

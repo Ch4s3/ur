@@ -64,8 +64,12 @@ mod Ur.Session do
     | SampleEnergy(Ur.Clock.DayStart, Ur.Sim.MonthBudgetWork, NativeIntArr)
     | DevelopParcels(Ur.Clock.DayStart, Ur.Sim.MonthSettlement, NativeIntArr)
     | CloseCalendar(Ur.Clock.DayStart, Ur.Sim.City, NativeIntArr)
+    | SurveyStorm(Ur.Clock.DayStart, Ur.Sim.City, NativeIntArr, NativeF32Arr, Ur.Ocean.FieldWork)
+    | RefractStorm(Ur.Clock.DayStart, Ur.Sim.City, NativeIntArr, NativeF32Arr, Ur.Ocean.Field)
+    | SettleStorm(Ur.Clock.DayStart, NativeIntArr, Ur.Sand.StormWork)
     | ReportCalendar(Int, Ur.Sim.City)
   type SessionDayProgress = ContinueDay(SessionDayWork) | CompletedDay(Ur.Clock.Day)
+  type CalendarClose = CloseReady(Ur.Sim.City) | CloseWithStorm(Ur.Sim.City, NativeF32Arr)
   type CoastalDay = NeedCoastSurvey | NeedCoastalWaves(Ur.Sea.Forecast) | BeginCoastalDay(SessionDayWork)
 
   pfn day_with_traffic(city : Ur.Sim.City, traffic : NativeIntArr) : SessionDayWork do
@@ -86,7 +90,11 @@ mod Ur.Session do
     end
   end
 
-  fn step_day(work : SessionDayWork, parcel_batch : Int, live : Bool, before_close : (Ur.Sim.City) -> Ur.Sim.City) : SessionDayProgress do
+  pfn report_day(start : Ur.Clock.DayStart, city : Ur.Sim.City, traffic : NativeIntArr) : SessionDayProgress do
+    ContinueDay(ReportCalendar(start.month, Clock.prepare_close(start, city, traffic)))
+  end
+
+  pfn step_calendar(work : SessionDayWork, parcel_batch : Int, live : Bool, before_close : Ur.Sim.City -> CalendarClose) : SessionDayProgress do
     match work do
       PrepareCalendar(start, city, traffic) ->
         ContinueDay(SettleCalendar(start, S.prepare_calendar_day(city, traffic), traffic))
@@ -100,20 +108,50 @@ mod Ur.Session do
         if S.month_projects_done(settlement) do ContinueDay(CloseCalendar(start, S.finish_month_settlement(settlement), traffic))
         else ContinueDay(DevelopParcels(start, S.advance_month_projects(settlement, S.clamp(parcel_batch, 1, S.count())), traffic)) end
       CloseCalendar(start, city, traffic) ->
-        ContinueDay(ReportCalendar(start.month, Clock.prepare_close(start, before_close(city), traffic)))
+        match before_close(city) do
+          CloseReady(next) -> report_day(start, next, traffic)
+          CloseWithStorm(next, depths) -> ContinueDay(SurveyStorm(start, next, traffic, depths, Ur.Ocean.begin_field(next)))
+        end
+      SurveyStorm(start, city, traffic, depths, coast) ->
+        match Ur.Ocean.step_field(coast) do
+          ContinueField(next) -> ContinueDay(SurveyStorm(start, city, traffic, depths, next))
+          CompletedField(field) -> ContinueDay(RefractStorm(start, city, traffic, depths, field))
+        end
+      RefractStorm(start, city, traffic, depths, field) ->
+        ContinueDay(SettleStorm(start, traffic, Ur.Sand.begin_surveyed_storm(city, depths, field)))
+      SettleStorm(start, traffic, storm) ->
+        match Ur.Sand.step_storm(storm) do
+          ContinueStorm(next) -> ContinueDay(SettleStorm(start, traffic, next))
+          CompletedStorm(city, _) -> report_day(start, Ur.Sand.reset_run(city), traffic)
+        end
       ReportCalendar(month, city) -> CompletedDay(Clock.finish_close(month, city, live))
     end
   end
 
-  pfn run_day(work : SessionDayWork, live : Bool, before_close : (Ur.Sim.City) -> Ur.Sim.City) : Ur.Clock.Day do
-    match step_day(work, S.count(), live, before_close) do
+  fn step_day(work : SessionDayWork, parcel_batch : Int, live : Bool, before_close : (Ur.Sim.City) -> Ur.Sim.City) : SessionDayProgress do
+    step_calendar(work, parcel_batch, live, fn city -> CloseReady(before_close(city)))
+  end
+
+  pfn coastal_effects(city : Ur.Sim.City, coast : CoastSurvey) : CalendarClose do
+    match Ur.Sand.begin_day(Ur.Fish.day(city, coast.habitat)) do
+      CountedSea(next) -> CloseReady(next)
+      ShapeShore(next) -> CloseWithStorm(next, coast.sea.depths)
+    end
+  end
+
+  fn step_coastal_day(work : SessionDayWork, parcel_batch : Int, coast : CoastSurvey) : SessionDayProgress do
+    step_calendar(work, parcel_batch, false, fn city -> coastal_effects(city, coast))
+  end
+
+  pfn run_day(work : SessionDayWork, live : Bool, before_close : (Ur.Sim.City) -> CalendarClose) : Ur.Clock.Day do
+    match step_calendar(work, S.count(), live, before_close) do
       ContinueDay(next) -> run_day(next, live, before_close)
       CompletedDay(day) -> day
     end
   end
 
   fn advance_day(city : Ur.Sim.City, traffic : NativeIntArr, live : Bool, before_close : (Ur.Sim.City) -> Ur.Sim.City) : Ur.Clock.Day do
-    run_day(day_with_traffic(city, traffic), live, before_close)
+    run_day(day_with_traffic(city, traffic), live, fn next -> CloseReady(before_close(next)))
   end
 
   -- Settle complete months under the traffic each morning produces.
@@ -123,7 +161,7 @@ mod Ur.Session do
         NeedCoastSurvey -> advance_with_coast(city, months, survey_coast(city, Ur.Ocean.simulation_field(city)))
         NeedCoastalWaves(forecast) -> advance_with_coast(city, months, survey_waves(coast, forecast))
         BeginCoastalDay(work) ->
-          let day = run_day(work, false, fn next -> Ur.Fish.day(next, coast.habitat))
+          let day = run_day(work, false, fn next -> coastal_effects(next, coast))
           advance_with_coast(day.city, months - (day.city.month - city.month), coast)
       end
     end

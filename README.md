@@ -62,6 +62,8 @@ Finish ongoing evacuations and eruptions on desktop before importing those saves
 and yields to the browser between groups of simulation phases.
 Settlement advances fish stocks and applies local wave conditions. Inspect
 open water for the wave height and fish stocks, or view stocks on the fish layer.
+When a sustained coastal storm passes, the seabed changes the shoals and
+the following days' fishing grounds and waves.
 
 Run `./scripts/verify-browser.sh` to build the preview and compare the native
 and WASM command and connected-region results. The default connected-region
