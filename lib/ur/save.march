@@ -1690,11 +1690,15 @@ mod Ur.Save do
       Err(_) -> false
     end
   end
-  fn load_session_with_route(path : String) : Result((Session, Option(List(Ur.Volcano.LavaRun))), String) do
+  fn read_text(path : String) : Result(String, String) do
     match File.read(path) do
-      Ok(Ok(text)) -> decode_session_with_route(text)
+      Ok(Ok(text)) -> Ok(text)
       _ -> Err("Could not read the saved city.")
     end
+  end
+  fn load_session_with_route(path : String) : Result((Session, Option(List(Ur.Volcano.LavaRun))), String) do
+    let? text = read_text(path)
+    decode_session_with_route(text)
   end
   fn load_session(path : String) : Result(Session, String) do
     let? (session, _) = load_session_with_route(path)
@@ -1704,15 +1708,18 @@ mod Ur.Save do
     let? session = load_session(path)
     Ok(session.game)
   end
-  fn save_session_with_route(path : String, session : Session, route : Option(List(Ur.Volcano.LavaRun))) : Result(Unit, String) do
+  fn write_text(path : String, text : String) : Result(Unit, String) do
     let staging = path ++ "." ++ int_to_string(Authority.must(Process.pid())) ++ ".tmp"
-    match File.write(staging, encode_session_with_route(session, route)) do
+    match File.write(staging, text) do
       Ok(Ok(_)) -> match File.rename(staging, path) do
         Ok(Ok(_)) -> Ok(())
         _ -> Err("Could not replace the saved city.")
       end
       _ -> Err("Could not write the saved city.")
     end
+  end
+  fn save_session_with_route(path : String, session : Session, route : Option(List(Ur.Volcano.LavaRun))) : Result(Unit, String) do
+    write_text(path, encode_session_with_route(session, route))
   end
   fn save_session(path : String, session : Session) : Result(Unit, String) do save_session_with_route(path, session, None) end
   -- The lighting settings live beside the saved city, a JSON array of each row's step.

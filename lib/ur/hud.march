@@ -7,6 +7,7 @@ mod Ur.Hud do
   alias Ur.ReligionUi as Religion
   alias Ur.UiTheme as Theme
   import Ur.UiTheme.{label, fitted, panel}
+  import Ur.ParcelDetails.{parcel_title, parcel_location, zone_heading}
   ptype InspectorKind = TileInspector | BuildingInspector | CitizenInspector
   pfn inspector_accent(kind : InspectorKind) : (Float, Float, Float, Float) do
     match kind do
@@ -38,9 +39,6 @@ mod Ur.Hud do
     let u = U.rect(u, 0, x, y, w, 40.0, (0.08, 0.14, 0.17, 1.0))
     let u = fitted(u, x +. 8.0, y +. 3.0, w -. 16.0, 10.0, title, false)
     fitted(u, x +. 8.0, y +. 16.0, w -. 16.0, 14.0, value, true)
-  end
-  pfn parcel_location(lot : Int) : String do
-    int_to_string(lot % S.width()) ++ ", " ++ int_to_string(lot / S.width())
   end
   pfn chart_surface(a : Strata.Ui.Ui, x : Float, y : Float, w : Float, h : Float) : Strata.Ui.Ui do
     let a = U.rect(a, 0, x, y, w, h, Theme.well())
@@ -525,16 +523,8 @@ mod Ur.Hud do
     step > 0 && !sidebar && x >= 18.0 && x < 420.0 && y >= 207.0 && y < 315.0
   end
   pfn starter_guide(a : Strata.Ui.Ui, step : Int, x : Float, y : Float, width : Float, paused : Bool) : Strata.Ui.Ui do
-    let (title, instruction, detail) = match step do
-      1 -> ("Choose a harbour", "Click a cyan parcel on a low shoreline.", "The harbour opens trade and starts your utility networks.")
-      2 -> ("Build your first street", "Roads / Streets / Local street", "Drag inland from the harbour to give buildings frontage.")
-      3 -> ("Connect a power source", "Utilities / Power / Solar array", "Use Lay power line to connect it to the harbour.")
-      4 -> ("Secure fresh water", "Utilities / Water / Rain collector or Freshwater well", "Lay pipe to connect it. Collectors fill after rainfall.")
-      5 -> ("Set up sewage", "Utilities / Water / Ocean outfall", "Pipe it to the shore. A trade school unlocks water recycling.")
-      6 -> ("Zone your first blocks", "Zoning / Land use / Housing zone and Employment zone", "Zone beside the street, within reach of pipes and power.")
-      _ -> ("Wait for construction", if paused do "Press Space to resume." else "Let time run so homes and workplaces can finish." end,
-        "Check a parcel for any remaining service or demand limits.")
-    end
+    let (title, instruction, detail) = Ur.Session.starter_guide(step,
+      if paused do "Press Space to resume." else "Let time run so homes and workplaces can finish." end)
     let a = Theme.frame(a, x, y, width, 108.0, 47.0, Theme.accent())
     let a = label(a, x +. 12.0, y +. 8.0, 10.0, "START YOUR TOWN  ·  " ++ int_to_string(step) ++ " / 7", false)
     let a = label(a, x +. 12.0, y +. 25.0, 17.0, title, true)
@@ -650,29 +640,6 @@ mod Ur.Hud do
       district_policy(label(a, x +. 515.0, y +. 2.0, 13.0, "+", true), c, x, top, row + 1)
     end
   end
-  pfn zone_heading(c : Ur.Sim.City, lot : Int) : String do
-    match S.get(c.zones, lot) do
-      1 -> "Housing zone"
-      2 -> "Employment zone"
-      4 -> "Industrial zone"
-      _ -> "Mixed-use zone"
-    end
-  end
-  pfn parcel_title(c : Ur.Sim.City, lot : Int, road : Int, kind : Int) : String do
-    let name = if lot == c.harbour do "Founding harbour" else if S.get(c.canal_docks, lot) == 2 do "Canal freight quay"
-      else if S.get(c.canal_docks, lot) == 1 do "Water taxi dock"
-      else if S.undeveloped_zone(c, lot) do zone_heading(c, lot) else if S.freight_port(c, lot) || S.get(c.ferries, lot) > 0 do "Freight dock" else if S.get(c.stops, lot) == 2 do "Bus stop" else if S.get(c.stops, lot) == 4 do "Subway station"
-      else if S.get(c.quays, lot) > 0 do "Waterfront promenade" else if road > 0 do S.road_name(road)
-      else if kind > 0 do S.building_name(c, lot)
-      else if S.fire_rebuilding(c, lot) do "Fire ruin"
-      else if S.get(c.buildings, lot) > 0 do S.building_name(c, lot)
-      else if S.get(c.public_parking, lot) > 0 do S.parking_name(S.get(c.public_parking, lot))
-      else if S.get(c.heights, lot) == 0 do "Water" else "Parcel" end end end end end end end end end end end end end end
-    if S.automatic_canal_gate(c, lot) do "Automatic flood gate"
-      else if S.canal_footbridge(c, lot) > 0 do "Canal footbridge"
-      else if S.water_bus_yard(c, lot) do "Water bus maintenance dock"
-      else if S.water_bus_site(c, lot) do "Water bus stop" else name end end end end
-  end
   pfn parcel_kind(c : Ur.Sim.City, lot : Int) : InspectorKind do
     if S.building_name(c, lot) != "" || S.fire_rebuilding(c, lot) || lot == c.harbour do BuildingInspector else TileInspector end
   end
@@ -784,11 +751,10 @@ mod Ur.Hud do
   pfn parcel(a : Strata.Ui.Ui, c : Ur.Sim.City, st : Ur.Sim.Stats, x : Float, y : Float, width : Float, hover : Int, reason : String) : Strata.Ui.Ui do
     if !S.valid(hover) do label(a, x, y +. 63.0, 15.0, "Click a parcel to inspect it.", true) else
       let road = S.get(c.roads, hover)
-      let kind = S.get(c.plants, hover)
       let height = S.get(c.heights, hover)
       let style = parcel_kind(c, hover)
       let building = match style do BuildingInspector -> true | _ -> false end
-      let title = parcel_title(c, hover, road, kind)
+      let title = parcel_title(c, hover)
       let title_width = width -. (if S.temple_tier(c, hover) > 0 do 172.0 else 56.0 end)
       let a = inspector_header(a, x -. 8.0, y +. 49.0, width -. 20.0, 51.0, style)
       let a = fitted(a, x, y +. 53.0, title_width, 20.0, title, true)
@@ -2316,7 +2282,7 @@ mod Ur.Hud do
       let road = S.get(c.roads, lot)
       let kind = S.get(c.plants, lot)
       let shelter = Ur.Evacuation.capacity(c, lot)
-      let name = parcel_title(c, lot, road, kind)
+      let name = parcel_title(c, lot)
       let box = fitted(box, x, y +. 5.0, width -. 54.0, 18.0, name, true)
       let heat = S.local_temperature(c, lot)
       let temp = int_to_string(heat / 10) ++ "." ++ int_to_string(heat % 10) ++ " °C"
@@ -2399,24 +2365,17 @@ mod Ur.Hud do
         label(box, x, y +. 81.0, 10.0, "Rain refills the tank. Water use draws it down.", false)
       else if S.can_pause_facility(c, lot) do
         let paused = S.facility_paused(c, lot)
-        let (active, idle, stop, resume, detail) = match kind do
-          11 -> ("Discharge enabled", "Discharge disabled", "Disable discharge", "Enable discharge", "Sewage needs another outlet or treatment.")
-          35 -> ("Ocean dumping enabled", "Ocean dumping disabled", "Disable ocean dumping", "Enable ocean dumping", "Severe coastal pollution harms fishing.")
-          36 -> ("Incineration enabled", "Incineration paused", "Pause burning", "Resume burning", int_to_string(S.get(c.waste_stock, lot)) ++ " ash awaiting pickup")
-          _ -> ("Teaching enabled", "Teaching paused", "Pause teaching", "Resume teaching",
-            if paused do "Campus and qualifications are retained." else "24 postgraduate seats" end)
-        end
-        let box = label(box, x, y +. 57.0, 13.0, if paused do idle else active end, true)
+        let operation = Ur.ParcelDetails.facility_operation(c, lot)
+        let box = label(box, x, y +. 57.0, 13.0, operation.status, true)
         let upkeep = S.parcel_facility_upkeep(c, lot)
         let box = label(box, x, y +. 81.0, 11.0, "Facility upkeep $" ++ int_to_string(upkeep) ++ " / month", false)
-        let box = label(box, x, y +. 106.0, 10.0, detail, false)
+        let box = label(box, x, y +. 106.0, 10.0, operation.detail, false)
         let jobs = S.job_slots(c, lot)
         let box = if jobs > 0 do label(box, x, y +. 127.0, 10.0,
           int_to_string(S.get(st.staffed_jobs, lot)) ++ "/" ++ int_to_string(jobs) ++ " staff · " ++ S.job_vacancy_reason(c, st, lot), true) else box end
-        let action = if paused do resume else stop end
         let box = U.rect(box, 0, x, y +. 154.0, width -. 24.0, 36.0,
           if paused do (0.20, 0.39, 0.32, 1.0) else (0.32, 0.26, 0.18, 1.0) end)
-        label(box, x +. 10.0, y +. 164.0, 12.0, action, true)
+        label(box, x +. 10.0, y +. 164.0, 12.0, operation.action, true)
       else if kind == 16 || kind == 17 || kind == 34 do
         let summary = if kind == 16 do int_to_string(List.length(c.waste_runs)) ++ " trucks scheduled today"
           else if kind == 17 do int_to_string(S.get(c.waste_sites, lot)) ++ " / " ++ int_to_string(S.landfill_capacity()) ++ " stored"

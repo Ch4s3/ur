@@ -1,0 +1,29 @@
+mod BrowserParity do
+  needs IO.Console
+  needs IO.FileWrite
+  needs IO.Process
+
+  pfn checkpoints(city : Ur.Sim.City, months : List(Int), directory : String) : Unit do
+    match months do
+      Nil -> ()
+      Cons(month, rest) ->
+        let next = Ur.Session.advance(city, month - city.month)
+        let game = { city: next, cx: 240.0, cz: 176.0, zoom: 120.0, yaw: 0.55, paused: true, speed: 1 }
+        let name = int_to_string(month)
+        let _ = match File.write(directory ++ "/" ++ name ++ ".json", Ur.Session.save({ game: game, evacuation: Nil }, None)) do
+          Ok(Ok(_)) -> Authority.must(println(name))
+          _ -> panic("Could not write parity snapshot for month " ++ name)
+        end
+        checkpoints(next, rest, directory)
+    end
+  end
+
+  fn main() : Unit do
+    let long = Authority.must(Env.get_int("UR_BROWSER_PARITY_LONG", 0)) == 1
+    let months = if long do [0, 1, 12, 120, 600] else [0, 1, 12] end
+    let directory = Authority.must(Env.get("UR_BROWSER_PARITY_OUT", ""))
+    if directory == "" do panic("Set UR_BROWSER_PARITY_OUT to an existing output directory.") else
+      checkpoints(Ur.Scenario.connected_region(), months, directory)
+    end
+  end
+end

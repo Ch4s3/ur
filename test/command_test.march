@@ -1,0 +1,82 @@
+mod CommandTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+
+  pfn expect(c : Ur.Sim.City, command : Ur.Command.CityCommand) : Ur.Command.CommandReceipt do
+    match Ur.Session.apply(c, command) do
+      Some(edit) -> edit
+      None -> panic("Expected the command to apply")
+    end
+  end
+
+  pfn build(c : Ur.Sim.City, tool : Int, start : Int, finish : Int) : Ur.Command.CommandReceipt do
+    let quote = Ur.Build.preview(c, tool, start, finish)
+    let edit = expect(c, Ur.Command.Construct(tool, quote))
+    match edit.change do
+      Built(lots) -> Test.assert_true(lots == quote.tiles, "Construction reports the quoted parcels")
+      _ -> panic("Expected a construction receipt")
+    end
+    Test.assert_eq_int(c.cash - edit.city.cash, quote.cost, "A build charges its quote")
+    edit
+  end
+
+  fn main(_cap : Cap(IO)) : Unit do
+    let region = Ur.Session.new()
+    Test.assert_eq_int((Ur.Session.snapshot(region)).harbour, -1, "A fresh session is unclaimed")
+    Test.assert_true(Option.is_none(Ur.Session.apply(region, Ur.Command.FoundHarbour(-1))), "Invalid founding is rejected")
+    let c = (expect(region, Ur.Command.FoundHarbour(462))).city
+    Test.assert_true(Option.is_none(Ur.Session.apply(c, Ur.Command.FoundHarbour(462))), "An established harbour cannot be founded again")
+    let bad = Ur.Command.Construct(1, Ur.Build.preview(c, 1, -1, -1))
+    Test.assert_false(Ur.Command.available(c, bad), "An invalid build is unavailable")
+    Test.assert_true(Option.is_none(Ur.Command.apply(c, bad)), "An invalid build produces no edit")
+    let road = build(c, 1, 463, 468)
+    Test.assert_eq_int(S.get(c.roads, 463), 0, "Previous city remains usable for undo")
+    Test.assert_eq_int(S.get(road.city.roads, 463), 1, "The road was built")
+    let outfall = build(road.city, 17, 521, 521)
+    let depot = build(outfall.city, 76, 523, 523)
+    let operating = Ur.Session.advance(depot.city, 1)
+    let view = Ur.Session.snapshot(operating)
+    Test.assert_eq_int(view.month, 1, "Advancement publishes the settled month")
+    Test.assert_eq_int(view.width * view.depth, NativeArray.length_int(view.roads), "Snapshot size matches its parcel data")
+    let game = { city: operating, cx: 240.0, cz: 176.0, zoom: 120.0, yaw: 0.55, paused: true, speed: 1 }
+    let saved = Ur.Session.save({ game: game, evacuation: Nil }, Some(Nil))
+    let operating = match Ur.Session.load(saved) do
+      Ok((loaded, Some(Nil))) ->
+        Test.assert_eq_int(loaded.game.city.month, 1, "Load restores the settled month")
+        Test.assert_eq_int(loaded.game.city.cash, operating.cash, "Load restores the treasury")
+        loaded.game.city
+      _ -> panic("Expected a session and its saved lava route")
+    end
+    match Ur.Session.load("{") do
+      Err(_) -> ()
+      _ -> panic("Malformed saves cannot replace the session")
+    end
+    let full = Ur.Command.AdjustStaffing(523, 1)
+    Test.assert_false(Ur.Command.available(operating, full), "A full target cannot be increased")
+    Test.assert_true(Option.is_none(Ur.Command.apply(operating, full)), "An unavailable action produces no edit")
+    let operation = Ur.Command.ToggleOperation(521)
+    Test.assert_true(Ur.Command.available(operating, operation), "The working outfall can be paused")
+    let paused = expect(operating, operation)
+    match paused.change do
+      ToggledOperation(lot) -> Test.assert_eq_int(lot, 521, "The toggle reports its parcel")
+      _ -> panic("Expected an operation receipt")
+    end
+    let staffed = expect(paused.city, Ur.Command.AdjustStaffing(523, -1))
+    match staffed.change do
+      AdjustedStaffing(lot) -> Test.assert_eq_int(lot, 523, "Staffing reports its parcel")
+      _ -> panic("Expected a staffing receipt")
+    end
+    Test.assert_true(S.facility_paused(staffed.city, 521), "The outfall stays paused after another edit")
+    Test.assert_eq_int(S.staffing_target(staffed.city, 523), 1, "The depot has one funded target")
+    Test.assert_eq_int(S.staffing_target(paused.city, 523), 2, "The prior staffing target is intact")
+    let offline = { operating with flood_damage: NativeArray.set_int(operating.flood_damage, 521, 2) }
+    Test.assert_true(Option.is_none(Ur.Command.apply(offline, operation)), "An offline facility cannot be toggled")
+    let c = staffed.city
+    let _ = println("command-parity " ++ int_to_string(c.harbour) ++ " " ++ int_to_string(c.month) ++ " " ++ int_to_string(c.cash)
+      ++ " " ++ int_to_string(S.get(c.roads, 463)) ++ " " ++ int_to_string(S.get(c.plants, 521))
+      ++ " " ++ int_to_string(S.get(c.paused_facilities, 521)) ++ " " ++ int_to_string(S.staffing_target(c, 523))
+      ++ " " ++ int_to_string(S.job_slots(c, 523)))
+    ()
+  end
+end

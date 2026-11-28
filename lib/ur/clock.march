@@ -8,21 +8,37 @@ mod Ur.Clock do
   -- daily snapshot an interface asked for.
   type Day = { city : Ur.Sim.City, stats : Option(Ur.Sim.Stats) }
 
-  -- Finish a day `Ur.Sim.advance_day_with_traffic` has already simulated.
-  -- `live` keeps a statistics snapshot every day; otherwise one is taken
-  -- only when the month closes.
-  fn close_day(before : Ur.Sim.City, next : Ur.Sim.City, traffic : NativeIntArr, live : Bool) : Day do
-    let due = next.month != before.month
+  -- Capture these before advancing the day. Hosts can then discard the
+  -- previous city while closing the day.
+  type DayStart = { month : Int, work_orders : Int }
+  fn day_start(city : Ur.Sim.City) : DayStart do
+    { month: city.month, work_orders: List.length(city.public_works) }
+  end
+
+  fn prepare_close(start : DayStart, next : Ur.Sim.City, traffic : NativeIntArr) : Ur.Sim.City do
+    let due = next.month != start.month
     let next = if due do Ur.Treasury.close_month(next) else next end
-    let completed = List.length(next.public_works) < List.length(before.public_works)
+    let completed = List.length(next.public_works) < start.work_orders
     let next = if completed do Ur.Council.settle(next) else next end
     let next = Ur.Council.observe_religion(next)
-    let next = if due do next else S.drift_pollution(next, traffic) end
+    if due do next else S.drift_pollution(next, traffic) end
+  end
+
+  -- `live` keeps a statistics snapshot every day; otherwise one is taken
+  -- only when the month closes.
+  fn finish_close(month : Int, next : Ur.Sim.City, live : Bool) : Day do
+    let due = next.month != month
     if due || live do
       let st = S.stats(next)
       let city = if due do Ur.Council.advance_reporting(next, st.people, fn _ -> st) else next end
       { city: city, stats: Some(st) }
     else { city: next, stats: None } end
+  end
+
+  -- Finish a day `Ur.Sim.advance_day_with_traffic` has already simulated.
+  fn close_day(before : Ur.Sim.City, next : Ur.Sim.City, traffic : NativeIntArr, live : Bool) : Day do
+    let start = day_start(before)
+    finish_close(start.month, prepare_close(start, next, traffic), live)
   end
 
   -- Advance one day under the given road load.
