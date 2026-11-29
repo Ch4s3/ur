@@ -7,19 +7,17 @@ if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --build-only ) ]]; then
     exit 2
 fi
 
-strata="$(cd ../strata && pwd)"
-preview="$PWD/.march/browser-preview"
-site="$preview/site"
-mkdir -p "$site/ur" "$site/.build/ur"
+strata="$(scripts/strata-browser-root.sh)"
+build="${UR_BROWSER_BUILD:-$PWD/.march/browser-preview/build}"
+site="${UR_BROWSER_DIST:-$PWD/dist}"
+if [[ "$build" != /* ]]; then
+    build="$PWD/$build"
+fi
 
-STRATA_UR_HOME="$PWD" STRATA_UR_BROWSER_OUT="$preview/build" \
-    "$strata/browser/ur/build.sh"
-
-cp "$preview/build/"{core.wasm,tool-icons.json} "$site/.build/ur/"
-cp "$strata/test/fonts/NotoSans-Latin.ttf" "$strata/native/strata_font.OFL.txt" "$site/.build/ur/"
-cp "$strata/browser/ur/"{index.html,desktop-ui.css,details.css,details.mjs,app.mjs,camera.mjs,city-save.mjs,core.mjs,game-menu.mjs,inspector.mjs,render.mjs,desktop-render.mjs,desktop.wgsl,sun-volumes.mjs,toolbar.mjs,webgl-render.mjs} "$site/ur/"
+STRATA_UR_HOME="$PWD" STRATA_UR_BROWSER_OUT="$build" "$strata/browser/ur/build.sh"
+node "$strata/browser/web.mjs" "$strata/browser/ur/web.json" "$build" "$site"
 if [[ "${1:-}" != --build-only ]]; then
     port="${UR_BROWSER_PORT:-8765}"
-    echo "Ur browser preview: http://127.0.0.1:$port/ur/"
+    echo "Ur browser preview: http://127.0.0.1:$port/"
     exec python3 -m http.server "$port" --bind 127.0.0.1 --directory "$site"
 fi
