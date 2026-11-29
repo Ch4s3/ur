@@ -10,7 +10,7 @@ fi
 logs="$PWD/.march/browser-verification"
 mkdir -p "$logs"
 ur_root="$PWD"
-strata_root="$(cd ../strata && pwd)"
+strata_root="$(scripts/strata-browser-root.sh)"
 tests="$strata_root/browser/ur"
 
 run() {
@@ -27,27 +27,29 @@ run() {
 
 run wasm-build env STRATA_UR_HOME="$ur_root" STRATA_UR_BROWSER_OUT="$logs/wasm" "$tests/build.sh"
 
-# The browser toolchain can move ahead of the desktop compiler pin.
-if [[ -n "${UR_NATIVE_MARCH_HOME:-}" ]]; then
-    STRATA_MARCH_HOME="$UR_NATIVE_MARCH_HOME"
+# Use the desktop compiler pin for native checks when one is supplied.
+native_home="${UR_NATIVE_MARCH_HOME:-${STRATA_MARCH_HOME:-${STRATA_UR_MARCH_HOME:-}}}"
+if [[ -n "$native_home" ]]; then
+    STRATA_MARCH_HOME="$native_home"
+    source "$strata_root/scripts/env.sh"
 fi
-source ../strata/scripts/env.sh
-run native-commands forge test --release test/command_test.march
 
 build_headless() (
     local source_file=$1 name=$2
     # Isolate the simulation modules from the desktop application entry point.
-    cd "$logs" &&
-    mkdir -p headless-lib &&
-    ln -sfn "$ur_root/lib/ur" headless-lib/ur &&
-    ln -sfn "$strata_root/lib/strata" headless-lib/strata &&
-    cp "$ur_root/scripts/$source_file" "$name.march" &&
+    cd "$logs"
+    mkdir -p headless-lib
+    ln -sfn "$ur_root/lib/ur" headless-lib/ur
+    ln -sfn "$strata_root/lib/strata" headless-lib/strata
+    cp "$ur_root/$source_file" "$name.march"
     MARCH_LIB_PATH="$logs/headless-lib" march --compile --opt 1 -o "$logs/$name" \
         --ffi-c "$strata_root/native/strata_noise.c" --ffi-link -ffp-contract=off --ffi-link -fwrapv \
         "$name.march"
 )
-run native-parity-build build_headless browser-parity.march native-parity
-run native-emergency-fixtures-build build_headless browser-emergency-fixtures.march native-emergency-fixtures
+run native-commands-build build_headless test/command_test.march native-commands
+run native-commands "$logs/native-commands"
+run native-parity-build build_headless scripts/browser-parity.march native-parity
+run native-emergency-fixtures-build build_headless scripts/browser-emergency-fixtures.march native-emergency-fixtures
 
 fixtures="$logs/emergency-fixtures"
 mkdir -p "$fixtures"

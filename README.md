@@ -29,18 +29,19 @@ The wrapper stays attached to this checkout; it is not a distributable bundle.
 Play the [hosted browser build](https://ch4s3.github.io/ur/).
 
 Run `./scripts/browser-preview.sh` and open
-[Ur](http://127.0.0.1:8765/ur/) in your browser. The game uses a 3D view with
-WebGPU or WebGL 2. Found a harbour on a highlighted shoreline parcel to open
-the construction toolbar. Add `?traffic`
-to start in a prebuilt town with an overpass and commuters.
+[Ur](http://127.0.0.1:8765/) in your browser. The game uses WebGPU or WebGL 2.
+Found a harbour on a highlighted shoreline parcel to open the construction
+toolbar. Add `?traffic` to start with an overpass and commuters.
 
-The launcher builds this Ur checkout with the adapter in `../strata/browser/ur`.
-It needs Node.js, Python 3, LLVM Clang with `wasm-ld`, and a built March
-browser checkout. Use the March revision required by the Strata adapter.
-The default checkout is `~/code/march-browser`. Build it with
-`dune build bin/main.exe forge/bin/main.exe`. Use `STRATA_UR_MARCH_HOME` and `STRATA_WASM_CLANG` to select
-the browser toolchain. Use `--build-only` to generate `.march/browser-preview/site`
-without starting a server, or set `UR_BROWSER_PORT` to change the port.
+The launcher builds this checkout and fetches the pinned Strata source.
+Install Node.js, Python 3, Git, LLVM Clang with `wasm-ld`, and March with
+browser C FFI linking and `--wasm-tracing-heap`. Put March on PATH or
+set `STRATA_UR_MARCH_HOME` to a built checkout. Use `MARCH_WASM_CLANG`
+to select Clang and `STRATA_WEB_ROOT` to try a local Strata checkout.
+
+Use `--build-only` to write the same playable bundle to `dist/` without
+starting a server. Set `UR_BROWSER_PORT` or `UR_BROWSER_DIST` to override
+the port or output directory.
 
 The browser shares the desktop toolbar's groups, tabs, tool art, prices, and
 construction requirements, along with its title, game, and region setup menus.
@@ -81,10 +82,10 @@ loads a save. Desktop keeps its scene, task scheduling, and file storage.
 The browser adapter runs the same calendar phases with collection between
 steps and stores saves in the browser.
 
-To prepare a GitHub Pages update, build with `./scripts/browser-preview.sh --build-only`.
-Run `./scripts/package-pages.sh .march/browser-preview/site <empty-output-directory>`
-and overlay the generated files at the root of the `gh-pages` branch. Preserve
-the previous release so a cached entry page can still load its matching assets.
+To prepare a GitHub Pages update, run `./scripts/browser-preview.sh --build-only`.
+Test `dist/` and publish its contents unchanged at the root of `gh-pages`.
+Keep older release directories so cached launchers can still load their
+matching assets.
 
 ## First playable loop
 
