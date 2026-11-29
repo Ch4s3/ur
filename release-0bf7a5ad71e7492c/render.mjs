@@ -1,0 +1,71 @@
+import { desktopRenderer } from './desktop-render.mjs?v=13';
+import { webglRenderer } from './webgl-render.mjs?v=3';
+import { cameraProjection } from './camera.mjs?v=2';
+import { withDeadline } from './core.mjs?v=9';
+
+async function webgpuDevice() {
+  const adapter = await navigator.gpu?.requestAdapter();
+  return adapter ? adapter.requestDevice() : null;
+}
+
+export async function makeRenderer(canvas, width, depth, rasterSun, atlasLayers) {
+  const device = await withDeadline(webgpuDevice(), 3000, 'WebGPU did not respond.').catch(() => null);
+  if (device) {
+    try {
+      const attach = await withDeadline(prepareWebGPU(device, canvas, width, depth, rasterSun, atlasLayers),
+        10000, 'WebGPU could not prepare the terrain.');
+      const context = canvas.getContext('webgpu');
+      if (context) return attach(context);
+    } catch {
+      // The native terrain and buildings also run on WebGL 2.
+    }
+    device.destroy();
+  }
+  return webglRenderer(canvas, width, depth, atlasLayers);
+}
+
+async function prepareWebGPU(device, canvas, width, depth, rasterSun, atlasLayers) {
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  let context;
+  const view = new Float32Array(36);
+  const projection = view.subarray(4, 20);
+  const viewBuffer = device.createBuffer({ size: view.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const depthTexture = device.createTexture({
+    size: [canvas.width, canvas.height], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+  const desktop = await desktopRenderer(device, format, viewBuffer, width, depth, rasterSun, canvas, atlasLayers);
+  let frame = 0;
+  let priorCamera;
+
+  function render(_parcels, _harbour, hover, _landing, camera, { preview, layerColors, eruption, inspectedLot } = {}) {
+    desktop.preview(preview, inspectedLot, eruption, hover, layerColors);
+    view.set([width, depth, 0, frame++]);
+    view.copyWithin(20, 8, 20);
+    view.set(cameraProjection(camera, canvas.clientWidth / (canvas.clientHeight || 1)), 4);
+    const sameCamera = priorCamera && camera.cx === priorCamera.cx && camera.cz === priorCamera.cz &&
+      camera.yaw === priorCamera.yaw && camera.zoom === priorCamera.zoom;
+    view.set(desktop.historyState(Boolean(sameCamera)), 32);
+    priorCamera = { ...camera };
+    device.queue.writeBuffer(viewBuffer, 0, view);
+    const encoder = device.createCommandEncoder();
+    if (rasterSun) desktop.drawShadows(encoder);
+    const attachments = [{
+      view: context.getCurrentTexture().createView(),
+      clearValue: { r: 0.075, g: 0.29, b: 0.37, a: 1 }, loadOp: 'clear', storeOp: 'store',
+    }];
+    if (!rasterSun) attachments.push(...desktop.historyAttachments());
+    const pass = encoder.beginRenderPass({ colorAttachments: attachments, depthStencilAttachment: {
+      view: depthTexture.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard',
+    } });
+    desktop.draw(pass, projection);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  }
+
+  return target => {
+    context = target;
+    context.configure({ device, format });
+    device.addEventListener('uncapturederror', event => console.error(event.error.message));
+    return Object.assign(render, { desktop, backend: 'webgpu' });
+  };
+}
