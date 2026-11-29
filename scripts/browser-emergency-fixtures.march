@@ -1,0 +1,104 @@
+mod BrowserEmergencyFixtures do
+  needs IO.FileWrite
+  alias Ur.Citizens as Citizens
+  alias Ur.Sim as S
+
+  pfn write_fixture(name : String, city : Ur.Sim.City, trips : List(Ur.Citizens.EvacuationTrip),
+    route : Option(List(Ur.Volcano.LavaRun)), camera : (Float, Float, Float)) : Unit do
+    let (cx, cz, zoom) = camera
+    let game = { city: city, cx: cx, cz: cz, zoom: zoom, yaw: 0.55, paused: true, speed: 1 }
+    match File.write(name ++ ".json", Ur.Session.save({ game: game, evacuation: trips }, route)) do
+      Ok(Ok(_)) -> ()
+      _ -> panic("Could not write emergency fixture " ++ name)
+    end
+  end
+
+  pfn found(base : Ur.Sim.City) : Ur.Sim.City do
+    match List.find(List.range(0, S.count()), fn lot -> S.can_land(base, lot)) do
+      Some(lot) -> S.land(base, lot)
+      None -> panic("No harbour site for eruption fixture")
+    end
+  end
+
+  pfn land_eruption(before : Float, after : Float) : Unit do
+    let seed = Ur.Caldera.preview_seed()
+    let city = found(S.unclaimed_seeded(seed))
+    let site = Ur.Volcano.site(city)
+    let route = Ur.Volcano.layout(city, site)
+    let vent = Option.unwrap_or(site, -1)
+    if !S.valid(vent) do panic("No vent for the land eruption fixture") else () end
+    let (x, z) = Ur.Caldera.centre(seed)
+    let camera = (int_to_float(x * 8 + 4), int_to_float(z * 8 + 4), 65.0)
+    -- The road went down during cooling, after the lava reached this route.
+    let cooling = { city with volcano_ms: float_to_int(before *. 1000.0),
+      roads: NativeArray.set_int(city.roads, vent, 1) }
+    let (finished, settled) = Ur.Volcano.settle(cooling, route, before, after)
+    let (rebuilt, _) = Ur.Volcano.settle(cooling, Ur.Volcano.layout(cooling, site), before, after)
+    if !settled || Map.size(finished.basalt) == 0 || Map.keys(finished.basalt) == Map.keys(rebuilt.basalt) do
+      panic("Cooling fixture needs a saved route that differs from the rebuilt route")
+    else () end
+    write_fixture("volcano", cooling, Nil, Some(route), camera)
+    write_fixture("volcano-settled", { finished with volcano_ms: float_to_int(after *. 1000.0) }, Nil, None, camera)
+  end
+
+  pfn subsea_eruption(before : Float, after : Float) : Unit do
+    let base = found(S.unclaimed_seeded(Ur.Subsea.preview_seed()))
+    let city = Ur.Subsea.seed(base, Ur.Ocean.simulation_field(base), true)
+    let city = { city with volcano_ms: float_to_int(before *. 1000.0) }
+    let (finished, settled) = Ur.Subsea.settle(city, Ur.Ocean.simulation_field(city), before, after)
+    if !settled do panic("Subsea eruption fixture needs a growing vent") else () end
+    let x = city.subsea_vent % S.width()
+    let z = city.subsea_vent / S.width()
+    let camera = (int_to_float(x * 8 + 4), int_to_float(z * 8 + 4), 65.0)
+    write_fixture("subsea", city, Nil, None, camera)
+    write_fixture("subsea-settled", { finished with volcano_ms: float_to_int(after *. 1000.0) }, Nil, None, camera)
+  end
+
+  pfn walk(c : Ur.Sim.City, routes : NativeIntArr, residents : List(Ur.Citizens.Citizen),
+    ticks : Int) : List(Ur.Citizens.Citizen) do
+    if ticks == 0 do residents else
+      walk(c, routes, Citizens.step_with(c, routes, residents, 0.0, 0.5), ticks - 1)
+    end
+  end
+
+  pfn write_evacuation(name : String, city : Ur.Sim.City, people : List(Ur.Citizens.Citizen)) : Unit do
+    let trips = Citizens.evacuation_trips(people)
+    let city = { city with shelter_demand: Citizens.shelter_demand(trips) }
+    write_fixture(name, city, trips, None, (84.0, 164.0, 30.0))
+  end
+
+  pfn evacuation() : Unit do
+    let base = S.new()
+    let home = S.index(10, 20)
+    let school = S.index(10, 19)
+    let calm = { base with heights: NativeArray.make_int(S.count(), 24),
+      plants: NativeArray.set_int(base.plants, school, 18), clock_ms: 800 }
+    let water = NativeArray.set_int(NativeArray.set_int(calm.surface_water, home, 4), calm.harbour, 4)
+    let wet = { calm with surface_water: water, flood_active: true,
+      flood_damage: NativeArray.set_int(calm.flood_damage, home, 2) }
+    let routes = NativeArray.make_int(S.count(), 0)
+    let walking = walk(wet, routes, Citizens.refresh(wet, Citizens.refresh(calm, Nil)), 8)
+    if !List.any(walking, fn person -> person.home == home && Citizens.evacuating(person) && person.progress > 0.0) do
+      panic("Evacuation fixture needs a resident travelling to shelter")
+    else () end
+    let lodged = walk(wet, routes, walking, 80)
+    if !List.any(lodged, fn person -> person.home == home && person.location == school) do
+      panic("Evacuation fixture needs a resident who reached shelter")
+    else () end
+    let returning = walk(calm, routes, Citizens.refresh(calm, lodged), 1)
+    if !List.any(returning, fn person -> person.home == home && Citizens.returning_home(person)) do
+      panic("Evacuation fixture needs a resident returning home")
+    else () end
+    write_evacuation("evacuation", wet, walking)
+    write_evacuation("evacuation-sheltered", wet, lodged)
+    write_evacuation("evacuation-returning", calm, returning)
+  end
+
+  fn main() : Unit do
+    let after = Ur.Volcano.settle_time()
+    let before = after -. 1.0
+    land_eruption(before, after)
+    subsea_eruption(before, after)
+    evacuation()
+  end
+end

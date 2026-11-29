@@ -26,6 +26,8 @@ The wrapper stays attached to this checkout; it is not a distributable bundle.
 
 ## Browser preview
 
+Play the [hosted browser build](https://ch4s3.github.io/ur/).
+
 Run `./scripts/browser-preview.sh` and open
 [Ur](http://127.0.0.1:8765/ur/) in your browser. Browsers without WebGPU use the
 top-down planning map. Found a harbour on a
@@ -57,9 +59,11 @@ browser, including the camera and date. Reload the main preview to resume it.
 Use **Export city** to download a save or **Load file** to open one from either
 the desktop or browser game. **New city** opens a fresh region and keeps the
 previous browser save available until you save again.
-Finish ongoing evacuations and eruptions on desktop before importing those saves.
+Active evacuations and eruptions carry over when you import or export a city.
+Use **Resume emergencies** to continue a paused save.
 **Advance month** runs Ur's daily simulation through the next monthly settlement
-and yields to the browser between groups of simulation phases.
+and yields to the browser between groups of simulation phases. Live emergency
+clocks resume when settlement finishes.
 Settlement advances fish stocks and applies local wave conditions. Inspect
 open water for the wave height and fish stocks, or view stocks on the fish layer.
 When a sustained coastal storm passes, the seabed changes the shoals and
@@ -77,6 +81,10 @@ commands, advances the calendar, publishes a parcel snapshot, and encodes or
 loads a save. Desktop keeps its scene, task scheduling, and file storage.
 The browser adapter runs the same calendar phases with collection between
 steps and stores saves in the browser.
+
+To prepare a GitHub Pages update, build with `./scripts/browser-preview.sh --build-only`.
+Run `./scripts/package-pages.sh .march/browser-preview/site <empty-output-directory>`
+and publish the generated files at the root of the `gh-pages` branch.
 
 ## First playable loop
 

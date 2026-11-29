@@ -21,6 +21,79 @@ mod Ur.Session do
 
   fn clock_seconds(city : Ur.Sim.City) : Float do int_to_float(city.clock_ms) /. 1000.0 end
 
+  fn evacuation_demand(city : Ur.Sim.City, roster : Ur.Citizens.Roster) : Ur.Sim.City do
+    let demand = if Ur.Citizens.has_evacuation(roster) do
+      Ur.Citizens.shelter_demand(Ur.Citizens.evacuation_trips(Ur.Citizens.snapshot(roster)))
+    else None end
+    { city with shelter_demand: demand }
+  end
+
+  type Eruption = { time : Float, flow : List(Ur.Volcano.LavaRun) }
+  type EruptionStep = { city : Ur.Sim.City, eruption : Eruption, burns : List(Ur.Volcano.LavaHit), settled : Bool }
+
+  fn has_vent(city : Ur.Sim.City) : Bool do city.volcanic || S.valid(city.subsea_vent) end
+
+  fn resume_eruption(city : Ur.Sim.City, saved_route : Option(List(Ur.Volcano.LavaRun))) : Eruption do
+    let time = int_to_float(city.volcano_ms) /. 1000.0
+    let flow = if city.volcanic && Ur.Volcano.animating(time) do
+      match saved_route do
+        Some(runs) -> runs
+        None -> Ur.Volcano.layout(city, Ur.Volcano.site(city))
+      end
+    else Nil end
+    { time: time, flow: flow }
+  end
+
+  fn eruption_route(city : Ur.Sim.City, eruption : Eruption) : Option(List(Ur.Volcano.LavaRun)) do
+    if city.volcanic && Ur.Volcano.animating(eruption.time) do Some(eruption.flow) else None end
+  end
+
+  fn eruption_shade(city : Ur.Sim.City, eruption : Eruption, clock : Float) : Ur.Sim.City do
+    let day = S.day_seconds()
+    let phase = clock -. Math.floor(clock /. day) *. day
+    let (_, sun, _) = Ur.VolcanoSmoke.sun_direction(phase, day)
+    let ash = if sun > 0.02 && Ur.Volcano.animating(eruption.time) do
+      Ur.VolcanoRender.ash(city, Ur.CalderaLake.form(city), eruption.flow, eruption.time)
+    else Nil end
+    S.with_volcanic_shade(city, ash, phase)
+  end
+
+  fn edit_eruption(city : Ur.Sim.City, eruption : Eruption) : EruptionStep do
+    let time = eruption.time
+    let flow = if Ur.Volcano.spreading(time) do Ur.Volcano.layout(city, Ur.Volcano.site(city)) else eruption.flow end
+    let (next, burns) = Ur.Volcano.burn_hits(city, flow, time)
+    let flow = if List.is_empty(burns) do flow else Ur.Volcano.regrade(next, flow, burns) end
+    { city: next, eruption: { time: time, flow: flow }, burns: burns, settled: false }
+  end
+
+  pfn eruption_elapsed(eruption : Eruption, milliseconds : Int) : Float do
+    int_to_float(float_to_int(eruption.time *. 1000.0 +. 0.5) + milliseconds) /. 1000.0
+  end
+
+  fn subsea_eruption_due(city : Ur.Sim.City, eruption : Eruption, milliseconds : Int) : Bool do
+    S.valid(city.subsea_vent) && Ur.Volcano.animating(eruption.time) &&
+      !Ur.Volcano.animating(eruption_elapsed(eruption, milliseconds))
+  end
+
+  fn step_eruption(city : Ur.Sim.City, eruption : Eruption, milliseconds : Int, ocean : Option(Ur.Ocean.Field)) : EruptionStep do
+    let before = eruption.time
+    let after = eruption_elapsed(eruption, milliseconds)
+    let was_active = Ur.Volcano.animating(before)
+    let active = Ur.Volcano.animating(after)
+    let flow = if active && !was_active do Ur.Volcano.layout(city, Ur.Volcano.site(city)) else eruption.flow end
+    let (burned_city, burns) = if active && Math.floor(before *. 8.0) != Math.floor(after *. 8.0) do
+      Ur.Volcano.burn_hits(city, flow, after)
+    else (city, Nil) end
+    let flow = if List.is_empty(burns) do flow else Ur.Volcano.regrade(burned_city, flow, burns) end
+    let (land, land_settled) = Ur.Volcano.settle(burned_city, flow, before, after)
+    let (next, sea_settled) = match ocean do
+      Some(field) -> Ur.Subsea.settle(land, field, before, after)
+      None -> (land, false)
+    end
+    { city: next, eruption: { time: Ur.Volcano.phase(after), flow: if active do flow else Nil end },
+      burns: burns, settled: land_settled || sea_settled }
+  end
+
   fn starter_guide(step : Int, wait_instruction : String) : (String, String, String) do
     match step do
       1 -> ("Choose a harbour", "Click a cyan parcel on a low shoreline.", "The harbour opens trade and starts your utility networks.")
