@@ -2539,11 +2539,7 @@ mod Ur.Hud do
   end
   pfn crossing_profile(u : Strata.Ui.Ui, p : Ur.Build.Preview, a : Int, b : Int, x : Float, y : Float, scale : Float, i : Int) : Strata.Ui.Ui do
     if i >= 46 do u else
-      let t = int_to_float(i) /. 45.0
-      let step = float_to_int(int_to_float(S.span_distance(a, b)) *. t +. 0.5)
-      let lot = a + S.grade_step(a, b) * step
-      let ground = S.get(p.city.heights, lot)
-      let deck = S.grade_surface(p.city, a, b, t)
+      let (ground, deck) = Ur.Build.crossing_sample(p, a, b, i)
       let x0 = x +. int_to_float(i) *. 8.6
       let ink = if ground > 0 do (0.20, 0.37, 0.34, 0.93) else (0.15, 0.42, 0.57, 0.93) end
       let y0 = y +. 31.0 -. int_to_float(ground) *. scale
@@ -2553,19 +2549,6 @@ mod Ur.Hud do
       let u = U.rect(u, 0, x0, y1, 8.8, 2.0, (0.55, 0.95, 0.86, 1.0))
       crossing_profile(u, p, a, b, x, y, scale, i + 1)
     end
-  end
-  pfn crossing_clearance(p : Ur.Build.Preview, a : Int, b : Int) : Int do
-    let span = int_to_float(S.span_distance(a, b))
-    let bridge = S.bridge_rise(p.city, a) > 0
-    List.fold_left(p.tiles, -1, fn (least, i) ->
-      let transit = S.get(p.city.transit, i)
-      let crossed = S.get(p.city.roads, i) > 0 || (bridge && transit > 0 && transit < 4)
-      if i == a || i == b || !crossed do least else
-        let t = int_to_float(S.span_distance(a, i)) /. span
-        let clearance = if bridge do S.bridge_clearance(p.city, a, b, i)
-          else float_to_int(Math.abs(S.grade_surface(p.city, a, b, t) -. int_to_float(S.get(p.city.heights, i)))) end
-        if least < 0 || clearance < least do clearance else least end
-      end)
   end
   fn planner(u : Strata.Ui.Ui, d : Ur.Build.Draft, p : Ur.Build.Preview, tool : Int) : Strata.Ui.Ui do
     let x = planner_left(U.width(u))
@@ -2632,12 +2615,10 @@ mod Ur.Hud do
       if crossing && p.valid && p.changed do
         let a = Ur.Build.start_point(d)
         let b = if d.target >= 0 do d.target else Ur.Build.end_point(d) end
-        let clearance = if tool == 52 do -1 else crossing_clearance(p, a, b) end
+        let clearance = if tool == 52 do -1 else Ur.Build.crossing_clearance(p, a, b) end
         let u = if clearance < 0 do u else label(u, x +. 8.0, y +. 105.0, 9.0,
           Ur.Build.metres(clearance) ++ " vertical separation at crossed streets", false) end
-        let high = List.fold_left(p.tiles, 48, fn (high, lot) -> Math.max_int(high, S.get(p.city.heights, lot)))
-        let high = high + (if S.bridge_tool(tool) do d.bridge_rise * 4 else if tool == 50 do 24 else 0 end end)
-        crossing_profile(u, p, a, b, x +. 11.0, y +. 121.0, 30.0 /. int_to_float(high), 0)
+        crossing_profile(u, p, a, b, x +. 11.0, y +. 121.0, Ur.Build.crossing_scale(p, tool, d.bridge_rise), 0)
       else u end
     end
   end
