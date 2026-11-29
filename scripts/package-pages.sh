@@ -15,8 +15,8 @@ if [[ -n "$(ls -A "$output")" ]]; then
 fi
 
 assets=(core.wasm tool-icons.json NotoSans-Latin.ttf strata_font.OFL.txt)
-modules=(camera.mjs city-save.mjs core.mjs game-menu.mjs inspector.mjs render.mjs desktop-render.mjs desktop.wgsl sun-volumes.mjs)
-relocated=(desktop-ui.css app.mjs toolbar.mjs)
+modules=(camera.mjs city-save.mjs core.mjs details.mjs game-menu.mjs inspector.mjs render.mjs desktop-render.mjs desktop.wgsl sun-volumes.mjs webgl-render.mjs)
+relocated=(desktop-ui.css details.css app.mjs toolbar.mjs)
 
 # A cached entry page must load the matching modules, WASM and artwork.
 packager=$(shasum -a 256 "${BASH_SOURCE[0]}" | cut -d ' ' -f1)
@@ -39,5 +39,6 @@ for file in "${relocated[@]}"; do
     sed 's@\.\./\.build/ur/@./assets/@g' "$site/ur/$file" > "$output/$release/$file"
 done
 sed -e "s@\./desktop-ui\.css@./$release/desktop-ui.css@g" \
+    -e "s@\./details\.css@./$release/details.css@g" \
     -e "s@\./app\.mjs@./$release/app.mjs@g" "$site/ur/index.html" > "$output/index.html"
 touch "$output/.nojekyll"
