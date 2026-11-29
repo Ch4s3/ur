@@ -578,6 +578,30 @@ mod Ur.Build do
     end
     int_to_string(voxels / 4) ++ fraction ++ " m"
   end
+  fn crossing_sample(p : Preview, a : Int, b : Int, sample : Int) : (Int, Float) do
+    let t = int_to_float(sample) /. 45.0
+    let step = float_to_int(int_to_float(S.span_distance(a, b)) *. t +. 0.5)
+    let lot = a + S.grade_step(a, b) * step
+    (S.get(p.city.heights, lot), S.grade_surface(p.city, a, b, t))
+  end
+  fn crossing_scale(p : Preview, tool : Int, rise : Int) : Float do
+    let high = List.fold_left(p.tiles, 48, fn (high, lot) -> Math.max_int(high, S.get(p.city.heights, lot)))
+    let high = high + (if S.bridge_tool(tool) do rise * 4 else if tool == 50 do 24 else 0 end end)
+    30.0 /. int_to_float(high)
+  end
+  fn crossing_clearance(p : Preview, a : Int, b : Int) : Int do
+    let span = int_to_float(S.span_distance(a, b))
+    let bridge = S.bridge_rise(p.city, a) > 0
+    List.fold_left(p.tiles, -1, fn (least, i) ->
+      let transit = S.get(p.city.transit, i)
+      let crossed = S.get(p.city.roads, i) > 0 || (bridge && transit > 0 && transit < 4)
+      if i == a || i == b || !crossed do least else
+        let t = int_to_float(S.span_distance(a, i)) /. span
+        let clearance = if bridge do S.bridge_clearance(p.city, a, b, i)
+          else float_to_int(Math.abs(S.grade_surface(p.city, a, b, t) -. int_to_float(S.get(p.city.heights, i)))) end
+        if least < 0 || clearance < least do clearance else least end
+      end)
+  end
   fn quote(p : Preview, tool : Int) : String do
     let place = if S.valid(p.blocked) do " · Parcel " ++ int_to_string(p.blocked % S.width()) ++ ", " ++ int_to_string(p.blocked / S.width()) else "" end
     let grade = if S.bridge_tool(tool) do metres(p.rise) ++ " approach difference"
