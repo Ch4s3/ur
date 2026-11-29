@@ -1,0 +1,1277 @@
+import { makeRenderer } from './render.mjs?v=11';
+import { parcelRay, regionCamera, trafficCamera } from './camera.mjs';
+import { loadToolArt, makeToolbar, readCatalog, readString } from './toolbar.mjs?v=2';
+import { makeGameMenu } from './game-menu.mjs';
+import { readSavedCity, writeSavedCity } from './city-save.mjs';
+import { bindCommands, bindSaves, bindSnapshot, instantiateUr, monthProgress, readOverview, withDeadline } from './core.mjs?v=7';
+import { facilityAction, readFacilityControls, readInspector } from './inspector.mjs?v=2';
+
+const canvas = document.querySelector('#world');
+const status = document.querySelector('#status');
+const city = document.querySelector('#city');
+const overview = document.querySelector('#city-overview');
+const cityMetrics = document.querySelector('#city-metrics');
+const cityDemand = document.querySelector('#city-demand');
+const starterGuide = document.querySelector('#starter-guide');
+const starterTitle = document.querySelector('#starter-title');
+const starterInstruction = document.querySelector('#starter-instruction');
+const starterDetail = document.querySelector('#starter-detail');
+const parcel = document.querySelector('#parcel');
+const monthButton = document.querySelector('#month');
+const emergencyButton = document.querySelector('#emergency-pause');
+const emergencyStatus = document.querySelector('#emergency-status');
+const undoButton = document.querySelector('#undo');
+const saveButton = document.querySelector('#save-city');
+const loadButton = document.querySelector('#menu-load-file');
+const exportButton = document.querySelector('#export-city');
+const cityFile = document.querySelector('#city-file');
+const viewButton = document.querySelector('#view');
+const inspectButton = document.querySelector('#inspect');
+const inspector = document.querySelector('#inspector');
+const toolbarPanel = document.querySelector('#toolbar');
+const inspectorTitle = document.querySelector('#inspector-title');
+const inspectorRows = document.querySelector('#inspector-rows');
+const inspectorActions = document.querySelector('#inspector-actions');
+const facilityOperation = document.querySelector('#facility-operation');
+const staffingControls = document.querySelector('#staffing-controls');
+const staffingDecrease = document.querySelector('#staffing-decrease');
+const staffingIncrease = document.querySelector('#staffing-increase');
+const cameraControls = document.querySelector('#camera-controls');
+const mapControls = document.querySelector('#map-controls');
+const orbitButtons = mapControls.querySelectorAll('[data-camera^="orbit-"]');
+const webMenu = document.querySelector('#menu-web');
+const webActions = document.querySelector('#menu-web-actions');
+const gameMenuButton = document.querySelector('#menu-open');
+const layerLegend = document.querySelector('#layer-legend');
+const planControls = document.querySelector('#plan-controls');
+const planTool = document.querySelector('#plan-tool');
+const planOptions = document.querySelector('#plan-options');
+const planMessage = document.querySelector('#plan-message');
+const planBuild = document.querySelector('#plan-build');
+const planRemove = document.querySelector('#plan-remove');
+const planConfirm = document.querySelector('#plan-confirm');
+const planCancel = document.querySelector('#plan-cancel');
+const streetModes = ['Quick bend', 'Waypoints', 'Block', 'Grid', 'Replace corridor', 'Straight', 'Diagonal', 'Curve', 'Freeform'];
+const maxPins = 24;
+const maxCityFileBytes = 8 * 1024 * 1024;
+const tunnelLayer = 35;
+let relief = true;
+let initialCamera = regionCamera;
+const camera = { ...initialCamera };
+
+try {
+  const url = new URL(location.href);
+  const params = url.searchParams;
+  const fresh = params.has('new');
+  if (fresh) {
+    params.delete('new');
+    history.replaceState(null, '', url);
+  }
+  const comparison = params.has('compare');
+  if (comparison) document.body.classList.add('comparison');
+  const response = fetch(new URL('./assets/core.wasm', import.meta.url), { cache: 'no-cache' });
+  const core = await withDeadline(response.then(instantiateUr), 30000, 'Downloading Ur took too long.');
+  const commands = bindCommands(core);
+  const saves = bindSaves(core);
+  const { width, depth, read: snapshot, landings: readLandings } = bindSnapshot(core);
+  const mapView = { left: 0, top: 0, span: 1 };
+  const rasterSun = params.get('sun') === 'raster';
+  const demo = comparison || params.has('traffic') ? 'traffic' :
+    params.has('showcase') ? 'starter' : null;
+  for (const button of [loadButton, exportButton]) button.hidden = Boolean(demo);
+  const preset = { traffic: 2, starter: 1 }[demo] ?? 0;
+  if (!commands.start(preset)) throw new Error('Ur could not start.');
+  let saveNotice = '', savedCity = false;
+  if (!demo && !fresh) {
+    try {
+      savedCity = Boolean(await readSavedCity());
+    } catch (error) {
+      saveNotice = `Could not check for a saved city. ${error.message}`;
+    }
+  }
+  let foundingLots = readLandings();
+  const landing = lot => foundingLots[lot] !== 0;
+  const materialCount = core.ur_scene_material_count();
+  const [render, art] = await Promise.all([
+    makeRenderer(canvas, width, depth, rasterSun, materialCount, params.get('view') === '2d'),
+    comparison ? Promise.resolve(() => null) : withDeadline(loadToolArt(), 10000, 'Downloading the toolbar took too long.'),
+  ]);
+  let selected = null;
+  let founded = false;
+  let failed = false;
+  let saving = false;
+  let loading = false;
+  let settling = false;
+  let mode = 0, spacing = 4, rise = 0, spot = 0, flip = false, follow = false, waypoints = false;
+  let pins = [], pointer = null, pendingCut = null;
+  let previewTimer = 0, previewRequest = null;
+  let preview = null, layerColors = null, hovered = -1;
+  let eruption, eruptionRevision = -1;
+  let inspectedLot = -1, inspectedHour = -1, timedInspection = false;
+  let bypassSnap = false;
+  const toolbar = makeToolbar(toolbarPanel, art, chooseTool);
+  render.desktop?.textures(new Uint8Array(core.memory.buffer, core.ur_scene_textures(), materialCount * 1024),
+    new Float32Array(core.memory.buffer, core.ur_scene_emission_ptr(), materialCount * 4));
+  // Desktop advances one street hour per real second at 1× speed.
+  const day = 1.8;
+  const clockRate = day / 24;
+  let clock = comparison && params.get('compare') === 'night' ? 20 * clockRate :
+    demo === 'starter' ? 9 * clockRate : core.ur_initial_clock() / 1000;
+  let motionTime = 0;
+  let meshPhase = -1, meshTick = 0, meshCutSide = 0, requestedCutSide = 0;
+  let meshBatches, lampBatches;
+  let tunnelCutaway = false;
+  const cutSide = () => tunnelCutaway ? 1 + Number(Math.sin(camera.yaw) >= 0) + 2 * Number(Math.cos(camera.yaw) >= 0) : 0;
+  const hour = time => Math.floor((time % day) * 24 / day);
+  const signalTick = () => Math.floor(motionTime * 2);
+  const night = h => h >= 18 || h < 6;
+  const poseCount = core.ur_scene_pose_count();
+  const dynamicFirst = core.ur_scene_dynamic_first();
+  function uploadPoses(first, end) {
+    const offset = core.ur_scene_poses() + first * 8 * 4;
+    render.desktop.poses(new Float32Array(core.memory.buffer, offset, (end - first) * 8), first);
+  }
+  const volumeWords = core.ur_scene_volume_words();
+  const deckWords = core.ur_scene_deck_words();
+  render.desktop?.configureSun(volumeWords, deckWords);
+  let sceneVersion = 0, sceneUpdating = false;
+  function rebuildScene(relight = false) {
+    if (!render.desktop) return;
+    const version = ++sceneVersion;
+    const phase = clock, tick = signalTick();
+    const side = requestedCutSide = cutSide();
+    const batchSize = core.ur_scene_batch_size();
+    const batchCount = Math.ceil(width * depth / batchSize);
+    const pending = relight ? meshBatches.slice() : new Array(batchCount);
+    const lights = relight ? lampBatches.slice() : new Array(batchCount);
+    const volumes = [];
+    const decks = [];
+    const cutMask = !relight && side ? new Uint8Array(width * depth) : null;
+    let jobs = Array.from({ length: batchCount }, (_, batch) => batch);
+    if (relight) {
+      const changes = core.ur_scene_changes(meshPhase, phase, meshTick, tick);
+      const affected = new Uint8Array(core.memory.buffer, changes, batchCount);
+      jobs = jobs.filter(batch => affected[batch]);
+      if (!jobs.length) {
+        meshPhase = phase;
+        meshTick = tick;
+        return;
+      }
+    }
+    let next = 0;
+    const { stats } = snapshot();
+    const landingLots = stats[0] < 0 ? foundingLots : null;
+    function loadFrame() {
+      if (version !== sceneVersion) return;
+      try {
+        const start = performance.now();
+        do {
+          const batch = jobs[next++];
+          const first = batch * batchSize;
+          const count = core.ur_scene_batch(first, phase, tick, side);
+          const memory = core.memory.buffer;
+          pending[batch] = new Uint32Array(memory, core.ur_scene_ptr(), count * 8).slice();
+          if (cutMask) cutMask.set(new Uint8Array(memory, core.ur_scene_cut_mask(), batchSize), first);
+          const lamps = core.ur_scene_static_count();
+          if (!rasterSun) {
+            volumes.push([first, new Uint32Array(memory, core.ur_scene_volume_ptr(), batchSize * 4 * volumeWords).slice()]);
+            if (!relight) {
+              const shapes = new Uint32Array(memory, core.ur_scene_decks_ptr(), batchSize * deckWords);
+              for (let offset = 0; offset < shapes.length; offset += deckWords) {
+                if (shapes[offset]) decks.push(shapes.slice(offset, offset + deckWords));
+              }
+            }
+          }
+          lights[batch] = new Float32Array(memory, core.ur_scene_static_ptr(), lamps * 4).slice();
+        } while (next < jobs.length && performance.now() - start < 6);
+        if (next < jobs.length) requestAnimationFrame(loadFrame);
+        else {
+          uploadPoses(0, dynamicFirst);
+          if (!rasterSun) render.desktop.sunVolumes(volumes, relight ? null : decks);
+          render.desktop.staticLights(lights);
+          render.desktop.replace(pending, landingLots);
+          if (!relight) render.desktop.cutaway(cutMask);
+          meshBatches = pending;
+          lampBatches = lights;
+          meshPhase = phase;
+          meshTick = tick;
+          meshCutSide = side;
+          sceneUpdating = false;
+          if (relief) draw(hovered);
+          if (comparison && !rasterSun) {
+            let remaining = 63;
+            function settleSun() {
+              draw();
+              if (--remaining > 0) requestAnimationFrame(settleSun);
+              else document.documentElement.dataset.sceneReady = 'true';
+            }
+            requestAnimationFrame(settleSun);
+          } else document.documentElement.dataset.sceneReady = 'true';
+        }
+      } catch (error) {
+        sceneUpdating = false;
+        status.textContent = error.message;
+        console.error(error);
+      }
+    }
+    sceneUpdating = true;
+    if (!relight) delete document.documentElement.dataset.sceneReady;
+    requestAnimationFrame(loadFrame);
+  }
+  if (demo) {
+    initialCamera = demo === 'traffic' ? trafficCamera : { ...regionCamera, cx: 76, cz: 156, zoom: 42 };
+    Object.assign(camera, initialCamera);
+  }
+
+  let lastCaption = '';
+  function updateCaption(month, cash) {
+    const streetHour = String(hour(clock)).padStart(2, '0');
+    const caption = `Month ${month} · $${cash.toLocaleString()} · ${streetHour}:00`;
+    if (caption !== lastCaption) city.textContent = lastCaption = caption;
+  }
+
+  function updateActions(harbour) {
+    const locked = failed || settling;
+    const emergencies = core.ur_active_emergencies();
+    monthButton.disabled = locked || saving || loading || harbour < 0;
+    monthButton.title = emergencies ? 'Live emergencies hold their progress during monthly settlement.' : '';
+    viewButton.disabled = locked || !render.desktop;
+    mapControls.disabled = locked || saving || loading;
+    updateEmergencyActions();
+    if (!comparison) {
+      undoButton.disabled = locked || core.ur_undo_count() === 0;
+      loadButton.disabled = Boolean(demo) || locked || saving || loading;
+      webMenu.disabled = loadButton.disabled;
+      saveButton.disabled = !canSave(harbour);
+      exportButton.disabled = saveButton.disabled;
+      gameMenuButton.disabled = locked || saving || loading;
+      inspectButton.disabled = locked || harbour < 0;
+      inspectButton.setAttribute('aria-pressed', String(!inspectButton.disabled && !selected));
+    }
+  }
+
+  function updateEmergencyActions() {
+    const active = core.ur_active_emergencies();
+    const paused = Boolean(core.ur_emergencies_paused());
+    const events = [];
+    if (active & 1) events.push('Evacuation in progress');
+    if (active & 2) events.push(active & 4 ? 'Eruption in progress' : 'Volcano quiet');
+    const description = events.join(' · ');
+    if (emergencyStatus.textContent !== description) emergencyStatus.textContent = description;
+    emergencyStatus.hidden = emergencyButton.hidden = comparison || !active;
+    emergencyButton.disabled = failed || settling || loading || saving;
+    const label = paused ? 'Resume emergencies' : 'Pause emergencies';
+    if (emergencyButton.textContent !== label) emergencyButton.textContent = label;
+  }
+
+  function draw(hover = -1) {
+    const { stats, parcels } = snapshot();
+    const [harbour, month, cash] = stats;
+    updateCaption(month, cash);
+    updateActions(harbour);
+    updateEruptionMap();
+    render(parcels, harbour, hover, landing, relief, camera, { preview, layerColors, eruption, inspectedLot, mapView });
+  }
+
+  function updateEruptionMap() {
+    const revision = core.ur_eruption_revision();
+    if (revision === eruptionRevision) return false;
+    eruptionRevision = revision;
+    eruption = core.ur_active_emergencies() & 4
+      ? new Uint8Array(core.memory.buffer, core.ur_eruption_lots(), width * depth).slice()
+      : undefined;
+    return true;
+  }
+
+  function closeInspection() {
+    inspectedLot = -1;
+    inspector.hidden = true;
+    timedInspection = false;
+  }
+
+  function refreshInspection(lot = inspectedLot) {
+    if (!founded || selected || lot < 0) {
+      closeInspection();
+      return;
+    }
+    const currentHour = hour(clock);
+    const { Title: title, ...details } = readInspector(core, lot, currentHour);
+    if (!title) {
+      closeInspection();
+      return;
+    }
+    inspectedLot = lot;
+    inspectedHour = currentHour;
+    timedInspection = Object.hasOwn(details, 'Business hours') || Object.hasOwn(details, 'Power output');
+    if (details.Status === title) delete details.Status;
+    inspectorTitle.textContent = title;
+    inspectorRows.replaceChildren(...Object.entries(details).flatMap(([label, value]) => {
+      const term = document.createElement('dt');
+      const definition = document.createElement('dd');
+      term.textContent = label;
+      definition.textContent = value;
+      return [term, definition];
+    }));
+    const { operation, target, capacity } = readFacilityControls(core);
+    inspectorActions.hidden = !operation && capacity === 0;
+    facilityOperation.hidden = !operation;
+    facilityOperation.textContent = operation;
+    staffingControls.hidden = capacity === 0;
+    staffingDecrease.disabled = target === 0;
+    staffingIncrease.disabled = target >= capacity;
+    inspector.hidden = false;
+  }
+
+  function editFacility(action) {
+    if (failed || inspectedLot < 0 || selected) return;
+    try {
+      if (!commands.facility(inspectedLot, action)) return;
+      status.textContent = readString(core, core.ur_facility_message());
+      refreshToolbar();
+      refreshInspection();
+      rebuildScene();
+      draw(hovered);
+    } catch (error) {
+      stopSimulation(error);
+    }
+  }
+
+  let lastFrame, animationFailed = false;
+  function animate(now) {
+    if (animationFailed || failed) return;
+    if (!comparison) requestAnimationFrame(animate);
+    if (settling || document.hidden) { lastFrame = undefined; return; }
+    if (lastFrame !== undefined && now - lastFrame < 50) return;
+    const dt = lastFrame === undefined || gameMenu.isOpen() ? 0 : Math.min((now - lastFrame) / 1000, 0.1);
+    lastFrame = now;
+    try {
+      const active = core.ur_active_emergencies();
+      const running = active && !core.ur_emergencies_paused();
+      const step = founded && (!active || running) ? dt * (running ? core.ur_emergency_speed() : 1) : 0;
+      motionTime += step;
+      clock += step * clockRate;
+      if (running && dt > 0) {
+        core.ur_set_street_clock(clock);
+        if (core.ur_step_emergencies(Math.round(dt * 1000), Number(!relief))) {
+          refreshToolbar();
+          refreshInspection();
+          rebuildScene();
+          draw(hovered);
+        }
+      }
+      if (relief) {
+        const count = core.ur_scene_frame(motionTime, step, clock, meshCutSide);
+        const memory = core.memory.buffer;
+        const light = new Float32Array(memory, core.ur_scene_light(), 12);
+        uploadPoses(dynamicFirst, poseCount);
+        render.desktop.frame(new Uint32Array(memory, core.ur_scene_ptr(), count * 8), light,
+          new Float32Array(memory, core.ur_scene_lamps(), light[10] * 8));
+      } else {
+        core.ur_set_street_clock(clock);
+      }
+      if (active) updateEmergencyActions();
+      const currentHour = hour(clock), meshHour = hour(meshPhase);
+      if (timedInspection && currentHour !== inspectedHour) refreshInspection();
+      const lightingChanged = currentHour !== meshHour && (night(currentHour) || night(meshHour));
+      if (relief && (lightingChanged || signalTick() !== meshTick) && !sceneUpdating && document.documentElement.dataset.sceneReady) {
+        rebuildScene(true);
+      }
+      const { stats, parcels } = snapshot();
+      updateCaption(stats[1], stats[2]);
+      const eruptionChanged = updateEruptionMap();
+      if (relief || eruptionChanged) {
+        render(parcels, stats[0], hovered, landing, relief, camera, { preview, layerColors, eruption, inspectedLot, mapView });
+      }
+    } catch (error) {
+      animationFailed = true;
+      status.textContent = error.message;
+      console.error(error);
+    }
+  }
+
+  function refreshToolbar() {
+    founded = snapshot().stats[0] >= 0;
+    if (comparison) return;
+    refreshOverview();
+    const rows = founded ? readCatalog(core) : [];
+    if (!render.desktop) {
+      const tunnel = rows.find(row => row.group === 7 && row.tool === tunnelLayer);
+      if (tunnel) tunnel.lock = 'Tunnel cutaway requires WebGPU.';
+    }
+    const next = toolbar.update(rows, founded);
+    if ((selected?.group !== next?.group) || (selected?.page !== next?.page) || (selected?.tool !== next?.tool)) {
+      chooseTool(next);
+    } else if (next) {
+      selected = next;
+      if (selected.kind === 6 && selected.tool !== tunnelLayer) showLayer(selected);
+    }
+  }
+
+  function refreshOverview() {
+    overview.hidden = !founded;
+    if (!founded) return;
+    const { step, residents, employed, jobs, housing, shops, work, title, instruction, detail } = readOverview(core);
+    cityMetrics.textContent = `${residents.toLocaleString()} residents · ${employed.toLocaleString()} / ${jobs.toLocaleString()} jobs filled`;
+    cityDemand.textContent = `Demand · Housing ${housing}% · Shops ${shops}% · Jobs ${work}%`;
+    starterGuide.hidden = step === 0;
+    if (starterTitle.textContent !== title) starterTitle.textContent = title;
+    starterInstruction.textContent = instruction;
+    starterDetail.textContent = detail;
+  }
+
+  function stopSimulation(error) {
+    failed = true;
+    status.textContent = 'Simulation stopped. Reload to resume your last save or start a new city.';
+    updateActions(-1);
+    closeInspection();
+    canvas.style.pointerEvents = 'none';
+    toolbarPanel.hidden = true;
+    console.error(error);
+  }
+
+  function canSave(harbour = snapshot().stats[0]) {
+    return !demo && !failed && !settling && !saving && !loading &&
+      (harbour >= 0 || Boolean(core.ur_active_emergencies() & 2));
+  }
+
+  async function saveCity() {
+    if (!canSave()) return false;
+    saving = true;
+    updateActions(snapshot().stats[0]);
+    try {
+      await writeSavedCity(saves.save(camera));
+      status.textContent = 'City saved in this browser.';
+      return true;
+    } catch (error) {
+      status.textContent = `Could not save the city. ${error.message}`;
+      return false;
+    } finally {
+      saving = false;
+      updateActions(snapshot().stats[0]);
+    }
+  }
+
+  function resetCity(cityCamera, message) {
+    const [harbour] = snapshot().stats;
+    clock = core.ur_initial_clock() / 1000;
+    motionTime = 0;
+    lastFrame = undefined;
+    foundingLots = readLandings();
+    hovered = -1;
+    parcel.textContent = '';
+    clearDraft();
+    closeInspection();
+    toolbar.clear();
+    restoreCamera(cityCamera, harbour);
+    refreshToolbar();
+    status.textContent = message;
+    rebuildScene();
+    draw();
+  }
+
+  function newRegion(...settings) {
+    try {
+      if (!core.ur_start_region(...settings)) return false;
+      resetCity(null, foundingMessage);
+      return true;
+    } catch (error) {
+      stopSimulation(error);
+      return false;
+    }
+  }
+
+  async function loadBrowserCity() {
+    try {
+      const bytes = await readSavedCity();
+      if (!bytes) return false;
+      const loaded = saves.load(bytes);
+      resetCity(loaded.camera, 'Saved city resumed.');
+      return true;
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) stopSimulation(error);
+      else status.textContent = `Could not load the city. ${error.message}`;
+      return false;
+    }
+  }
+
+  function exportCity() {
+    if (exportButton.disabled) return;
+    try {
+      const file = new Blob([saves.save(camera)], { type: 'application/json' });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ur-month-${snapshot().stats[1]}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status.textContent = 'City file exported.';
+    } catch (error) {
+      status.textContent = `Could not export the city. ${error.message}`;
+    }
+  }
+
+  async function loadCityFile() {
+    const file = cityFile.files[0];
+    cityFile.value = '';
+    if (!file || loadButton.disabled) return;
+    loading = true;
+    updateActions(snapshot().stats[0]);
+    try {
+      if (!file.size || file.size > maxCityFileBytes) throw new Error('Choose a city file between 1 byte and 8 MiB.');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (failed || (founded && !window.confirm('Replace the current city with this file? Unsaved edits will be lost.'))) return;
+      const loaded = saves.load(bytes);
+      const [harbour] = snapshot().stats;
+      if (gameMenu.isOpen()) gameMenu.close();
+      resetCity(loaded.camera, harbour < 0 ? `City file loaded. ${foundingMessage}` : 'City file loaded.');
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) stopSimulation(error);
+      else status.textContent = `Could not load the city. ${error.message}`;
+    } finally {
+      loading = false;
+      updateActions(snapshot().stats[0]);
+    }
+  }
+
+  function undoCity() {
+    if (failed || !core.ur_undo_count()) return;
+    try {
+      const previousMonth = snapshot().stats[1];
+      if (!commands.undo()) return;
+      const [harbour, month] = snapshot().stats;
+      clock = core.ur_initial_clock() / 1000;
+      motionTime = 0;
+      lastFrame = undefined;
+      foundingLots = readLandings();
+      clearDraft();
+      hovered = -1;
+      parcel.textContent = '';
+      refreshToolbar();
+      refreshInspection();
+      if (harbour < 0) {
+        initialCamera = regionCamera;
+        Object.assign(camera, initialCamera);
+        status.textContent = 'Harbour founding undone. Choose a highlighted shoreline parcel.';
+      } else {
+        status.textContent = month < previousMonth ? `City restored to month ${month}.` : 'Last city edit undone.';
+      }
+      rebuildScene();
+      draw();
+    } catch (error) {
+      stopSimulation(error);
+    }
+  }
+
+  async function advanceMonth() {
+    if (monthButton.disabled) return;
+    try {
+      const sandDay = core.ur_sand_day();
+      if (!commands.beginMonth()) throw new Error('The game could not start monthly settlement.');
+      settling = true;
+      canvas.inert = inspector.inert = toolbarPanel.inert = planControls.inert = true;
+      clearDraft();
+      status.textContent = core.ur_active_emergencies()
+        ? 'Settling the month… Live emergencies hold their progress until settlement finishes.'
+        : 'Settling the month…';
+      updateActions(snapshot().stats[0]);
+      sceneVersion++;
+      sceneUpdating = false;
+
+      let progress = monthProgress.pending;
+      while (progress === monthProgress.pending) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const deadline = performance.now() + 8;
+        do {
+          progress = commands.stepMonth();
+        } while (progress === monthProgress.pending && performance.now() < deadline);
+      }
+      if (progress !== monthProgress.settled) throw new Error('Monthly settlement stopped unexpectedly.');
+
+      settling = false;
+      clock = core.ur_initial_clock() / 1000;
+      refreshToolbar();
+      refreshInspection();
+      const settled = `Month ${snapshot().stats[1]} settled.`;
+      status.textContent = core.ur_sand_day() > sandDay ? `${settled} A coastal storm passed.` : settled;
+      rebuildScene();
+      draw(hovered);
+    } catch (error) {
+      stopSimulation(error);
+    } finally {
+      settling = false;
+      canvas.inert = inspector.inert = toolbarPanel.inert = planControls.inert = false;
+      updateActions(snapshot().stats[0]);
+    }
+  }
+
+  function focusOnHarbour(harbour) {
+    initialCamera = { ...regionCamera, cx: harbour % width * 8 + 4,
+      cz: Math.floor(harbour / width) * 8 + 4, zoom: 60 };
+    Object.assign(camera, initialCamera);
+  }
+
+  function restoreCamera(savedCamera, harbour) {
+    setMapView(0, 0, 1);
+    if (!savedCamera && harbour >= 0) focusOnHarbour(harbour);
+    else {
+      initialCamera = savedCamera ?? regionCamera;
+      Object.assign(camera, initialCamera);
+    }
+  }
+
+  function foundHarbour(lot) {
+    try {
+      if (!commands.found(lot)) {
+        status.textContent = 'Choose a highlighted shoreline parcel.';
+        return;
+      }
+      const { stats } = snapshot();
+      clock = core.ur_initial_clock() / 1000;
+      focusOnHarbour(stats[0]);
+      refreshToolbar();
+      status.textContent = 'Harbour founded. Drag a local street inland to give parcels frontage.';
+      rebuildScene();
+      draw(lot);
+    } catch (error) {
+      stopSimulation(error);
+    }
+  }
+
+  function setRelief(value) {
+    relief = value;
+    document.body.classList.toggle('planning', !relief);
+    viewButton.setAttribute('aria-pressed', String(value));
+    cameraControls.hidden = !relief;
+    for (const button of orbitButtons) button.hidden = !relief;
+    hovered = -1;
+    parcel.textContent = '';
+  }
+
+  function setCutaway(active) {
+    if (active === tunnelCutaway) return;
+    tunnelCutaway = active;
+    if (active) {
+      setRelief(true);
+      layerLegend.textContent = 'Tunnel cutaway. Press T to return to the surface.';
+    }
+    layerLegend.hidden = !active;
+    rebuildScene();
+  }
+
+  function showLayer(card) {
+    if (card.tool !== 0 && core.ur_read_layer(card.tool)) {
+      layerColors = new Uint8Array(core.memory.buffer, core.ur_layer_colors(), width * depth * 4).slice();
+      if (card.tool === 7) {
+        for (let offset = 0; offset < layerColors.length; offset += 4) {
+          if (layerColors[offset + 3]) layerColors.set([167, 121, 213], offset);
+        }
+      }
+      const parcelLegend = {
+        4: 'Amber: low pollution · Orange to red: higher concentrations',
+        5: 'Blue marks groundwater',
+        29: 'Gray: light wind · Blue: moderate wind · Amber: strong wind',
+        38: 'Pale blue: lighter rain · Deeper blue: heavier rain',
+      };
+      layerLegend.textContent = parcelLegend[card.tool] ?? readString(core, core.ur_layer_legend());
+      if (relief) setRelief(false);
+      layerLegend.hidden = !layerLegend.textContent;
+    } else {
+      layerColors = null;
+      layerLegend.hidden = true;
+      if (card.tool !== 0) status.textContent = `${card.name} is unavailable in the browser.`;
+    }
+  }
+
+  const guided = () => selected?.kind === 2 || (selected?.kind === 3 && mode > 0) ||
+    (selected?.kind === 4 && waypoints);
+  const freeform = () => selected?.kind === 3 && mode === 8;
+  const layout = () => selected?.kind === 3 && (mode === 2 || mode === 3);
+  const dragging = () => selected?.kind === 1 || (selected?.kind === 3 && mode === 0) ||
+    (selected?.kind === 4 && !waypoints);
+  const pinLimit = () => selected?.kind === 2 ? 2 :
+    selected?.kind === 3 && mode === 7 ? 3 :
+      selected?.kind === 3 && mode >= 2 && mode !== 8 ? 2 : maxPins;
+  const enoughPins = () => {
+    if (selected?.kind === 3 && (mode === 1 || mode === 4)) return pins.length >= 1;
+    return pins.length >= (selected?.kind === 3 && mode === 7 ? 3 : 2);
+  };
+
+  function message(text, invalid = false) {
+    planMessage.dataset.invalid = String(invalid);
+    if (planMessage.textContent !== text) planMessage.textContent = text;
+  }
+
+  function instructions() {
+    if (selected?.kind === 2) return 'Pin both ends, then choose Build or press Enter.';
+    if (selected?.kind === 3 && mode === 7) return 'Place a start, bend and end. Drag a pin to adjust.';
+    if (freeform()) return 'Drag across parcels, then choose Build or press Enter.';
+    if (layout()) return 'Drag to size the layout. Choose Build or press Enter.';
+    if (guided()) return 'Place pins, then choose Build.';
+    if (dragging()) return 'Drag across parcels and release to build.';
+    if (selected?.kind === 5) return 'Choose a sidewalk spot on a straight street.';
+    return 'Click a parcel to build.';
+  }
+
+  function updatePlanActions() {
+    planBuild.hidden = !guided() || pendingCut !== null;
+    planBuild.disabled = !enoughPins();
+    planRemove.hidden = !guided() || !pins.length || pendingCut !== null;
+    planConfirm.hidden = pendingCut === null;
+    planCancel.hidden = !pins.length && pendingCut === null;
+    for (const control of planOptions.querySelectorAll('input, select, button')) control.disabled = pendingCut !== null;
+  }
+
+  function clearDraft() {
+    clearTimeout(previewTimer);
+    previewTimer = 0;
+    previewRequest = null;
+    pins = [];
+    pendingCut = null;
+    pointer = null;
+    preview = null;
+    updatePlanActions();
+    if (selected?.kind < 6) message(instructions());
+  }
+
+  function option(label, control) {
+    const item = document.createElement('label');
+    item.append(document.createTextNode(label), control);
+    return item;
+  }
+
+  function choice(label, name, values, value, change) {
+    const select = document.createElement('select');
+    select.id = name;
+    for (const [id, title] of values) select.add(new Option(title, id));
+    select.value = value;
+    select.addEventListener('change', () => change(Number(select.value)));
+    return option(label, select);
+  }
+
+  function toggle(label, name, value, change) {
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.id = name;
+    checkbox.checked = value;
+    checkbox.addEventListener('change', () => change(checkbox.checked));
+    return option(label, checkbox);
+  }
+
+  function number(label, name, min, max, value, change) {
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.id = name;
+    input.min = min;
+    input.max = max;
+    input.value = value;
+    input.addEventListener('change', () => {
+      const requested = input.valueAsNumber;
+      const current = Math.max(min, Math.min(max, Number.isFinite(requested) ? Math.round(requested) : value));
+      input.value = current;
+      change(current);
+    });
+    return option(label, input);
+  }
+
+  function showPlanOptions() {
+    planControls.hidden = !selected || selected.kind >= 6;
+    planOptions.replaceChildren();
+    if (planControls.hidden) return;
+    planControls.classList.toggle('road-planner', selected.kind === 3);
+    planTool.textContent = selected.name;
+    if (selected.kind === 2 && selected.tool >= 124 && selected.tool <= 126 && selected.maxRise > selected.minRise) {
+      planOptions.append(number('Rise (m)', 'plan-rise', selected.minRise, selected.maxRise, rise, value => {
+        rise = value;
+        queuePreview(hovered);
+      }));
+    }
+    if (selected.kind === 3) {
+      for (const indexes of [[5, 6, 7, 8, 0], [1, 2, 3, 4]]) {
+        const tabs = document.createElement('div');
+        tabs.className = 'route-tabs';
+        for (const index of indexes) {
+          if (index === 4 && selected.tool === 33) continue;
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.route = index;
+          button.textContent = index === 4 ? 'Replace' : streetModes[index];
+          button.setAttribute('aria-pressed', String(index === mode));
+          button.addEventListener('click', () => {
+            mode = index;
+            clearDraft();
+            showPlanOptions();
+            planOptions.querySelector(`[data-route="${index}"]`).focus({ preventScroll: true });
+            queuePreview(hovered);
+          });
+          tabs.append(button);
+        }
+        planOptions.append(tabs);
+      }
+      if (mode === 3) {
+        planOptions.append(number('Spacing (parcels)', 'plan-spacing', 2, 16, spacing, value => {
+          spacing = value;
+          queuePreview(hovered);
+        }));
+      }
+    }
+    if (selected.kind === 4) {
+      planOptions.append(toggle('Waypoints', 'utility-waypoints', waypoints, value => {
+        waypoints = value;
+        clearDraft();
+        queuePreview(hovered);
+      }));
+      planOptions.append(toggle('Flip bend', 'utility-flip', flip, value => {
+        flip = value;
+        queuePreview(hovered);
+      }));
+      if ([18, 26].includes(selected.tool)) {
+        planOptions.append(toggle('Follow streets', 'utility-follow', follow, value => {
+          follow = value;
+          queuePreview(hovered);
+        }));
+      }
+    }
+    if (selected.kind === 5) {
+      planOptions.append(choice('Sidewalk spot', 'sidewalk-spot',
+        [[0, '1'], [1, '2'], [2, '3'], [3, '4']], spot, value => {
+          spot = value;
+          queuePreview(hovered);
+        }));
+    }
+  }
+
+  function chooseTool(card) {
+    selected = card;
+    if (card) closeInspection();
+    mode = 0;
+    spacing = 4;
+    rise = card?.rise ?? 0;
+    spot = 0;
+    flip = false;
+    follow = false;
+    waypoints = false;
+    clearDraft();
+    layerColors = null;
+    const cutawayCard = card?.group === 7 && card.tool === tunnelLayer;
+    setCutaway(cutawayCard || (tunnelCutaway && (card?.kind === 2 || card?.tool === 54)));
+    layerLegend.hidden = !tunnelCutaway;
+    if (card?.kind === 6 && !cutawayCard) showLayer(card);
+    showPlanOptions();
+    draw(hovered);
+    queuePreview(hovered);
+  }
+
+  function planRequest({ anchor, target, path = pins }) {
+    const points = selected.kind === 4 ? path.slice(1) : path;
+    return {
+      tool: selected.tool, anchor, target, mode: selected.kind === 3 ? mode : 0,
+      spacing, rise, spot, flags: Number(flip) | (Number(follow) << 1) | (Number(bypassSnap) << 2),
+      points: points.map(point => ({ ...point })),
+    };
+  }
+
+  function makePlan(request, commit) {
+    if (!commands.plan(request, commit)) return null;
+    const [valid, changed, committed, cost, blocked, upkeep] = new Int32Array(core.memory.buffer, core.ur_plan_result(), 6);
+    const explanation = readString(core, core.ur_plan_message());
+    const tiles = new Uint8Array(core.memory.buffer, core.ur_plan_tiles(), width * depth).slice();
+    return { valid, changed, committed, cost, blocked, upkeep, explanation, tiles };
+  }
+
+  function showPlan(report) {
+    preview = report;
+    if (!report) {
+      message(instructions());
+      return;
+    }
+    const price = report.cost > 0 ? `$${report.cost.toLocaleString()}` : '';
+    const monthly = report.upkeep !== 0 ? `$${report.upkeep.toLocaleString()}/mo change` : '';
+    message(report.explanation || [price, monthly].filter(Boolean).join(' · ') || instructions(), !report.valid);
+  }
+
+  function finishPlan(input, commit = 1) {
+    try {
+      const request = commit === 2 ? input : planRequest(input);
+      const report = makePlan(request, commit);
+      if (!report) return;
+      if (report.committed) {
+        const name = selected.name;
+        const last = pins.at(-1);
+        showPlan(report);
+        clearDraft();
+        if (selected.kind === 3 && (mode === 5 || mode === 6) && last) pins = [last];
+        refreshToolbar();
+        status.textContent = report.explanation || `${name} built.`;
+        updatePlanActions();
+        rebuildScene();
+      } else {
+        if (commit === 1 && report.valid && report.changed && report.explanation && [19, 27].includes(selected.tool)) {
+          pendingCut = request;
+        }
+        showPlan(report);
+        updatePlanActions();
+      }
+      draw(hovered);
+    } catch (error) {
+      stopSimulation(error);
+    }
+  }
+
+  function commitPins() {
+    if (!selected || !guided() || !enoughPins() || pendingCut) return;
+    finishPlan({ anchor: pins[0].lot, target: -1 });
+  }
+
+  function removePin() {
+    if (!pins.length || pendingCut || pointer) return;
+    pins.pop();
+    updatePlanActions();
+    queuePreview(hovered);
+  }
+
+  function queuePreview(lot) {
+    if (failed || !selected || selected.kind >= 6 || pendingCut) return;
+    previewRequest = lot;
+    if (previewTimer) return;
+    previewTimer = setTimeout(() => {
+      previewTimer = 0;
+      if (previewRequest === null || pendingCut || failed || !selected || selected.kind >= 6) return;
+      const target = previewRequest;
+      previewRequest = null;
+      try {
+        let request = null;
+        if (pointer && (dragging() || freeform() || layout()) && target >= 0) {
+          const path = pointer.stroke.length ? pointer.stroke : layout() && !pins.length ?
+            [{ lot: pointer.start, flip }, { lot: target, flip }] : pins;
+          request = { anchor: pointer.start, target, path };
+        } else if (guided() && pins.length) {
+          request = { anchor: pins[0].lot, target: pins.length >= pinLimit() ? -1 : target };
+        } else if (!guided() && target >= 0) {
+          request = { anchor: target, target };
+        }
+        if ((!request || request.target < 0) && guided() && !enoughPins()) request = null;
+        showPlan(request ? makePlan(planRequest(request), 0) : null);
+        draw(hovered);
+      } catch (error) {
+        stopSimulation(error);
+      }
+    }, 60);
+  }
+
+  function pick(event) {
+    const rect = canvas.getBoundingClientRect();
+    const u = (event.clientX - rect.left) / rect.width;
+    const v = (event.clientY - rect.top) / rect.height;
+    if (comparison || u < 0 || u >= 1 || v < 0 || v >= 1) return -1;
+    if (!relief) {
+      const x = Math.floor((mapView.left + u * mapView.span) * width);
+      const z = Math.floor((mapView.top + v * mapView.span) * depth);
+      return z * width + x;
+    }
+    if (!document.documentElement.dataset.sceneReady) return -1;
+    const aspect = rect.width / rect.height;
+    const lot = render.desktop.pick(u, v, camera, aspect);
+    if (lot >= 0 || selected || !founded) return lot;
+    // The sea is rendered separately from the parcel meshes.
+    const [rawX, rawZ] = parcelRay(camera, u, v, aspect);
+    const x = Math.floor(rawX), z = Math.floor(rawZ);
+    if (x < 0 || x >= width || z < 0 || z >= depth) return -1;
+    const water = z * width + x;
+    return snapshot().parcels[water * 3] === 0 ? water : -1;
+  }
+
+  function addPin(lot) {
+    const existing = pins.findIndex(pin => pin.lot === lot);
+    if (existing >= 0) return;
+    const point = { lot, flip };
+    if (pins.length >= pinLimit()) {
+      if (pinLimit() < maxPins) pins[pins.length - 1] = point;
+    } else pins.push(point);
+  }
+
+  function pointAt(event) {
+    const lot = pick(event);
+    if (event.shiftKey !== bypassSnap) {
+      bypassSnap = event.shiftKey;
+      queuePreview(lot);
+    }
+    return lot;
+  }
+
+  canvas.addEventListener('pointermove', event => {
+    const lot = pointAt(event);
+    if (lot === hovered) return;
+    hovered = lot;
+    parcel.textContent = lot < 0 ? '' : `Parcel ${lot % width}, ${Math.floor(lot / width)}`;
+    if (pointer && pointer.id === event.pointerId && lot >= 0) {
+      if (pointer.pin >= 0 && !pendingCut) pins[pointer.pin].lot = lot;
+      const last = pointer.stroke.at(-1);
+      if (last && last.lot !== lot && pointer.stroke.length < maxPins) pointer.stroke.push({ lot, flip });
+    }
+    queuePreview(lot);
+    draw(lot);
+  });
+
+  canvas.addEventListener('pointerleave', () => {
+    if (settling || pointer) return;
+    hovered = -1;
+    parcel.textContent = '';
+    queuePreview(-1);
+    draw();
+  });
+
+  canvas.addEventListener('pointerdown', event => {
+    if (failed || event.button !== 0 || pointer || pendingCut) return;
+    const lot = pointAt(event);
+    if (lot < 0) return;
+    const stroke = freeform() || selected?.tool === 53 ? [{ lot, flip }] : [];
+    const pin = guided() && !freeform() ? pins.findIndex(point => point.lot === lot) : -1;
+    pointer = { id: event.pointerId, start: lot, pin, stroke };
+    canvas.setPointerCapture(event.pointerId);
+    if (event.pointerType !== 'touch') canvas.focus({ preventScroll: true });
+    queuePreview(lot);
+  });
+
+  canvas.addEventListener('pointerup', event => {
+    if (pointer?.id !== event.pointerId) return;
+    const active = pointer;
+    const lot = pointAt(event);
+    pointer = null;
+    if (lot < 0 || pendingCut) {
+      queuePreview(-1);
+      return;
+    }
+    if (!founded) {
+      if (lot === active.start) foundHarbour(lot);
+      return;
+    }
+    if (!selected) {
+      if (lot === active.start) {
+        try {
+          refreshInspection(lot);
+          draw(lot);
+        } catch (error) {
+          stopSimulation(error);
+        }
+      }
+      return;
+    }
+    if (selected.kind >= 6) return;
+    if (active.stroke.length && active.stroke.at(-1).lot !== lot) {
+      const end = { lot, flip };
+      if (active.stroke.length < maxPins) active.stroke.push(end);
+      else active.stroke[active.stroke.length - 1] = end;
+    }
+    if (guided()) {
+      if (freeform()) pins = active.stroke;
+      else if (layout() && !pins.length && lot !== active.start) pins = [{ lot: active.start, flip }, { lot, flip }];
+      else if (active.pin >= 0) pins[active.pin].lot = lot;
+      else addPin(lot);
+      updatePlanActions();
+      queuePreview(lot);
+    } else if (dragging() || lot === active.start) {
+      finishPlan({ anchor: dragging() ? active.start : lot, target: lot, path: active.stroke });
+    }
+  });
+
+  canvas.addEventListener('pointercancel', event => {
+    if (pointer?.id !== event.pointerId) return;
+    pointer = null;
+    queuePreview(-1);
+  });
+
+  const gameMenu = makeGameMenu(document.querySelector('#game-menu'), {
+    saved: savedCity, canSave, create: newRegion, save: saveCity, load: loadBrowserCity,
+    seaLevel: () => core.ur_sea_storms(),
+    setSea: level => core.ur_set_sea_storms(level),
+    regionSeed: () => core.ur_region_seed(),
+    traceDetail: rasterSun ? null : render.desktop?.setTraceDetail,
+    changed: () => { lastFrame = undefined; },
+  });
+  if (!render.desktop) {
+    setRelief(false);
+    viewButton.title = '3D terrain requires WebGPU';
+  }
+  viewButton.addEventListener('click', () => {
+    const nextRelief = !relief;
+    if (selected?.kind === 6) toolbar.clear();
+    setCutaway(false);
+    setRelief(nextRelief);
+    draw();
+  });
+  monthButton.addEventListener('click', advanceMonth);
+  emergencyButton.addEventListener('click', () => {
+    core.ur_pause_emergencies(Number(!core.ur_emergencies_paused()));
+    lastFrame = undefined;
+    updateEmergencyActions();
+  });
+  undoButton.addEventListener('click', undoCity);
+  gameMenuButton.addEventListener('click', () => gameMenu.open());
+  webMenu.addEventListener('click', () => {
+    webActions.hidden = !webActions.hidden;
+    webMenu.setAttribute('aria-expanded', String(!webActions.hidden));
+  });
+  exportButton.addEventListener('click', exportCity);
+  loadButton.addEventListener('click', () => cityFile.click());
+  cityFile.addEventListener('change', loadCityFile);
+  inspectButton.addEventListener('click', () => {
+    toolbar.clear();
+    canvas.focus({ preventScroll: true });
+  });
+  function dismissInspection() {
+    closeInspection();
+    canvas.focus({ preventScroll: true });
+    draw(hovered);
+  }
+  document.querySelector('#inspector-close').addEventListener('click', dismissInspection);
+  facilityOperation.addEventListener('click', () => editFacility(facilityAction.toggle));
+  staffingDecrease.addEventListener('click', () => editFacility(facilityAction.decrease));
+  staffingIncrease.addEventListener('click', () => editFacility(facilityAction.increase));
+  planBuild.addEventListener('click', commitPins);
+  planRemove.addEventListener('click', removePin);
+  planConfirm.addEventListener('click', () => {
+    if (!pendingCut) return;
+    const request = pendingCut;
+    pendingCut = null;
+    finishPlan(request, 2);
+  });
+  planCancel.addEventListener('click', () => {
+    clearDraft();
+    draw(hovered);
+  });
+  const cameraKeys = {
+    ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
+    q: 'orbit-left', e: 'orbit-right', Home: 'reset', '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out',
+  };
+  const panDirections = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+  function redrawCamera() {
+    hovered = -1;
+    parcel.textContent = '';
+    if (cutSide() !== requestedCutSide) rebuildScene();
+    draw();
+  }
+  function setMapView(left, top, span) {
+    mapView.left = Math.max(0, Math.min(1 - span, left));
+    mapView.top = Math.max(0, Math.min(1 - span, top));
+    mapView.span = span;
+  }
+  function zoomBy(factor) {
+    if (relief) camera.zoom = Math.max(18, Math.min(380, camera.zoom / factor));
+    else {
+      const span = Math.max(1 / 6, Math.min(1, mapView.span / factor));
+      const margin = (mapView.span - span) / 2;
+      setMapView(mapView.left + margin, mapView.top + margin, span);
+    }
+    redrawCamera();
+  }
+  function moveCamera(action) {
+    const move = panDirections[action];
+    if (move) {
+      const [right, forward] = move;
+      if (relief) {
+        const c = Math.cos(camera.yaw), s = Math.sin(camera.yaw);
+        const distance = camera.zoom * 0.07;
+        camera.cx = Math.max(0, Math.min(width * 8, camera.cx + distance * (right * c + forward * s)));
+        camera.cz = Math.max(0, Math.min(depth * 8, camera.cz + distance * (-right * s + forward * c)));
+      } else {
+        const distance = mapView.span * 0.16;
+        setMapView(mapView.left + right * distance, mapView.top + forward * distance, mapView.span);
+      }
+    } else if (action === 'orbit-left' || action === 'orbit-right') {
+      if (!relief) return;
+      camera.yaw += (action === 'orbit-left' ? -1 : 1) * Math.PI / 12;
+    } else if (action === 'reset') {
+      if (relief) Object.assign(camera, initialCamera);
+      else setMapView(0, 0, 1);
+    } else {
+      const factor = relief ? 1.14 : 1.4;
+      zoomBy(action === 'zoom-in' ? factor : 1 / factor);
+      return;
+    }
+    redrawCamera();
+  }
+  mapControls.addEventListener('click', event => {
+    const action = event.target.closest('[data-camera]')?.dataset.camera;
+    if (action) moveCamera(action);
+  });
+  canvas.addEventListener('wheel', event => {
+    if (!relief || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    if (event.deltaY) zoomBy(event.deltaY < 0 ? 1.14 : 1 / 1.14);
+  }, { passive: false });
+  document.addEventListener('keydown', event => {
+    if (failed || settling || comparison || gameMenu.isOpen() || event.altKey || event.defaultPrevented) return;
+    if (event.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName)) return;
+    if (event.key.toLowerCase() === 'z' && !event.shiftKey && !undoButton.disabled) {
+      event.preventDefault();
+      undoCity();
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) return;
+    if (event.key.toLowerCase() === 't' && founded && render.desktop) {
+      event.preventDefault();
+      const active = !tunnelCutaway;
+      if (selected?.kind === 6) toolbar.clear();
+      setCutaway(active);
+      draw();
+      return;
+    }
+    if (/^[1-7]$/.test(event.key) && toolbar.shortcut(Number(event.key))) {
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape' && (pins.length || pointer || pendingCut)) {
+      event.preventDefault();
+      clearDraft();
+      draw(hovered);
+      return;
+    }
+    if (event.key === 'Escape' && inspectedLot >= 0) {
+      event.preventDefault();
+      dismissInspection();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      gameMenu.open();
+      return;
+    }
+    if (event.key === 'Backspace' && pins.length && !pendingCut) {
+      event.preventDefault();
+      removePin();
+      return;
+    }
+    if (event.key === 'Enter' && document.activeElement === canvas && guided()) {
+      event.preventDefault();
+      commitPins();
+      return;
+    }
+    if (!pendingCut && event.key.toLowerCase() === 'r' && (selected?.kind === 4 || (selected?.kind === 3 && mode === 1))) {
+      event.preventDefault();
+      const point = pins.find((pin, index) => index > 0 && pin.lot === hovered);
+      if (point) point.flip = !point.flip;
+      else flip = !flip;
+      const checkbox = document.querySelector('#utility-flip');
+      if (checkbox) checkbox.checked = flip;
+      queuePreview(hovered);
+      return;
+    }
+    if (!relief || document.activeElement !== canvas) return;
+    const action = Object.hasOwn(cameraKeys, event.key) ? cameraKeys[event.key] : null;
+    if (!action) return;
+    event.preventDefault();
+    moveCamera(action);
+  });
+  const foundingMessage = 'Click a highlighted shoreline parcel to found your harbour.';
+  status.textContent = demo ? 'Explore the city or select a planning tool.' : foundingMessage;
+  refreshToolbar();
+  mapControls.hidden = false;
+  animate(performance.now());
+  draw();
+  if (!demo && !fresh) gameMenu.open(true, saveNotice || (savedCity ? '' : 'No saved city yet.'));
+  document.documentElement.dataset.ready = 'true';
+  rebuildScene();
+} catch (error) {
+  status.textContent = error.message;
+  throw error;
+}
