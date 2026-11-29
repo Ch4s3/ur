@@ -761,7 +761,7 @@ mod Ur.Scenario do
   fn challenge_brief(scenario : Int) : String do
     match scenario do
       1 -> "Flooded homes need shelter. Reconnect hilltop power to restart the subway pumps."
-      2 -> "Unpause to watch an offshore eruption raise a new island."
+      2 -> "Ash has cut solar power. While paused, use Grade Land at (6, 15) to divert lava into the inlet."
       3 -> "Protect homes from smog, restore the fisheries and replace contaminated well water."
       _ -> ""
     end
@@ -774,29 +774,25 @@ mod Ur.Scenario do
     { c with clock_ms: 750 }
   end
 
-  pfn volcanic_shoal(c : Ur.Sim.City, ocean : Ur.Ocean.Field, eruptions : Int) : Ur.Sim.City do
-    if eruptions <= 0 || S.subsea_peak(c) >= -1 do c else
-      let time = Ur.Volcano.settle_time()
-      let (raised, _) = Ur.Subsea.settle(c, ocean, time -. 1.0, time)
-      volcanic_shoal(raised, ocean, eruptions - 1)
-    end
-  end
-
   pfn volcano_challenge() : Ur.Sim.City do
-    let base = S.unclaimed_seeded(Ur.Subsea.preview_seed())
-    let landing = landing_near(base, S.width() * 9 / 60, S.depth() * 21 / 44, 0)
-    let c = S.land(base, landing)
-    let c = List.fold_left([0, 1, 2, 3], c, fn (city, side) ->
-      let lot = S.neighbour(landing, side)
-      if lot == city.harbour_basin || !S.valid(lot) do city else
-        let zoned = S.act(city, lot, 2)
-        if S.get(zoned.zones, lot) == 1 do
-          { zoned with buildings: NativeArray.set_int(zoned.buildings, lot, 1) }
-        else city end
-      end)
-    let ocean = Ur.Ocean.simulation_field(c)
-    let c = volcanic_shoal(Ur.Subsea.seed(c, ocean, true), ocean, 4)
-    { c with volcano_ms: float_to_int((Ur.Volcano.settle_time() -. 5.0) *. 1000.0) }
+    let base = S.unclaimed_seeded(Ur.Caldera.preview_seed())
+    -- The dry sill at (6, 15) is one grading cut above the inlet. At its
+    -- original height the western flow continues into the houses.
+    let heights = List.fold_left(List.range(3, 7), base.heights, fn (field, x) ->
+      NativeArray.set_int(field, S.index(x, 16), 0))
+    let heights = NativeArray.set_int(heights, S.index(6, 15), 32)
+    let c = S.land({ base with heights: heights }, S.index(3, 13))
+    let street = [S.index(4, 13), S.index(4, 14), S.index(4, 15)]
+    let c = List.fold_left(street, c, fn (city, lot) -> S.act(S.act(S.act(city, lot, 1), lot, 18), lot, 26))
+    let homes = [S.index(4, 12), S.index(5, 13), S.index(5, 14), S.index(5, 15)]
+    let c = List.fold_left(homes, c, fn (city, lot) ->
+      let city = S.act(city, lot, 2)
+      { city with buildings: NativeArray.set_int(city.buildings, lot, 1) })
+    let cable = List.append(List.map(List.range(5, 9), fn x -> S.index(x, 13)),
+      List.map(List.range(8, 13), fn z -> S.index(8, z)))
+    let c = List.fold_left(cable, c, fn (city, lot) -> S.act(city, lot, 26))
+    let plants = NativeArray.set_int(c.plants, S.index(8, 8), 13)
+    { c with plants: plants, founding_map: false, founders: 0, volcano_ms: 14000, clock_ms: 540, hour: 7 }
   end
 
   pfn pollution_challenge() : Ur.Sim.City do
@@ -828,9 +824,7 @@ mod Ur.Scenario do
   fn challenge(scenario : Int) : Option(Ur.Save.Game) do
     let start = match scenario do
       1 -> Some((flood_challenge(), storm_station(), 45.0))
-      2 ->
-        let c = volcano_challenge()
-        Some((c, c.subsea_vent, 68.0))
+      2 -> Some((volcano_challenge(), S.index(7, 12), 65.0))
       3 -> Some((pollution_challenge(), S.index(9, 20), 48.0))
       _ -> None
     end

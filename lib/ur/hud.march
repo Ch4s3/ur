@@ -2263,7 +2263,12 @@ mod Ur.Hud do
     let box = label(box, x, y +. 57.0, 13.0, (if kind == 45 do "Giving " else "Output " end) ++ int_to_string(out) ++ " of " ++ int_to_string(demand) ++ " city demand", true)
     let box = label(box, x, y +. 81.0, 11.0, "City supply " ++ int_to_string(supply) ++ " · " ++
       (if supply >= demand do "surplus " ++ int_to_string(supply - demand) else "shortfall " ++ int_to_string(demand - supply) end), false)
-    let detail = if kind == 13 do (if S.sun_up(c) do "Sun is up · weather sets the output" else "Sun is down · no output until 06:00" end)
+    let ash = if kind == 13 do S.solar_ash_status(c, lot) else "" end
+    let detail = if kind == 13 do
+      match ash do
+        "" -> if S.sun_up(c) do "Sun is up · weather sets the output" else "Sun is down · no output until 06:00" end
+        _ -> ash
+      end
       else if kind == 45 do int_to_string(st.utilities.battery_stored) ++ " / " ++ int_to_string(st.utilities.battery_capacity) ++ " stored · "
         ++ (if out > 0 do "discharging into a deficit" else if supply > demand do "charging from spare power" else "standing by" end end)
       else if S.wind_turbine(kind) do S.wind_caption(c, lot)

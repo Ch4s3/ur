@@ -1744,8 +1744,9 @@ mod Ur.Sim do
           Ur.VolcanoSmoke.shadow(blobs, sun, x +. 2.0, y, z -. 2.0) +.
           Ur.VolcanoSmoke.shadow(blobs, sun, x -. 2.0, y, z +. 2.0) +.
           Ur.VolcanoSmoke.shadow(blobs, sun, x +. 2.0, y, z +. 2.0)
-        -- Keep some diffuse light and update in five-point steps as smoke drifts.
-        let loss = clamp(float_to_int(shade *. 4.0 +. 0.5) * 5, 0, 80)
+        -- A dense ash cloud shuts down the array. In thinner smoke, update
+        -- in five-point steps as the cloud drifts.
+        let loss = if shade >= 3.0 do 100 else float_to_int(shade *. 4.0 +. 0.5) * 5 end
         if loss > 0 do Map.insert(out, lot, loss, Map.int_cmp) else out end
       end
       solar_shade_map(c, blobs, sun, lot + 1, out)
@@ -1762,6 +1763,12 @@ mod Ur.Sim do
   fn solar_shade_changed(old : City, c : City) : Bool do
     Map.size(old.volcanic_shade) != Map.size(c.volcanic_shade) ||
       Map.fold(old.volcanic_shade, false, fn (changed, lot, loss) -> changed || loss != solar_smoke_loss(c, lot))
+  end
+  fn solar_ash_status(c : City, lot : Int) : String do
+    let loss = solar_smoke_loss(c, lot)
+    if loss == 100 do "Dense volcanic ash shut down the array"
+    else if loss > 0 do "Volcanic ash reduced output by " ++ int_to_string(loss) ++ "%"
+    else "" end end
   end
   pfn solar_rate(c : City) : Int do
     if !sun_up(c) do 0 else solar_by_day(c) end

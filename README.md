@@ -51,8 +51,9 @@ paused scenarios in both the desktop and browser builds:
 
 - **Catastrophic flooding** starts during a coastal flood. Reconnect hilltop
   power to the subway pumps and check access to the uphill school shelter.
-- **Erupting volcano** starts just before an offshore vent raises a new island.
-  Unpause to watch the shoreline form.
+- **Erupting volcano** starts paused with lava coming down the western flank
+  and dense ash shutting down solar power. Use **Grade Land** at **6, 15**
+  to dig through the sill and divert the flow into the inlet before resuming.
 - **Extreme pollution** starts with smog over homes, failing fisheries and a
   contaminated well. Inspect the fishing grounds and the water network to
   see how the pollution affects catches and usable water supply.
