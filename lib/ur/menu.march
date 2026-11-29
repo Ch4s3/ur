@@ -102,6 +102,7 @@ mod Ur.Menu do
   end
   fn seed_code(seed : Int) : String do Controls.base36(seed) end
   pfn setup_height() : Float do 630.0 end
+  pfn challenges_height() : Float do 420.0 end
   pfn lighting_height() : Float do 560.0 end
   pfn settings_scale(w : Float, h : Float, height : Float) : Float do
     let fit = Math.min_float((w -. 16.0) /. 520.0, (h -. 16.0) /. height)
@@ -118,6 +119,40 @@ mod Ur.Menu do
     let a = U.rect(a, 0, x, y, width, h, Theme.face(primary, false, true))
     let a = if primary do U.rect(a, 0, x, y, 2.0, h, Theme.accent()) else a end
     centred(a, x +. width *. 0.5, y +. 9.0, width -. 18.0, 14.0, name, true)
+  end
+  fn challenge_click(mx : Float, my : Float, w : Float, h : Float) : Int do
+    let (x, y) = settings_pointer(mx, my, w, h, challenges_height())
+    if x >= 30.0 && x < 490.0 && y >= 74.0 && y < 346.0 do
+      let row = float_to_int((y -. 74.0) /. 68.0)
+      if y < 132.0 +. int_to_float(row) *. 68.0 do row else -1 end
+    else if x >= 30.0 && x < 180.0 && y >= 360.0 && y < 398.0 do 4 else -1 end end
+  end
+  pfn challenge_rows(a : Strata.Ui.Ui, x : Float, y : Float, hot : Int, row : Int) : Strata.Ui.Ui do
+    if row == 4 do a else
+      let title = match row do
+        1 -> "Catastrophic flooding"
+        2 -> "Erupting volcano"
+        3 -> "Extreme pollution"
+        _ -> "New island region"
+      end
+      let brief = if row == 0 do "Start from an empty map with your own seed and region settings."
+        else Ur.Scenario.challenge_brief(row) end
+      let a = U.rect(a, 0, x, y, 460.0, 58.0, Theme.face(row == 0, row == hot, true))
+      let a = if row == 0 do U.rect(a, 0, x, y, 2.0, 58.0, Theme.accent()) else a end
+      let a = label(a, x +. 14.0, y +. 8.0, 15.0, title, true)
+      let a = fitted(a, x +. 14.0, y +. 32.0, 432.0, 11.0, brief, false)
+      challenge_rows(a, x, y +. 68.0, hot, row + 1)
+    end
+  end
+  fn draw_challenges(hot : Int) : Strata.Ui.Ui do
+    let height = challenges_height()
+    let a = settings_ui(height)
+    let x = (U.width(a) -. 520.0) *. 0.5
+    let y = (U.height(a) -. height) *. 0.5
+    let a = Theme.frame(Theme.dim(a, 0.65), x, y, 520.0, height, 59.0, Theme.accent())
+    let a = label(a, x +. 30.0, y +. 16.0, 25.0, "New game", true)
+    let a = challenge_rows(a, x +. 30.0, y +. 74.0, hot, 0)
+    settings_button(a, x +. 30.0, y +. 360.0, 150.0, 38.0, "Back", false)
   end
   -- A click on the new-region page: (row, step) on a slider row 0..7, or (17, 0) New seed, (18, 0) Back, (19, 0) Create region, (20, 0) the seed field.
   fn setup_click(mx : Float, my : Float, w : Float, h : Float) : (Int, Int) do

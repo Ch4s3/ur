@@ -3062,7 +3062,8 @@ mod Ur.Sim do
   end
   pfn island_wells(c : City, dist : NativeIntArr, queue : NativeIntArr, i : Int, tail : Int) : (NativeIntArr, NativeIntArr, Int) do
     if i >= count() do (dist, queue, tail) else
-      if get(c.plants, i) == 3 && get(c.pipes, i) > 0 && remote_food_island(c, i) == 1 do
+      if get(c.plants, i) == 3 && get(c.pipes, i) > 0 && remote_food_island(c, i) == 1 &&
+        !facility_paused(c, i) && groundwater_pollution(c, i) < 100 do
         island_wells(c, NativeArray.set_int(dist, i, 0), NativeArray.set_int(queue, tail, i), i + 1, tail + 1)
       else island_wells(c, dist, queue, i + 1, tail) end
     end
@@ -4609,6 +4610,8 @@ mod Ur.Sim do
   fn power_total(p : Power) : Int do p.gas + p.geothermal + p.wind + p.solar + p.nuclear + p.biogas end
   fn supply(c : City, a : NativeIntArr) : Int do power_total(generation(c, a)) end
   fn land_pollution_at(c : City, i : Int) : Int do clamp(land_near(c, i, 0, get(c.land_pollution, i)) + get(c.air_pollution, i), 0, 100) end
+  doc "Groundwater contamination from soil at the well and on adjacent parcels, as a percentage."
+  fn groundwater_pollution(c : City, i : Int) : Int do land_near(c, i, 0, get(c.land_pollution, i)) end
   pfn land_near(c : City, i : Int, d : Int, total : Int) : Int do
     if d >= 4 do clamp(total, 0, 100)
     else land_near(c, i, d + 1, total + get(c.land_pollution, neighbour(i, d)) / 2) end
@@ -5040,7 +5043,9 @@ mod Ur.Sim do
     if lot == count() do out else
       let kind = get(c.plants, lot)
       let available = (kind == 3 || kind == 4 || kind == 8) && utility_site(c, roads, pipes, kind, lot)
-      let wells = if kind == 3 && available && get(active, lot) > 0 do maintained(c, 3, 192) else 0 end
+      let wells = if kind == 3 && available && get(active, lot) > 0 do
+        maintained(c, 3, 192) * (100 - groundwater_pollution(c, lot)) / 100
+      else 0 end
       let rain = if kind == 8 && available do collector_supply(c, lot) else 0 end
       let desal = if kind == 4 && available && get(active, lot) > 0 do 192 * facility_staffed(c, lot) / 100 else 0 end
       let recycled = get(sewage.recycled_at, lot) * 3 / 4
@@ -5134,6 +5139,7 @@ mod Ur.Sim do
     else if building_offline(c, lot) || (layer == 2 && surface_flood(c, lot) >= 2) do "Offline"
     else if facility_staffed(c, lot) <= 0 do "Needs staff"
     else if lot != c.harbour && !facility_road_ready(c, roads, kind, lot) do "Needs a road connection"
+    else if kind == 3 && groundwater_pollution(c, lot) == 100 do "Groundwater contaminated"
     else if kind == 3 && remote_food_island(c, lot) == 1 && distance(farm_water(c), lot) >= 0 do "Supplies island farms"
     else if layer == 2 && distance(report.grid_reach, lot) < 0 do "Needs a connected power line"
     else if layer != 2 && distance(report.pipe_reach, lot) < 0 do "Needs a connected pipe"
@@ -5148,7 +5154,7 @@ mod Ur.Sim do
       33 -> "Wind too light"
       45 -> if report.battery_stored > 0 do "Standing by" else "Battery empty" end
       _ -> "No output"
-    end end end end end end end end end
+    end end end end end end end end end end
   end
   doc "Current offered output or a blocker for the utility facility on this parcel."
   fn utility_site_status(c : City, report : UtilityReport, roads : NativeIntArr, layer : Int, lot : Int) : String do
@@ -5167,7 +5173,10 @@ mod Ur.Sim do
           else "Handles up to " ++ int_to_string(output) end
         else (if kind == 45 do "Discharging " else "Supplies " end) ++ int_to_string(output)
         end end
-      name ++ " · " ++ state
+      let contamination = if kind == 3 && layer == 1 do groundwater_pollution(c, lot) else 0 end
+      name ++ " · " ++ state ++ (if contamination > 0 && contamination < 100 do
+        " · Groundwater pollution " ++ int_to_string(contamination) ++ "%"
+      else "" end)
     end
   end
   pfn services_with(c : City, a : NativeIntArr, people : Int, power : Power, utilities : UtilityReport) : Services do

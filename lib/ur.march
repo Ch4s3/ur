@@ -455,7 +455,7 @@ mod Ur do
       paused: game.paused, speed: game.speed, menu_open: false, boot: false, confirm: :nothing,
       notice: "", layer: layer, group: 1, page: 0, tool: 1, anchor: -1, stroke: Nil, hovered: -1, parcel_focus: -1, popup: -1, religion_site: -1, religion_choice: 0, sidewalk_spot: -1, undo: Nil,
       preview: Build.preview(c, 0, -1, -1), road_draft: Build.new_draft(), preview_chunks: 0, elapsed: clock_phase(c), traffic_time: clock_phase(c), rotor_phases: rotor_phases, cloud_offset: (0.0, 0.0), peaks: Ur.Scene.mountains(c), weather: Ur.Scene.new_weather(c, if p.forced_weather >= 0 do p.forced_weather else S.current_weather(c) end), watch_pending: false, sidebar_tab: 0, crime_focus: -1, council_focus: -1,
-      sidebar_visible: false, finance_view: { month: 0, lines: false, stock: -1 }, utility: utility,
+      sidebar_visible: false, finance_view: Ur.Hud.new_finance_view(false), utility: utility,
       reason: if c.harbour < 0 do "Choose a cyan shoreline parcel to land." else "Select a parcel to inspect development" end }
   end
   pfn menu_action(p : Play, action : Atom) : Play do
@@ -487,7 +487,7 @@ mod Ur do
         end
       :new_city ->
         if !p.boot && p.confirm != :new_city do { p with confirm: :new_city, notice: "Click New game again to start over." } else
-          { p with confirm: :setup, setup: S.default_setup(), world_seed: int_mod_euclid(Authority.must(System.now_ms()), 2147483646) + 1, setup_keys: seed_keys(0, 0), seed_focus: true, setup_drag: -1, notice: "" }
+          { p with confirm: :challenges, notice: "" }
         end
       _ -> p
     end
@@ -532,6 +532,9 @@ mod Ur do
       let w = int_to_float(Vk.win_w())
       let h = int_to_float(Vk.win_h())
       let was_setup = p.confirm == :setup
+      let was_challenges = p.confirm == :challenges
+      let challenge_hover = Menu.challenge_click(mx, my, w, h)
+      let challenge_click = if was_challenges && mouse && !p.mouse do challenge_hover else -1 end
       let input_keys = if p.confirm == :setup do seed_keys(0, 0) else 0 end
       let p = if p.confirm == :setup do { p with world_seed: if p.seed_focus do Strata.Controls.base36_input(input_keys, p.setup_keys, 0, p.world_seed, 2147483646) else p.world_seed end, setup_keys: input_keys } else p end
       let (setup_row, setup_value) = if p.confirm != :setup || !mouse do (-1, 0)
@@ -556,13 +559,21 @@ mod Ur do
           else if setup_row == 5 do 16 + setup_value * 8 else setup_value end end)
       else p.setup end
       let p = if setup_row == 20 do { p with seed_focus: true } else if setup_row >= 0 do { p with seed_focus: false } else p end end
-      let p = if setup_row == 18 || (p.confirm == :setup && pressed(keys, p.keys, 15)) do { p with confirm: :nothing }
+      let p = if setup_row == 18 || (was_setup && pressed(keys, p.keys, 15)) do { p with confirm: :challenges }
         else if setup_row == 17 do { p with world_seed: int_mod_euclid(Authority.must(System.now_ms()), 2147483646) + 1 }
         else { p with setup: setup } end end
       let p = if setup_row == 19 do
         restore(p, { city: Ur.Session.new_seeded(p.world_seed, p.setup), cx: S.overview_x(), cz: S.overview_z(), zoom: S.overview_zoom(), yaw: 0.55, paused: true, speed: 1 }, Nil, None, true)
       else p end
-      let action = if was_setup || setup_row >= 0 || was_lighting do :nothing
+      let p = if challenge_click == 4 || (was_challenges && pressed(keys, p.keys, 15)) do { p with confirm: :nothing }
+        else if challenge_click == 0 do
+          { p with confirm: :setup, setup: S.default_setup(), world_seed: int_mod_euclid(Authority.must(System.now_ms()), 2147483646) + 1,
+            setup_keys: seed_keys(0, 0), seed_focus: true, setup_drag: -1 }
+        else match Ur.Scenario.challenge(challenge_click) do
+          Some(game) -> restore(p, game, Nil, None, false)
+          None -> p
+        end end end
+      let action = if was_setup || was_challenges || setup_row >= 0 || was_lighting do :nothing
         else if pressed(keys, p.keys, 15) do (if p.boot do :quit else :resume end)
         else if mouse && !p.mouse do Menu.at(mx, my, w, h, p.boot, p.saved) else :nothing end end end
       let next = menu_action(p, action)
@@ -575,7 +586,11 @@ mod Ur do
       Ur.Scene.clouds(sky, next.elapsed, next.cloud_offset, next.peaks, next.city, next.forced_weather < 0 && !S.uniform_rain(next.city), ash, next.yaw)
       Ur.WildlifeRender.hide(Ur.Scene.wildlife_base())
       Ur.Scene.camera(next.cx, next.cz, next.zoom, if h > 0.0 do w /. h else 1.6 end, next.yaw)
-      if Strata.Render.draw_ui(if next.confirm == :setup do Menu.draw_setup(next.setup, next.world_seed, next.seed_focus) else if next.confirm == :lighting do Menu.draw_lighting(next.lighting) else Menu.draw(p.boot, next.saved, next.confirm, next.notice, mx, my, next.city.world_seed, S.sea_storms(next.city)) end end) do () else Ur.AppError.stop("Menu overflow") end
+      if Strata.Render.draw_ui(if next.confirm == :challenges do Menu.draw_challenges(challenge_hover)
+        else if next.confirm == :setup do Menu.draw_setup(next.setup, next.world_seed, next.seed_focus)
+        else if next.confirm == :lighting do Menu.draw_lighting(next.lighting)
+        else Menu.draw(p.boot, next.saved, next.confirm, next.notice, mx, my, next.city.world_seed, S.sea_storms(next.city))
+        end end end) do () else Ur.AppError.stop("Menu overflow") end
       if p.limit > 0 && p.frame == p.limit - 1 do Vk.request_shot() else () end
       let drawn = p.drawn + (if Vk.frame() do 1 else 0 end)
       let fps = if next.menu_open do next.fps else { since: Vk.time(), drawn: drawn, value: -1 } end
@@ -2023,7 +2038,7 @@ mod Ur do
       let group = if road_demo do 1 else if layer > 0 && demo != 14 do 7 else if civic_demo || demo == 8 do 5 else if demo == 2 do 3 else if industrial || demo == 14 || demo == 15 do 0 else 1 end end end end end
       let page = if S.grade_tool(start_tool) do 1 else if layer == 35 do 7 else if layer == 4 || layer == 29 || layer == 30 || layer == 32 || layer == 33 do 2 else if (layer >= 5 && layer <= 8) || layer >= 39 do 1 else if layer == 23 || layer == 24 || layer == 27 || layer == 28 do 6 else if layer >= 23 && layer != 31 do 5 else if layer >= 20 && layer != 31 do 4 else if layer >= 12 && layer != 31 do 3 else if demo == 7 && layer == 0 do 1 else if demo == 8 && layer == 0 do 2 else 0 end end end end end end end end end end
       let food = Ur.Food.traffic(c, stats)
-      run_frames({ water_time: 0.0, volcano: volcano, volcano_flow: volcano_flow, volcano_time: volcano_time, volcano_lake: volcano_lake, flood_gates: Ur.Scene.flood_gates(c, Nil, Vk.time(), true), wildlife: Ur.Wildlife.empty(0.0), ocean: ocean, ocean_city: c, ocean_job: None, ocean_dirty: true, sea_job: sea_job, sea_sector: sea_sector, sea_lam: sea_lam, sea_stale: false, sea_field: None, sea_exposure: NativeArray.make_f32(Ur.Ocean.ring_cells(), 1.0), flood_drill: demo == 22 && drill == 1, sanitation: Ur.Scene.empty_sanitation(), truck_selected: false, citizen_focus: -1, activity: Nil, fleet: Ur.Fleet.step(c, stats.traffic, Nil, fleet_routes, 0.0, true), fleet_routes: fleet_routes, lift_routes: Ur.Lift.routes(c, food), service_roads: Ur.Lift.empty_service_frame(), city: c, stats: stats, food: food, citizens: citizens, shown: citizens, stepping: None, step_ms: 0, rebuilding: None, stale_rebuilds: Nil, stats_wait: { task: None, stamp: -1, stale: Nil, city: c, undo: false }, walk_map: Ur.Citizens.walk_map(c), day_plan: None, traffic_time: clock_phase(c), rotor_phases: NativeArray.make_f32(S.count(), 0.0), cloud_offset: start_drift, peaks: Ur.Scene.mountains(c), weather: Ur.Scene.new_weather(c, if forced_weather >= 0 do forced_weather else S.current_weather(c) end), forced_weather: forced_weather, watch_pending: false, cx: cx, cz: cz, zoom: zoom, yaw: yaw, tool: tool, group: group, page: page, layer: layer, sidebar_visible: (demo > 0 && !road_demo && !metro && !streets_demo && demo != 11 && demo != 14 && demo != 15 && demo != 16 && demo != 18 && demo != 19 && demo != 20 && demo != 22 && wall_site < 0 && ferry < 0 && world_seed == 0) || details_tab >= 5 || inspect >= 0, sidebar_tab: if inspect >= 0 do 1 else details_tab end, crime_focus: -1, council_focus: -1, finance_view: { month: 0, lines: finance_lines, stock: -1 }, paused: (demo == 0 && !volcano_view) || industrial || road_demo || fire_demo || demo == 13 || demo == 18 || demo == 19 || demo == 20 || demo == 21 || demo == 22 || demo == 27, speed: if metro || (demo == 22 && drill == 1) do 3 else 1 end,
+      run_frames({ water_time: 0.0, volcano: volcano, volcano_flow: volcano_flow, volcano_time: volcano_time, volcano_lake: volcano_lake, flood_gates: Ur.Scene.flood_gates(c, Nil, Vk.time(), true), wildlife: Ur.Wildlife.empty(0.0), ocean: ocean, ocean_city: c, ocean_job: None, ocean_dirty: true, sea_job: sea_job, sea_sector: sea_sector, sea_lam: sea_lam, sea_stale: false, sea_field: None, sea_exposure: NativeArray.make_f32(Ur.Ocean.ring_cells(), 1.0), flood_drill: demo == 22 && drill == 1, sanitation: Ur.Scene.empty_sanitation(), truck_selected: false, citizen_focus: -1, activity: Nil, fleet: Ur.Fleet.step(c, stats.traffic, Nil, fleet_routes, 0.0, true), fleet_routes: fleet_routes, lift_routes: Ur.Lift.routes(c, food), service_roads: Ur.Lift.empty_service_frame(), city: c, stats: stats, food: food, citizens: citizens, shown: citizens, stepping: None, step_ms: 0, rebuilding: None, stale_rebuilds: Nil, stats_wait: { task: None, stamp: -1, stale: Nil, city: c, undo: false }, walk_map: Ur.Citizens.walk_map(c), day_plan: None, traffic_time: clock_phase(c), rotor_phases: NativeArray.make_f32(S.count(), 0.0), cloud_offset: start_drift, peaks: Ur.Scene.mountains(c), weather: Ur.Scene.new_weather(c, if forced_weather >= 0 do forced_weather else S.current_weather(c) end), forced_weather: forced_weather, watch_pending: false, cx: cx, cz: cz, zoom: zoom, yaw: yaw, tool: tool, group: group, page: page, layer: layer, sidebar_visible: (demo > 0 && !road_demo && !metro && !streets_demo && demo != 11 && demo != 14 && demo != 15 && demo != 16 && demo != 18 && demo != 19 && demo != 20 && demo != 22 && wall_site < 0 && ferry < 0 && world_seed == 0) || details_tab >= 5 || inspect >= 0, sidebar_tab: if inspect >= 0 do 1 else details_tab end, crime_focus: -1, council_focus: -1, finance_view: Ur.Hud.new_finance_view(finance_lines), paused: (demo == 0 && !volcano_view) || industrial || road_demo || fire_demo || demo == 13 || demo == 18 || demo == 19 || demo == 20 || demo == 21 || demo == 22 || demo == 27, speed: if metro || (demo == 22 && drill == 1) do 3 else 1 end,
         road_draft: draft, road_bench: road_bench, road_pointer: (-1.0, -1.0), sidewalk_spot: -1, keys: 0, mouse: false, anchor: -1, stroke: Nil, hovered: -1, parcel_focus: if inspect >= 0 do inspect else if demo == 17 do S.index(10, 17) else if details_tab == 12 do S.index(9, 19) else -1 end end end, popup: if fire_demo do Ur.Scenario.fire_recovery_home() else if demo == 22 do (if evacuation_demo do Ur.Scenario.evacuation_home() else Ur.Scenario.storm_station() end) else -1 end end, religion_site: religion_site, religion_choice: 0, preview: preview, undo: Nil, reason: if c.harbour < 0 do "Choose a cyan shoreline parcel to land." else "Select a parcel to inspect development" end,
         time: Vk.time(), elapsed: clock_phase(c), frame: 0, drawn: 0, limit: Authority.must(Env.get_int("UR_FRAMES", 0)), profile: profile, trace_input: Authority.must(Env.get_int("UR_INPUT_LOG", 0)) > 0, tick_ms: 0.0, fps: { since: Vk.time(), drawn: 0, value: -1 }, setup: S.default_setup(), world_seed: 1, setup_keys: 0, seed_focus: true, setup_drag: -1, menu_open: boot || Authority.must(Env.get_int("UR_MENU", 0)) > 0, boot: boot, notice: if saved do "" else "No saved city yet." end, confirm: :nothing, save_path: save_path, saved: saved, quit: false, preview_chunks: preview_chunks, dev: Strata.Devtools.start(), lighting: lighting, relight: false, utility: utility_ui(c, stats) })
     else Ur.AppError.stop("Could not open Strata renderer; check Vulkan and GLFW installation") end end end end end end end end end end

@@ -1168,6 +1168,7 @@ mod Ur.Hud do
   pfn income_colour() : (Float, Float, Float, Float) do (0.33, 0.78, 0.69, 1.0) end
   pfn spending_colour() : (Float, Float, Float, Float) do (0.98, 0.61, 0.44, 1.0) end
   type FinanceView = { month : Int, lines : Bool, stock : Int }
+  fn new_finance_view(lines : Bool) : FinanceView do { month: 0, lines: lines, stock: -1 } end
   type FinancePlot = { x : Float, bottom : Float, step : Float, count : Int }
   pfn finance_plot(w : Float, h : Float, count : Int) : FinancePlot do
     { x: menu_x(w) +. 70.0, bottom: menu_y(h) +. 224.0,
@@ -2320,6 +2321,8 @@ mod Ur.Hud do
           label(box, x, y +. 175.0, 10.0, destination, false)
         else box end
       else if S.power_plant(kind) do power_popup(box, c, st, lot, x, y)
+      else if kind == 3 do
+        fitted(box, x, y +. 57.0, width -. 24.0, 12.0, S.utility_site_status(c, st.utilities, st.routes, 1, lot), true)
       else if shelter > 0 && (c.flood_active || S.severe_now(c) ||
         List.any(people, fn person -> person.shelter == lot)) do
         let open = Ur.Evacuation.open_capacity(c, st.routes, lot)
@@ -2356,10 +2359,12 @@ mod Ur.Hud do
         let box = label(box, x, y +. 57.0, 13.0, "Privately owned fishing boat", true)
         let box = label(box, x, y +. 81.0, 11.0, "Resident crew " ++ int_to_string(S.fishing_crew(c, lot)) ++ " / 4", false)
         let catch = if S.fishery_working(c, st.routes, lot) do S.catch_yield(c, lot) else 0 end
-        label(box, x, y +. 104.0, 11.0, "Catch potential " ++ int_to_string(catch) ++ " food", false)
+        let box = label(box, x, y +. 104.0, 11.0, "Catch potential " ++ int_to_string(catch) ++ " food", false)
+        label(box, x, y +. 126.0, 11.0, "Water pollution · " ++ int_to_string(S.pollution_at(c, lot)) ++ "%", false)
       else if S.fishing_sea(c, lot) do
         let box = label(box, x, y +. 57.0, 13.0, S.fishing_policy_name(S.get(c.fishing_policy, lot)), true)
-        label(box, x, y +. 81.0, 11.0, Ur.Fish.inspect(c, lot), false)
+        let box = fitted(box, x, y +. 81.0, width -. 24.0, 11.0, Ur.Fish.inspect(c, lot), false)
+        label(box, x, y +. 106.0, 11.0, "Water pollution · " ++ int_to_string(S.pollution_at(c, lot)) ++ "%", false)
       else if kind == 8 do
         let stock = S.get(c.rain_tanks, lot) * 100 / S.rain_tank_capacity()
         let box = label(box, x, y +. 57.0, 12.0, "Tank " ++ int_to_string(stock) ++ "% full", true)
@@ -2416,7 +2421,8 @@ mod Ur.Hud do
         let box = if name == "Water" && homes == 0 && jobs == 0 do
           let fish = Ur.Fish.inspect(c, lot)
           let box = inspector_heading(box, x, y +. 60.0, "MARINE CONDITIONS", TileInspector)
-          fitted(box, x, y +. 82.0, width -. 24.0, 12.0, if fish == "" do "Open water" else fish end, true)
+          let box = fitted(box, x, y +. 82.0, width -. 24.0, 12.0, if fish == "" do "Open water" else fish end, true)
+          label(box, x, y +. 106.0, 11.0, "Water pollution · " ++ int_to_string(S.pollution_at(c, lot)) ++ "%", false)
         else if name == "Parcel" && homes == 0 && jobs == 0 do
           let half = (width -. 32.0) *. 0.5
           let box = inspector_stat(box, x, y +. 60.0, half, "Elevation", int_to_string(S.get(c.heights, lot) / 4) ++ " m")
@@ -2464,7 +2470,7 @@ mod Ur.Hud do
           label(box, x, y +. 181.0, 10.0, "Trash " ++ int_to_string(stock) ++ state ++ " · " ++ pickup, false)
         else box end
       end
-    end end end end end end end end end end end end end end end end end end
+    end end end end end end end end end end end end end end end end end end end
   end
   pfn emergency_panel_top(startup_step : Int) : Float do
     if startup_step > 0 do 326.0 else 168.0 end

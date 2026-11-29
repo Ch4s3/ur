@@ -45,8 +45,19 @@ the port or output directory.
 
 The browser shares the desktop toolbar's groups, tabs, tool art, prices, and
 construction requirements, along with its title, game, and region setup menus.
-Choose **New game** to enter a seed and set region options, or **Load city**
-to open the current browser save. Drag to build or zone parcels. For planned streets
+Choose **New game → New island region** to enter a seed and set region options,
+or **Load city** to open the current browser save. New Game also offers three
+paused scenarios in both the desktop and browser builds:
+
+- **Catastrophic flooding** starts during a coastal flood. Reconnect hilltop
+  power to the subway pumps and check access to the uphill school shelter.
+- **Erupting volcano** starts just before an offshore vent raises a new island.
+  Unpause to watch the shoreline form.
+- **Extreme pollution** starts with smog over homes, failing fisheries and a
+  contaminated well. Inspect the fishing grounds and the water network to
+  see how the pollution affects catches and usable water supply.
+
+Drag to build or zone parcels. For planned streets
 and crossings, place pins and choose **Build** or press **Enter**. The layer
 overlays appear on the 3D terrain. Choose **Show details** to open the city
 panels, including Policy, Finance, and Council. Choose **Inspect** and click a
