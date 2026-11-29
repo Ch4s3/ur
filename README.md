@@ -43,7 +43,9 @@ the browser toolchain. Use `--build-only` to generate `.march/browser-preview/si
 without starting a server, or set `UR_BROWSER_PORT` to change the port.
 
 The browser shares the desktop toolbar's groups, tabs, tool art, prices, and
-construction requirements. Drag to build or zone parcels. For planned streets
+construction requirements, along with its title, game, and region setup menus.
+Choose **New game** to enter a seed and set region options, or **Load city**
+to open the current browser save. Drag to build or zone parcels. For planned streets
 and crossings, place pins and choose **Build** or press **Enter**. Use the
 planning view for parcel overlays. The city overview shows the next startup
 objective, residents, jobs filled, and development demand. Choose **Inspect**
@@ -54,10 +56,10 @@ staffing targets. In 3D, choose **Tunnel cutaway** in Layers or press **T** to
 see beneath the terrain and water along road tunnels.
 
 **Undo** or **Z** restores one of the last 16 building or facility edits, including the
-city's date before that edit. **Save city** stores one snapshot in this
-browser, including the camera and date. Reload the main preview to resume it.
+city's date before that edit. Open **Game menu** to save or load the current
+snapshot, including the camera and date. The **⋯** button opens the file actions.
 Use **Export city** to download a save or **Load file** to open one from either
-the desktop or browser game. **New city** opens a fresh region and keeps the
+the desktop or browser game. **New game** opens a fresh region and keeps the
 previous browser save available until you save again.
 Active evacuations and eruptions carry over when you import or export a city.
 Use **Resume emergencies** to continue a paused save.
@@ -84,7 +86,8 @@ steps and stores saves in the browser.
 
 To prepare a GitHub Pages update, build with `./scripts/browser-preview.sh --build-only`.
 Run `./scripts/package-pages.sh .march/browser-preview/site <empty-output-directory>`
-and publish the generated files at the root of the `gh-pages` branch.
+and overlay the generated files at the root of the `gh-pages` branch. Preserve
+the previous release so a cached entry page can still load its matching assets.
 
 ## First playable loop
 
