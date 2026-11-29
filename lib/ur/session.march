@@ -66,9 +66,18 @@ mod Ur.Session do
     { city: next, eruption: { time: time, flow: flow }, burns: burns, settled: false }
   end
 
-  fn step_eruption(city : Ur.Sim.City, eruption : Eruption, milliseconds : Int) : EruptionStep do
+  pfn eruption_elapsed(eruption : Eruption, milliseconds : Int) : Float do
+    int_to_float(float_to_int(eruption.time *. 1000.0 +. 0.5) + milliseconds) /. 1000.0
+  end
+
+  fn subsea_eruption_due(city : Ur.Sim.City, eruption : Eruption, milliseconds : Int) : Bool do
+    S.valid(city.subsea_vent) && Ur.Volcano.animating(eruption.time) &&
+      !Ur.Volcano.animating(eruption_elapsed(eruption, milliseconds))
+  end
+
+  fn step_eruption(city : Ur.Sim.City, eruption : Eruption, milliseconds : Int, ocean : Option(Ur.Ocean.Field)) : EruptionStep do
     let before = eruption.time
-    let after = int_to_float(float_to_int(before *. 1000.0 +. 0.5) + milliseconds) /. 1000.0
+    let after = eruption_elapsed(eruption, milliseconds)
     let was_active = Ur.Volcano.animating(before)
     let active = Ur.Volcano.animating(after)
     let flow = if active && !was_active do Ur.Volcano.layout(city, Ur.Volcano.site(city)) else eruption.flow end
@@ -77,9 +86,10 @@ mod Ur.Session do
     else (city, Nil) end
     let flow = if List.is_empty(burns) do flow else Ur.Volcano.regrade(burned_city, flow, burns) end
     let (land, land_settled) = Ur.Volcano.settle(burned_city, flow, before, after)
-    let (next, sea_settled) = if was_active && !active && S.valid(land.subsea_vent) do
-      Ur.Subsea.settle(land, Ur.Ocean.simulation_field(burned_city), before, after)
-    else (land, false) end
+    let (next, sea_settled) = match ocean do
+      Some(field) -> Ur.Subsea.settle(land, field, before, after)
+      None -> (land, false)
+    end
     { city: next, eruption: { time: Ur.Volcano.phase(after), flow: if active do flow else Nil end },
       burns: burns, settled: land_settled || sea_settled }
   end
