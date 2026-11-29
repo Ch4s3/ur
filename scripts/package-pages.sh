@@ -14,12 +14,30 @@ if [[ -n "$(ls -A "$output")" ]]; then
     exit 2
 fi
 
-mkdir "$output/assets"
-cp "$site/.build/ur/"{core.wasm,tool-icons.json} "$output/assets/"
-cp "$site/ur/"{index.html,camera.mjs,city-save.mjs,core.mjs,inspector.mjs,render.mjs,desktop-render.mjs,desktop.wgsl,sun-volumes.mjs} "$output/"
+assets=(core.wasm tool-icons.json NotoSans-Latin.ttf strata_font.OFL.txt)
+modules=(camera.mjs city-save.mjs core.mjs game-menu.mjs inspector.mjs render.mjs desktop-render.mjs desktop.wgsl sun-volumes.mjs)
+relocated=(desktop-ui.css app.mjs toolbar.mjs)
 
-# Pages opens the game at the repository root. Keep asset URLs relative to it.
-for file in app.mjs toolbar.mjs; do
-    sed 's@\.\./\.build/ur/@./assets/@g' "$site/ur/$file" > "$output/$file"
+# A cached entry page must load the matching modules, WASM and artwork.
+packager=$(shasum -a 256 "${BASH_SOURCE[0]}" | cut -d ' ' -f1)
+version=$(
+    cd "$site"
+    {
+        printf '%s\n' "$packager"
+        shasum -a 256 ur/index.html "${modules[@]/#/ur/}" "${relocated[@]/#/ur/}" "${assets[@]/#/.build/ur/}"
+    } | shasum -a 256 | cut -c1-16
+)
+release="release-$version"
+mkdir -p "$output/$release/assets"
+for file in "${assets[@]}"; do
+    cp "$site/.build/ur/$file" "$output/$release/assets/"
 done
+for file in "${modules[@]}"; do
+    cp "$site/ur/$file" "$output/$release/"
+done
+for file in "${relocated[@]}"; do
+    sed 's@\.\./\.build/ur/@./assets/@g' "$site/ur/$file" > "$output/$release/$file"
+done
+sed -e "s@\./desktop-ui\.css@./$release/desktop-ui.css@g" \
+    -e "s@\./app\.mjs@./$release/app.mjs@g" "$site/ur/index.html" > "$output/index.html"
 touch "$output/.nojekyll"
