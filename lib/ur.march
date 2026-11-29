@@ -404,11 +404,9 @@ mod Ur do
     saved_route : Option(List(Ur.Volcano.LavaRun)), new_region : Bool) : Play do
     let c = { game.city with shelter_demand: Ur.Citizens.shelter_demand(trips) }
     let volcano = Ur.Volcano.site(c)
-    let volcano_time = int_to_float(c.volcano_ms) /. 1000.0
-    let volcano_flow = match (c.volcanic && Ur.Volcano.animating(volcano_time), saved_route) do
-      (true, Some(runs)) -> runs
-      _ -> Ur.Volcano.layout(c, volcano)
-    end
+    let eruption = Ur.Session.resume_eruption(c, saved_route)
+    let volcano_time = eruption.time
+    let volcano_flow = if c.volcanic && Ur.Volcano.animating(volcano_time) do eruption.flow else Ur.Volcano.layout(c, volcano) end
     let volcano_lake = Ur.CalderaLake.form(c)
     let ash = Ur.VolcanoRender.ash(c, volcano_lake, volcano_flow, volcano_time)
     let c = S.with_volcanic_shade(c, ash, clock_phase(c))
@@ -1124,11 +1122,9 @@ mod Ur do
       -- Shelter arrivals can change between speculative planning and midnight.
       let evacuation = midnight && Ur.Citizens.has_evacuation(p.citizens)
       let day_plan = if policy_changed || click || release || route_commit || undone || evacuation || watched do None else p.day_plan end
-      let c = if midnight && evacuation do
-        let trips = Ur.Citizens.evacuation_trips(Ur.Citizens.snapshot(p.citizens))
-        { c with shelter_demand: Ur.Citizens.shelter_demand(trips) }
-      else if midnight && Option.is_some(c.shelter_demand) do { c with shelter_demand: None }
-      else c end end
+      let c = if midnight && (evacuation || Option.is_some(c.shelter_demand)) do
+        Ur.Session.evacuation_demand(c, p.citizens)
+      else c end
       -- An edit's, undo's or policy change's S.stats (0.3 s at 500,000 citizens) runs on a task.
       -- Until it lands the frame keeps the stats it had, and what reads them waits for it:
       -- [stats_landed] stands in for the edit, undo or policy change there (food, fleet, the
