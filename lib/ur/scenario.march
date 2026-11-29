@@ -758,6 +758,82 @@ mod Ur.Scenario do
     Ur.Council.advance(polluted, S.population(polluted))
   end
 
+  fn challenge_brief(scenario : Int) : String do
+    match scenario do
+      1 -> "Flooded homes need shelter. Reconnect hilltop power to restart the subway pumps."
+      2 -> "Ash has cut solar power. While paused, use Grade Land at (6, 15) to divert lava into the inlet."
+      3 -> "Protect homes from smog, restore the fisheries and replace contaminated well water."
+      _ -> ""
+    end
+  end
+
+  pfn flood_challenge() : Ur.Sim.City do
+    let c = evacuation_site()
+    let c = { c with calendar_day: c.calendar_day + 1 }
+    let c = Ur.Clock.day(S.restore_rain(c))
+    { c with clock_ms: 750 }
+  end
+
+  pfn volcano_challenge() : Ur.Sim.City do
+    let base = S.unclaimed_seeded(Ur.Caldera.preview_seed())
+    -- The dry sill at (6, 15) is one grading cut above the inlet. At its
+    -- original height the western flow continues into the houses.
+    let heights = List.fold_left(List.range(3, 7), base.heights, fn (field, x) ->
+      NativeArray.set_int(field, S.index(x, 16), 0))
+    let heights = NativeArray.set_int(heights, S.index(6, 15), 32)
+    let c = S.land({ base with heights: heights }, S.index(3, 13))
+    let street = [S.index(4, 13), S.index(4, 14), S.index(4, 15)]
+    let c = List.fold_left(street, c, fn (city, lot) -> S.act(S.act(S.act(city, lot, 1), lot, 18), lot, 26))
+    let homes = [S.index(4, 12), S.index(5, 13), S.index(5, 14), S.index(5, 15)]
+    let c = List.fold_left(homes, c, fn (city, lot) ->
+      let city = S.act(city, lot, 2)
+      { city with buildings: NativeArray.set_int(city.buildings, lot, 1) })
+    let cable = List.append(List.map(List.range(5, 9), fn x -> S.index(x, 13)),
+      List.map(List.range(8, 13), fn z -> S.index(8, z)))
+    let c = List.fold_left(cable, c, fn (city, lot) -> S.act(city, lot, 26))
+    let plants = NativeArray.set_int(c.plants, S.index(8, 8), 13)
+    { c with plants: plants, founding_map: false, founders: 0, volcano_ms: 14000, clock_ms: 540, hour: 7 }
+  end
+
+  pfn pollution_challenge() : Ur.Sim.City do
+    let c = council_outcome_demo()
+    let well = S.index(8, 17)
+    let factory = S.index(10, 19)
+    let dock = S.index(9, 23)
+    let west_dock = S.index(8, 23)
+    let outfall = S.index(10, 23)
+    let c = S.act(S.act(c, S.index(9, 22), 7), S.index(9, 22), 1)
+    let c = S.act(S.act(S.act(c, S.index(8, 22), 1), dock, 154), west_dock, 154)
+    let c = S.act(c, S.index(9, 22), 18)
+    let c = S.act(S.act(S.act(c, S.index(10, 22), 1), S.index(10, 22), 18), outfall, 17)
+    let c = if S.get(c.plants, outfall) == 11 do S.act(c, S.index(8, 16), 7) else c end
+    let c = { c with plants: NativeArray.set_int(c.plants, well, 3),
+      zones: NativeArray.set_int(NativeArray.set_int(c.zones, well, 0), factory, 4),
+      buildings: NativeArray.set_int(NativeArray.set_int(c.buildings, well, 0), factory, 3),
+      storefronts: NativeArray.set_int(c.storefronts, factory, 0),
+      pipes: NativeArray.set_int(c.pipes, well, 1), grid: NativeArray.set_int(c.grid, well, 1),
+      facility_staff: NativeArray.set_int(NativeArray.set_int(c.facility_staff, dock, 5), west_dock, 5) }
+    let soil = List.fold_left([well, factory, S.index(8, 16)], c.land_pollution, fn (soil, lot) ->
+      NativeArray.set_int(soil, lot, 100))
+    let pollution = NativeArray.set_int(NativeArray.set_int(c.pollution, S.index(9, 24), 75), S.index(8, 24), 40)
+    let c = { c with land_pollution: soil, pollution: pollution, clock_ms: 750 }
+    Ur.Fish.day(c, Ur.Fish.habitat(c, Ur.Ocean.simulation_field(c)))
+  end
+
+  doc "The playable New Game challenges, with a camera looking at the affected area."
+  fn challenge(scenario : Int) : Option(Ur.Save.Game) do
+    let start = match scenario do
+      1 -> Some((flood_challenge(), storm_station(), 45.0))
+      2 -> Some((volcano_challenge(), S.index(7, 12), 65.0))
+      3 -> Some((pollution_challenge(), S.index(9, 20), 48.0))
+      _ -> None
+    end
+    Option.map(start, fn start ->
+      let (c, focus, zoom) = start
+      { city: { c with message: challenge_brief(scenario) }, cx: int_to_float(focus % S.width() * 8 + 4),
+        cz: int_to_float(focus / S.width() * 8 + 4), zoom: zoom, yaw: 0.55, paused: true, speed: 1 })
+  end
+
   fn transit_region() : Ur.Sim.City do
     let c = connected_region()
     let c = Ur.Clock.advance(c, 120)

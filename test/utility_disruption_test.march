@@ -34,6 +34,14 @@ mod UtilityDisruptionTest do
       tax: 0, energy: 2, immigration: 0 }
     let healthy = days(town, S.utility_sample_days())
     let healthy_stats = S.stats(healthy)
+    let well = S.index(8, 20)
+    let dirty = { healthy with land_pollution: NativeArray.set_int(healthy.land_pollution, well, 100) }
+    let dirty_stats = S.stats(dirty)
+    Test.assert_true(S.get(healthy_stats.utilities.water.sites, well) > 0, "a clean, powered well offers water")
+    Test.assert_eq_int(S.get(dirty_stats.utilities.water.sites, well), 0, "severely contaminated groundwater shuts off usable well output")
+    let smog = { healthy with air_pollution: NativeArray.set_int(healthy.air_pollution, well, 100) }
+    let smog_stats = S.stats(smog)
+    Test.assert_eq_int(S.get(smog_stats.utilities.water.sites, well), S.get(healthy_stats.utilities.water.sites, well), "air pollution alone does not contaminate groundwater")
     let beside_pipe = S.index(8, 19)
     let beyond_pipe = S.index(7, 19)
     Test.assert_eq_int(Ur.Layers.material(healthy, healthy_stats, 1, beside_pipe), 12, "water reach includes an empty parcel beside a supplied pipe")
