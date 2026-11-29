@@ -10,6 +10,9 @@ fi
 strata="$(scripts/strata-browser-root.sh)"
 build="${UR_BROWSER_BUILD:-$PWD/.march/browser-preview/build}"
 site="${UR_BROWSER_DIST:-$PWD/dist}"
+if [[ "$build" != /* ]]; then
+    build="$PWD/$build"
+fi
 
 STRATA_UR_HOME="$PWD" STRATA_UR_BROWSER_OUT="$build" "$strata/browser/ur/build.sh"
 node "$strata/browser/web.mjs" "$strata/browser/ur/web.json" "$build" "$site"
