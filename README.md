@@ -29,9 +29,9 @@ The wrapper stays attached to this checkout; it is not a distributable bundle.
 Play the [hosted browser build](https://ch4s3.github.io/ur/).
 
 Run `./scripts/browser-preview.sh` and open
-[Ur](http://127.0.0.1:8765/ur/) in your browser. Browsers without WebGPU use the
-top-down planning map. Found a harbour on a
-highlighted shoreline parcel to open the construction toolbar. Add `?traffic`
+[Ur](http://127.0.0.1:8765/ur/) in your browser. The game uses a 3D view with
+WebGPU or WebGL 2. Found a harbour on a highlighted shoreline parcel to open
+the construction toolbar. Add `?traffic`
 to start in a prebuilt town with an overpass and commuters.
 
 The launcher builds this Ur checkout with the adapter in `../strata/browser/ur`.
@@ -46,11 +46,10 @@ The browser shares the desktop toolbar's groups, tabs, tool art, prices, and
 construction requirements, along with its title, game, and region setup menus.
 Choose **New game** to enter a seed and set region options, or **Load city**
 to open the current browser save. Drag to build or zone parcels. For planned streets
-and crossings, place pins and choose **Build** or press **Enter**. Use the
-planning view for parcel overlays. The city overview shows the next startup
-objective, residents, jobs filled, and development demand. Choose **Inspect**
-and click a parcel to see its conditions, traffic, occupancy, or development
-status in either view.
+and crossings, place pins and choose **Build** or press **Enter**. The layer
+overlays appear on the 3D terrain. Choose **Show details** to open the city
+panels, including Policy, Finance, and Council. Choose **Inspect** and click a
+parcel to see its conditions, traffic, occupancy, or development status.
 The inspector also lets you pause or resume eligible operations and adjust
 staffing targets. In 3D, choose **Tunnel cutaway** in Layers or press **T** to
 see beneath the terrain and water along road tunnels.
@@ -62,10 +61,8 @@ Use **Export city** to download a save or **Load file** to open one from either
 the desktop or browser game. **New game** opens a fresh region and keeps the
 previous browser save available until you save again.
 Active evacuations and eruptions carry over when you import or export a city.
-Use **Resume emergencies** to continue a paused save.
-**Advance month** runs Ur's daily simulation through the next monthly settlement
-and yields to the browser between groups of simulation phases. Live emergency
-clocks resume when settlement finishes.
+Use the speed controls in the top bar to resume or pause the simulation. The
+calendar advances automatically and yields to the browser during settlement.
 Settlement advances fish stocks and applies local wave conditions. Inspect
 open water for the wave height and fish stocks, or view stocks on the fish layer.
 When a sustained coastal storm passes, the seabed changes the shoals and

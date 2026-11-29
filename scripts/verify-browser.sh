@@ -60,7 +60,7 @@ wasm="$logs/wasm/core.wasm"
 run command-abi node "$tests/test-command-abi.mjs" "$wasm"
 run inspector node "$tests/test-inspector.mjs" "$wasm" "$logs/native-commands.log"
 run emergencies node "$tests/test-emergencies.mjs" "$wasm" "$fixtures"
-for check in build session scene memory; do
+for check in build details session scene memory; do
     run "$check" node "$tests/test-$check.mjs" "$wasm"
 done
 run parity node "$tests/test-parity.mjs" "$wasm" "$logs/native-parity" "$@"
