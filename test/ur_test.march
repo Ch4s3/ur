@@ -1782,9 +1782,18 @@ mod UrTest do
     let heights = NativeArray.set_int(NativeArray.set_int(NativeArray.set_int(c.heights, pa, 12), seam, 12), pb, 12)
     let roads = NativeArray.set_int(NativeArray.set_int(NativeArray.set_int(c.roads, pa, 1), seam, 1), pb, 1)
     let fixture = { c with heights: heights, roads: roads }
-    let upper = Ur.Build.preview(fixture, 50, pa, pb)
-    Test.assert_true(upper.valid && upper.cost == 480, "overpass quotes the portals and elevated span")
-    Test.assert_eq_int(S.grade_peer(upper.city, pa), pb, "overpass links the two portals")
+    let short = Ur.Build.preview(fixture, 50, pa, pb)
+    Test.assert_false(short.valid, "an overpass of three parcels is too short for its ramps")
+    Test.assert_eq_str(short.reason, "Choose an overpass of at least four parcels. Only a canal arch fits in three.",
+      "the rejection says how long an overpass must be")
+    let pc = S.index(15, 20)
+    let cross = [pc, S.index(13, 19), S.index(13, 21)]
+    let long = { fixture with
+      heights: List.fold_left(cross, fixture.heights, fn (heights, lot) -> NativeArray.set_int(heights, lot, 12)),
+      roads: List.fold_left(cross, fixture.roads, fn (roads, lot) -> NativeArray.set_int(roads, lot, 1)) }
+    let upper = Ur.Build.preview(long, 50, pa, pc)
+    Test.assert_true(upper.valid && upper.cost == 640, "overpass quotes the portals and elevated span")
+    Test.assert_eq_int(S.grade_peer(upper.city, pa), pc, "overpass links the two portals")
     Test.assert_eq_int(S.grade_peer(upper.city, seam), -1, "crossing a surface street does not create an intersection")
     Test.assert_eq_int(S.get(upper.city.roads, seam), 1, "surface street is preserved below the crossing")
     let lower = Ur.Build.preview(fixture, 51, pa, pb)
@@ -1825,9 +1834,14 @@ mod UrTest do
     let start_slope = (first_edge -. street_height) /. 16.0
     let middle_slope = (second_edge -. first_edge) /. 32.0
     Test.assert_true(start_slope < 0.25 && start_slope < middle_slope, "the overpass eases into its main incline")
-    let halfway_to_edge = S.grade_surface(showcase, bridge_start, bridge_end, 0.03125)
-    Test.assert_true(halfway_to_edge > (street_height +. first_edge) *. 0.5 -. 0.001 && halfway_to_edge < (street_height +. first_edge) *. 0.5 +. 0.001, "vehicles follow the deck between parcel boundaries")
+    -- The showcase span is eight parcels: a deck section is a sixty-fourth of it.
+    let section_end = S.grade_surface(showcase, bridge_start, bridge_end, 0.015625)
+    let halfway_along = S.grade_surface(showcase, bridge_start, bridge_end, 0.0078125)
+    Test.assert_true(Math.abs(halfway_along -. (street_height +. section_end) *. 0.5) < 0.001, "vehicles follow the deck between its section boundaries")
     Test.assert_eq_int(S.grade_kind(showcase, S.index(22, 25)), 1, "showcase contains an overpass")
+    Test.assert_eq_int(S.get(showcase.roads, S.index(21, 25)), 1, "the showcase overpass lands straight on a street")
+    Test.assert_true(List.all(List.range(23, 30), fn x -> S.get(showcase.roads, S.index(x, 25)) == (if x == 26 do 3 else 0 end)),
+      "only the park walk passes under the showcase deck")
     Test.assert_eq_int(S.grade_kind(showcase, S.index(31, 26)), 2, "showcase contains an underpass")
     Test.assert_eq_int(S.grade_kind(showcase, S.index(23, 23)), 3, "showcase contains a road tunnel")
     Test.assert_eq_int(S.get(showcase.parks, S.index(27, 27)), 10, "showcase has a connected irregular park")

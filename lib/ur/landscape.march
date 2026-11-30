@@ -1158,12 +1158,13 @@ mod Ur.Landscape do
     let right_pin = bridge_axis_piece(east, pin, hinge, 27, 2, 2, 1, 10)
     List.append([footing, cap, left, right, left_pin, right_pin], base)
   end
-  pfn arch_abutment(c : Ur.Sim.City, i : Int, first : Int, last : Int, east : Bool,
+  -- Fill solid under a smooth deck, [breadth] voxels wide about the street.
+  pfn ramp_fill(c : Ur.Sim.City, i : Int, first : Int, last : Int, east : Bool, breadth : Int,
     at : Int, parts : List(Ur.Architecture.Piece)) : List(Ur.Architecture.Piece) do
     let span = S.span_distance(first, last) * 32
     let start = S.span_distance(first, i) * 32 - 16 + at
     if at >= 32 do parts
-    else if start < 0 || start + 4 > span do arch_abutment(c, i, first, last, east, at + 4, parts)
+    else if start < 0 || start + 4 > span do ramp_fill(c, i, first, last, east, breadth, at + 4, parts)
     else
       let is_canal = S.canal_water(c, i)
       let dry = if !is_canal do S.get(c.heights, i) > 0 else
@@ -1175,9 +1176,9 @@ mod Ur.Landscape do
       let right = S.grade_surface(c, first, last, int_to_float(start + 4) /. int_to_float(span))
       let top = float_to_int(Math.floor(Math.min_float(left, right)))
       let parts = if dry && top > ground do
-        Cons(bridge_axis_piece(east, at, ground, 7, 4, top - ground, 18, 17), parts)
+        Cons(bridge_axis_piece(east, at, ground, 16 - breadth / 2, 4, top - ground, breadth, 17), parts)
       else parts end
-      arch_abutment(c, i, first, last, east, at + 4, parts)
+      ramp_fill(c, i, first, last, east, breadth, at + 4, parts)
     end end
   end
   pfn grade_parts(c : Ur.Sim.City, i : Int, lighting : Int, base : List(Ur.Architecture.Piece)) : List(Ur.Architecture.Piece) do
@@ -1191,11 +1192,20 @@ mod Ur.Landscape do
         let style = S.bridge_style(c, a)
         let offset = S.span_distance(a, i)
         let span = S.span_distance(a, b)
-        let pillar_height = float_to_int(S.grade_surface(c, a, b, int_to_float(offset) /. int_to_float(span))) - h
+        -- Under a smooth ramp the pier's eight-voxel cap stays a voxel below the bed's
+        -- lower edge, so it cannot show through the slope.
+        let bed = fn along -> S.grade_surface(c, a, b, int_to_float(offset * 32 + along) /. int_to_float(span * 32))
+        let top = if S.smooth_deck(c, a, b) && !S.canal_arch(c, a, b) do Math.min_float(bed(-4), bed(4)) -. 1.0
+          else bed(0) end
+        let pillar_height = float_to_int(top) - h
         let side = S.drawbridge_leaf_side(c, i)
         if side != 0 do drawbridge_hinge(c, i, Math.min_int(a, b), Math.max_int(a, b), side, east, base)
         else if S.canal_arch(c, a, b) && (i == a || i == b || S.get(c.roads, i) == 0) do
-          arch_abutment(c, i, Math.min_int(a, b), Math.max_int(a, b), east, 0, base)
+          ramp_fill(c, i, Math.min_int(a, b), Math.max_int(a, b), east, 18, 0, base)
+        else if S.smooth_deck(c, a, b) && !S.canal_arch(c, a, b) && (i == a || i == b) do
+          -- Each ramp foot stands on fill as wide as the street's carriageway and curbs.
+          let breadth = 2 * (S.road_half_width(S.get(c.roads, i)) + 1)
+          ramp_fill(c, i, Math.min_int(a, b), Math.max_int(a, b), east, breadth, 0, base)
         else if !S.bridge_pier(c, i) || pillar_height <= 2 do base
         else if style == 0 do Cons(A.piece(13, h, 13, 6, pillar_height, 6, 17), base)
         else
@@ -1212,7 +1222,7 @@ mod Ur.Landscape do
               else A.piece(5, h + tower - 3, 14, 22, 3, 4, 24) end
             Cons(front, Cons(back, Cons(beam, pier)))
           end
-        end end end end
+        end end end end end
       else if kind == 3 && (i == a || i == b) do
         List.append(tunnel_portal(c, i, if i == a do b else a end, lighting >= 8), base)
       else if i == a || i == b do

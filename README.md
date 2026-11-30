@@ -442,11 +442,14 @@ tram track crossings use square geometry. Try the street showcase with
 `UR_DEMO=6 ./run.sh`.
 
 In **Roads → Crossings**, drag a straight span between two existing local
-streets or avenues. Overpasses clear surface traffic; underpasses use shallow
-cuts and run below streets in their path. Road tunnels can run under hills or
-water. The portals are the only connections to the street network. Use the
-**Road crossings** map layer to trace buried roads and **Remove crossing** to
-remove a whole span without touching the surface street.
+streets or avenues. Overpasses clear surface traffic and need at least four
+parcels for their ramps, though an arch over a canal fits in three. An overpass
+replaces any street running along beneath its deck; streets crossing it carry on.
+The deck carries its street's pavements and lane markings up eased ramps.
+Underpasses use shallow cuts and run below streets in their path. Road tunnels
+can run under hills or water. The portals are the only connections to the street
+network. Use the **Road crossings** map layer to trace buried roads and **Remove
+crossing** to remove a whole span; streets still on the surface stay.
 
 In **Civic → Parks → Paint park**, hold and drag over empty parcels to paint the shape.
 Parks cost $45 per parcel and $1 per parcel each month. Connected parcels form

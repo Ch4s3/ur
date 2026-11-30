@@ -2285,6 +2285,10 @@ mod Ur.Sim do
     let price = unit * (length + 1)
     if !grade_tool(tool) || !valid(a) || !valid(b) || length < 2 || (a % width() != b % width() && a / width() != b / width()) do
       { price: 0, blocked: b, reason: "Choose a straight route of at least three parcels." }
+    -- Over three parcels an overpass climbs its whole height in four metres. Crossings
+    -- that short already built keep their shape.
+    else if kind == 1 && length < 3 && !canal_amid(c, a, b) do
+      { price: 0, blocked: b, reason: "Choose an overpass of at least four parcels. Only a canal arch fits in three." }
     else if !bridge && kind < 3 && (length > 10 || int_abs(get(c.heights, a) - get(c.heights, b)) > 12) do
       { price: price, blocked: b, reason: "Use nearby portals at similar elevations, or build a road tunnel." }
     else if !crossing_portal(c, a) || !crossing_portal(c, b) do
@@ -2313,16 +2317,41 @@ mod Ur.Sim do
           else if c.cash < price do "Not enough funds for that crossing." else "" end end end end
         { price: price, blocked: if blocked_channel do channel else if valid(clearance) do clearance else blocked end end, reason: reason }
       end end end
-    end end end
+    end end end end
   end
   fn crossing_quote(c : City, a : Int, b : Int, tool : Int) : CrossingQuote do
     crossing_quote_with_rise(c, a, b, tool, bridge_default_rise_for(tool))
+  end
+  -- Whether a street crosses the deck at [i]: through it on the [across] pair of
+  -- arms, or off one side and on away. A street merely alongside does neither.
+  pfn crosses_deck(c : City, i : Int, across : Int) : Bool do
+    let leaves = fn d -> street_link(c, i, d) && street_link(c, neighbour(i, d), d)
+    (street_link(c, i, across) && street_link(c, i, across + 1)) || leaves(across) || leaves(across + 1)
+  end
+  -- An overpass deck takes over its own route: a street left running along under
+  -- it goes, while a street crossing the route carries on.
+  pfn clear_under_deck(c : City, i : Int, target : Int, step : Int) : City do
+    if i == target do c else
+      let across = if int_abs(step) == 1 do 2 else 0 end
+      let keep = get(c.roads, i) == 0 || i == c.harbour || crosses_deck(c, i, across)
+      let next = if keep do c else remove_street(c, i) end
+      clear_under_deck(next, i + step, target, step)
+    end
+  end
+  pfn remove_street(c : City, i : Int) : City do
+    let bus = get(c.transit, i) == 2
+    { c with roads: NativeArray.set_int(c.roads, i, 0), road_shapes: NativeArray.set_int(c.road_shapes, i, 0),
+      tolls: NativeArray.set_int(c.tolls, i, 0), car_free_days: NativeArray.set_int(c.car_free_days, i, 0),
+      sidewalk_items: NativeArray.set_int(c.sidewalk_items, i, 0),
+      transit: if bus do NativeArray.set_int(c.transit, i, 0) else c.transit end,
+      stops: if bus do NativeArray.set_int(c.stops, i, 0) else c.stops end }
   end
   fn build_grade_with_rise(c : City, a : Int, b : Int, tool : Int, rise : Int) : City do
     let quote = crossing_quote_with_rise(c, a, b, tool, rise)
     if quote.reason != "" do { c with message: quote.reason } else
       let tag = (if bridge_tool(tool) do first_bridge_tag(tool) + rise - bridge_min_rise_for(tool) else tool - 49 end) * (count() + 1)
       let grades = NativeArray.set_int(NativeArray.set_int(c.grades, a, tag + b + 1), b, tag + a + 1)
+      let c = if tool == 50 do clear_under_deck(c, a + grade_step(a, b), b, grade_step(a, b)) else c end
       { c with grades: grades, grade_cover: write_grade_cover(c.grade_cover, a, b, grade_step(a, b), a + 1),
         cash: c.cash - quote.price, construction_spend: c.construction_spend + quote.price, message: tool_name(tool) ++ " opened." }
     end
@@ -2345,11 +2374,19 @@ mod Ur.Sim do
       24.0 *. progress *. progress *. (3.0 -. 2.0 *. progress)
     end
   end
+  -- A deck drawn as one smooth surface: every overpass that is not a raised bridge.
+  fn smooth_deck(c : City, a : Int, b : Int) : Bool do
+    grade_link(c, a, b) && grade_kind(c, a) == 1 && bridge_rise(c, a) == 0
+  end
   fn canal_arch(c : City, a : Int, b : Int) : Bool do
     let span = span_distance(a, b)
     span >= 2 && span <= 6 && grade_link(c, a, b) && grade_kind(c, a) == 1 && bridge_style(c, a) == 0 &&
-      canal_water(c, a + grade_step(a, b) * (span / 2)) &&
-      canal_water(c, b + grade_step(b, a) * (span / 2))
+      canal_amid(c, a, b)
+  end
+  -- Whether a canal runs under the middle of the straight span from [a] to [b].
+  pfn canal_amid(c : City, a : Int, b : Int) : Bool do
+    let half = span_distance(a, b) / 2
+    canal_water(c, a + grade_step(a, b) * half) && canal_water(c, b + grade_step(b, a) * half)
   end
   fn arch_section_run() : Int do 4 end
   fn arch_landing_run(span : Int) : Int do if span == 64 do 8 else 0 end end
@@ -2422,15 +2459,15 @@ mod Ur.Sim do
       let high = canal_arch_lift(length, amplitude, (lo +. 1.0) *. run)
       low +. (high -. low) *. (position -. lo)
     else if kind == 1 && parcels >= 3 do
-      let run = if parcels >= 5 do 2.5 else 1.5 end
-      let position = t *. span
-      -- Sample at the same parcel boundaries used by the deck renderer.
-      let boundary = Math.floor(position +. 0.5) -. 0.5
-      let lo = if boundary < 0.0 do 0.0 else boundary end
-      let hi = if boundary +. 1.0 > span do span else boundary +. 1.0 end
-      let low = overpass_lift(span, run, lo)
-      let high = overpass_lift(span, run, hi)
-      low +. (high -. low) *. (position -. lo) /. (hi -. lo)
+      let length = span *. 32.0
+      let ramp = Math.min_float(2.5, span *. 0.5) *. 32.0
+      let run = int_to_float(arch_section_run())
+      let position = t *. length
+      -- Sample at the same section boundaries as the deck, so traffic rides it.
+      let lo = Math.max_float(0.0, Math.min_float(length /. run -. 1.0, Math.floor(position /. run))) *. run
+      let low = overpass_lift(length, ramp, lo)
+      let high = overpass_lift(length, ramp, lo +. run)
+      low +. (high -. low) *. (position -. lo) /. run
     else
       let run = if kind == 1 do 0.5 else 1.0 end
       let progress = span *. (if t < 0.5 do t else 1.0 -. t end) /. run
@@ -2465,7 +2502,7 @@ mod Ur.Sim do
         let center = int_to_float(span_distance(a, lot))
         let along = clamp(if a < b do station else 31 - station end, 0, 31)
         let edge = along / arch_section_run() * arch_section_run()
-        let arch = canal_arch(c, a, b)
+        let arch = smooth_deck(c, a, b)
         let lo = if arch do int_to_float(edge - 16) /. 32.0 else -0.5 end
         let hi = if arch do lo +. int_to_float(arch_section_run()) /. 32.0 else 0.5 end
         let low = grade_surface(c, a, b, Math.max_float(0.0, (center +. lo) /. span))

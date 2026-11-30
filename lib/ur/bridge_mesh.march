@@ -43,10 +43,89 @@ mod Ur.BridgeMesh do
     end
   end
 
+  -- A ground overpass carries the street's own cross-section: asphalt, curbs,
+  -- pavements and paint, with parapets that rise from nothing where it leaves the
+  -- street. The last four arguments paint its marking stripes.
+  pfn street_rim(half : Float, road : Float, top : Float, parapet : Float,
+    left_lane : Int, left_centre : Int, right_centre : Int, right_lane : Int) : List(Rim) do
+    let left = 0.0 -. half
+    let kerb = 0.0 -. road
+    let bottom = top -. 2.0
+    let walk = top +. 1.0
+    let rail = walk +. parapet
+    let cap = if parapet > 0.0 do 17 else 24 end
+    [
+      { across: left, height: bottom, material: 17 },
+      { across: half, height: bottom, material: 17 },
+      { across: half, height: rail, material: cap },
+      { across: half -. 1.0, height: rail, material: 17 },
+      { across: half -. 1.0, height: walk, material: 24 },
+      { across: road +. 1.0, height: walk, material: 23 },
+      { across: road, height: walk, material: 23 },
+      { across: road, height: top, material: 4 },
+      { across: 8.0, height: top, material: left_lane },
+      { across: 7.0, height: top, material: 4 },
+      { across: 1.0, height: top, material: left_centre },
+      { across: 0.0, height: top, material: right_centre },
+      { across: -1.0, height: top, material: 4 },
+      { across: -7.0, height: top, material: right_lane },
+      { across: -8.0, height: top, material: 4 },
+      { across: kerb, height: top, material: 23 },
+      { across: kerb, height: walk, material: 23 },
+      { across: kerb -. 1.0, height: walk, material: 24 },
+      { across: left +. 1.0, height: walk, material: 17 },
+      { across: left +. 1.0, height: rail, material: cap },
+      { across: left, height: rail, material: 17 },
+      { across: left, height: bottom, material: 17 }
+    ]
+  end
+
+  -- Section boundaries along a parcel: every ramp sample and every end of a lane dash.
+  pfn ramp_stations() : List(Int) do [0, 2, 4, 8, 9, 10, 12, 16, 20, 22, 24, 26, 28, 29, 32] end
+
+  pfn ramp(c : Ur.Sim.City, lot : Int, first : Int, last : Int) : Arch do
+    let east = first / S.width() == last / S.width()
+    let length = S.span_distance(first, last) * 32
+    let origin = S.span_distance(first, lot) * 32 - 16
+    let low = Math.max_int(origin, 0)
+    let high = Math.min_int(origin + 32, length)
+    let surface = fn at -> S.grade_surface(c, first, last, int_to_float(at) /. int_to_float(length))
+    let floor = float_to_int(Math.floor(Math.min_float(surface(low), surface(high)))) - 1
+    let near = S.get(c.roads, first)
+    let far = S.get(c.roads, last)
+    -- The section starting [at] voxels along takes its paint from the nearer street.
+    let profile = fn at ->
+      let t = int_to_float(at) /. int_to_float(length)
+      let blend = fn (a, b) -> int_to_float(a) +. int_to_float(b - a) *. t
+      let road = blend(S.road_half_width(near), S.road_half_width(far))
+      let half = road +. blend(S.sidewalk_width(near), S.sidewalk_width(far))
+      let parapet = 2.0 *. int_to_float(S.clamp(Math.min_int(at, length - at), 0, 16)) /. 16.0
+      let top = surface(at) +. int_to_float(1 - floor)
+      let along = (at - origin) % 32
+      if (if at * 2 < length do near else far end) == 2 do
+        let paint = if (along >= 4 && along < 10) || (along >= 20 && along < 26) do 8 else 4 end
+        street_rim(half, road, top, parapet, paint, 10, 10, paint)
+      else
+        let paint = if (along >= 2 && along < 9) || (along >= 22 && along < 29) do 8 else 4 end
+        -- A street's single dashed line sits just off centre, on the side its axis puts it.
+        street_rim(half, road, top, parapet, 4, if east do 4 else paint end, if east do paint else 4 end, 4)
+      end
+    let stations = List.filter(List.map(ramp_stations(), fn m -> origin + m), fn at -> at >= low && at <= high)
+    let (geometry, _, _) = List.fold_left(List.drop(stations, 1), (Model.empty(), profile(low), low), fn (state, at) ->
+      let (mesh, a, from) = state
+      let b = profile(at)
+      (strip(mesh, east, int_to_float(from - origin), int_to_float(at - origin), a, b), b, at))
+    { geometry: geometry, floor: floor }
+  end
+
+  -- The smooth deck over [lot], if an overpass or canal arch crosses it.
   fn arch(c : Ur.Sim.City, lot : Int) : Option(Arch) do
     let source = S.grade_source(c, lot)
     let target = S.grade_peer(c, source)
-    if !S.canal_arch(c, source, target) do None else
+    if !S.smooth_deck(c, source, target) do None
+    else if !S.canal_arch(c, source, target) do
+      Some(ramp(c, lot, Math.min_int(source, target), Math.max_int(source, target)))
+    else
       let first = Math.min_int(source, target)
       let last = Math.max_int(source, target)
       let east = first / S.width() == last / S.width()
@@ -72,6 +151,6 @@ mod Ur.BridgeMesh do
         let b = profile(at + step)
         (strip(mesh, east, int_to_float(at - origin), int_to_float(at + step - origin), a, b), b))
       Some({ geometry: geometry, floor: floor })
-    end
+    end end
   end
 end
