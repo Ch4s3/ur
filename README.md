@@ -829,6 +829,9 @@ low coastal roads and can flood low subway stations. Their pumps run after
 severe rain, need eight units of spare local electrical capacity, and cost
 $2 per day of pumping. Those charges appear under power operations.
 
+Cloudy days keep clear shadows. The sun softens and dims only as the sky closes
+over with rain.
+
 Launch `UR_DEMO=22 ./run.sh` for a storm in progress. Inspect the subway station
 at **9, 16** and the rain collector at **8, 18**.
 
