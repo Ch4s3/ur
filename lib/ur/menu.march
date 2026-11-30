@@ -114,43 +114,73 @@ mod Ur.Menu do
     let a = if primary do U.rect(a, 0, x, y, 2.0, h, Theme.accent()) else a end
     centred(a, x +. width *. 0.5, y +. 9.0, width -. 18.0, 14.0, name, true)
   end
-  pfn slots_height() : Float do 360.0 end
-  fn slot_name(slot : Int) : String do "Slot " ++ int_to_string(slot) end
-  -- Numbered slots are positive, Back is 0 and gaps return -1.
-  fn slot_at(mx : Float, my : Float, w : Float, h : Float) : Int do
-    let (x, y) = settings_pointer(mx, my, w, h, slots_height())
-    if x >= 30.0 && x < 490.0 && y >= 74.0 && y < 266.0 do
-      let row = float_to_int((y -. 74.0) /. 64.0)
-      if y < 128.0 +. int_to_float(row) *. 64.0 do row + 1 else -1 end
-    else if x >= 30.0 && x < 180.0 && y >= 312.0 && y < 350.0 do 0 else -1 end end
+  pfn slots_end(saving : Bool) : Float do if saving do 374.0 else 474.0 end end
+  pfn slots_height(saving : Bool) : Float do slots_end(saving) +. 81.0 end
+  fn slot_name(slot : Int) : String do if slot == Ur.Save.autosave_slot() do "Autosave" else "Slot " ++ int_to_string(slot) end end
+
+  fn prepare_slots(base : String, saving : Bool) : List(Ur.Save.Slot) do
+    let slots = Ur.Save.list_slots(base, saving)
+    let images = List.map(slots, fn entry -> match entry.summary do Some(info) -> info.thumbnail | None -> None end)
+    if !List.any(images, fn image -> Option.is_some(image)) do slots else
+      let blank = Bytes.from_u8_arr(NativeArray.make_u8(Ur.Save.thumbnail_bytes(), 0))
+      let pixels = List.fold_left(images, Bytes.from_string(""), fn (atlas, image) ->
+        Bytes.concat(atlas, match image do Some(thumbnail) -> thumbnail | None -> blank end))
+      if Strata.Render.ui_atlas(Ur.Save.thumbnail_width(), Ur.Save.thumbnail_height() * List.length(images), Bytes.to_u8_arr(pixels)) do slots
+      else List.map(slots, fn entry -> { entry with summary: Option.map(entry.summary, fn info -> { info with thumbnail: None }) }) end
+    end
   end
-  pfn slot_rows(a : Strata.Ui.Ui, x : Float, y : Float, saving : Bool, slots : List(Bool), confirm : Int, hot : Int, slot : Int) : Strata.Ui.Ui do
+
+  -- Numbered slots are positive, Back is 0 and gaps return -1.
+  fn slot_at(mx : Float, my : Float, w : Float, h : Float, saving : Bool) : Int do
+    let (x, y) = settings_pointer(mx, my, w, h, slots_height(saving))
+    let bottom = slots_end(saving)
+    if x >= 30.0 && x < 490.0 && y >= 74.0 && y < bottom do
+      let row = float_to_int((y -. 74.0) /. 100.0)
+      if y < 164.0 +. int_to_float(row) *. 100.0 do row + 1 else -1 end
+    else if x >= 30.0 && x < 180.0 && y >= bottom +. 35.0 && y < bottom +. 73.0 do 0 else -1 end end
+  end
+  pfn slot_rows(a : Strata.Ui.Ui, x : Float, y : Float, saving : Bool, slots : List(Ur.Save.Slot), confirm : Int, hot : Int, slot : Int) : Strata.Ui.Ui do
     match slots do
       Nil -> a
       Cons(saved, rest) ->
-        let enabled = saving || saved
+        let enabled = saving || saved.present
         let confirming = confirm == slot
         let face = if confirming do Theme.danger_face() else Theme.face(false, hot == slot, enabled) end
-        let a = U.rect(a, 0, x, y, 460.0, 54.0, face)
-        let a = if confirming do U.rect(a, 0, x, y, 2.0, 54.0, Theme.danger()) else a end
+        let a = U.rect(a, 0, x, y, 460.0, 90.0, face)
+        let a = if confirming do U.rect(a, 0, x, y, 2.0, 90.0, Theme.danger()) else a end
         let name = (if confirming do (if saving do "Overwrite " else "Load " end) else "" end) ++ slot_name(slot)
-        let a = T.text(a, 0, x +. 14.0, y +. 8.0, T.default_font(), 15.0,
+        let image = match saved.summary do Some(info) -> Option.is_some(info.thumbnail) | None -> false end
+        let width = Ur.Save.thumbnail_width()
+        let height = Ur.Save.thumbnail_height()
+        let a = if image do U.image(a, 0, x +. 8.0, y +. 4.0, int_to_float(width), int_to_float(height),
+          (0, (slot - 1) * height, width, height), (1.0, 1.0, 1.0, 1.0)) else a end
+        let left = x +. (if image do 164.0 else 14.0 end)
+        let a = T.text(a, 0, left, y +. 8.0, T.default_font(), 15.0,
           if enabled do Theme.foreground() else Theme.disabled() end, name)
-        let a = label(a, x +. 14.0, y +. 31.0, 12.0, if saved do "Saved city" else "Empty" end, false)
-        slot_rows(a, x, y +. 64.0, saving, rest, confirm, hot, slot + 1)
+        let a = match saved.summary do
+          None -> label(a, left, y +. 31.0, 12.0, if saved.present do "Saved city" else "Empty" end, false)
+          Some(info) ->
+            let seed = "Seed " ++ (if info.seed >= 0 do seed_code(info.seed) else "Classic" end) ++ " · "
+            let money = if info.cash < 0 do "−$" ++ int_to_string(0 - info.cash) else "$" ++ int_to_string(info.cash) end
+            let a = label(a, left, y +. 30.0, 12.0, seed ++ "Treasury " ++ money, false)
+            let a = label(a, left, y +. 47.0, 12.0, "Month " ++ int_to_string(info.month) ++ " · Day " ++ int_to_string(info.day), false)
+            if info.saved_at == "" do a else fitted(a, left, y +. 64.0, x +. 440.0 -. left, 12.0, "Saved " ++ info.saved_at, false) end
+        end
+        slot_rows(a, x, y +. 100.0, saving, rest, confirm, hot, slot + 1)
     end
   end
-  fn draw_slots(saving : Bool, slots : List(Bool), confirm : Int, hot : Int, notice : String) : Strata.Ui.Ui do
-    let height = slots_height()
+  fn draw_slots(saving : Bool, slots : List(Ur.Save.Slot), confirm : Int, hot : Int, notice : String) : Strata.Ui.Ui do
+    let height = slots_height(saving)
+    let bottom = slots_end(saving)
     let a = settings_ui(height)
     let x = (U.width(a) -. 520.0) *. 0.5
     let y = (U.height(a) -. height) *. 0.5
     let a = Theme.frame(Theme.dim(a, 0.65), x, y, 520.0, height, 59.0, Theme.accent())
     let a = label(a, x +. 30.0, y +. 16.0, 25.0, if saving do "Save city" else "Load city" end, true)
     let a = slot_rows(a, x +. 30.0, y +. 74.0, saving, slots, confirm, hot, 1)
-    let a = T.styled(a, 0, x +. 30.0, y +. 270.0, T.default_font(), 12.0,
+    let a = T.styled(a, 0, x +. 30.0, y +. bottom +. 3.0, T.default_font(), 12.0,
       Theme.muted(), T.with_wrap(T.style(), 460.0), notice)
-    settings_button(a, x +. 30.0, y +. 312.0, 150.0, 38.0, "Back", false)
+    settings_button(a, x +. 30.0, y +. bottom +. 35.0, 150.0, 38.0, "Back", false)
   end
   fn challenge_click(mx : Float, my : Float, w : Float, h : Float) : Int do
     let (x, y) = settings_pointer(mx, my, w, h, challenges_height())

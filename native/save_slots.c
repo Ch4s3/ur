@@ -3,6 +3,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 static int save_path(march_value value, char path[PATH_MAX]) {
@@ -24,4 +25,12 @@ int64_t ur_publish_new_save(march_value staging, march_value path) {
     if (link(source, target) == 0) return 1;
 #endif
     return errno == EEXIST ? 0 : -1;
+}
+
+march_value ur_local_save_time(void) {
+    time_t now = time(NULL);
+    struct tm local;
+    char text[24];
+    size_t len = localtime_r(&now, &local) ? strftime(text, sizeof text, "%Y-%m-%d %H:%M", &local) : 0;
+    return march_str_new((const uint8_t *)text, len);
 }

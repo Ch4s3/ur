@@ -59,6 +59,7 @@ generate_emergency_fixtures() (
 run native-emergency-fixtures generate_emergency_fixtures
 
 wasm="$logs/wasm/core.wasm"
+run save-preview node "$tests/test-save-preview.mjs"
 run command-abi node "$tests/test-command-abi.mjs" "$wasm"
 run inspector node "$tests/test-inspector.mjs" "$wasm" "$logs/native-commands.log"
 run emergencies node "$tests/test-emergencies.mjs" "$wasm" "$fixtures"

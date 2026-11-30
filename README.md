@@ -70,8 +70,11 @@ see beneath the terrain and water along road tunnels.
 **Undo** or **Z** restores one of the last 16 building or facility edits, including the
 city's date before that edit. Open **Game menu** and choose **Save city** or
 **Load city** to use one of three slots. Each snapshot includes the camera and
-date. Choose an occupied slot twice to overwrite it. Your existing browser save
-appears in **Slot 1**. The **⋯** button opens the file actions.
+date. New saves show a screenshot from the camera, the region seed, the
+treasury, the city date, and the local time they were saved. Choose an occupied
+slot twice to overwrite it. Your existing browser save appears in **Slot 1**.
+Ur updates its separate **Autosave** after each in-game day. You can restore it
+from **Load city**. The **⋯** button opens the file actions.
 Use **Export city** to download a save or **Load file** to open one from either
 the desktop or browser game. **New game** opens a fresh region and keeps all
 three save slots available.
@@ -678,8 +681,8 @@ road network. Terrain grading is a parcel operation, not a voxel brush.
 Start a new city or choose a save slot from the title menu. During play,
 open **Game menu** or press Escape to save, load, or start over. Ur keeps
 Slot 1 at `~/.ur-save.json` and uses `~/.ur-save.slot-2.json` and
-`~/.ur-save.slot-3.json` for the other two slots. Set `UR_SAVE_PATH` to change
-the base path.
+`~/.ur-save.slot-3.json` for the other two slots. The daily autosave is stored
+in `~/.ur-save.autosave.json`. Set `UR_SAVE_PATH` to change the base path.
 
 Construction previews show a cost and outline before release. Drag roads and
 utilities along a route, or drag out a zoning rectangle. A blocked parcel

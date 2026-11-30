@@ -7,11 +7,27 @@ mod SaveSlotsTest do
     Test.assert_eq_str(Ur.Save.slot_path(legacy, 2), "/tmp/ur-custom-save.slot-2.json", "slot 2 has an independent JSON file")
     Test.assert_eq_str(Ur.Save.slot_path(legacy, 3), "/tmp/ur-custom-save.slot-3.json", "slot 3 has an independent JSON file")
     Test.assert_eq_str(Ur.Save.slot_path("/tmp/Ur é", 2), "/tmp/Ur é.slot-2.json", "custom paths can omit the extension")
-    -- A 520 x 360 picker centred in a 1000 x 700 window.
-    Test.assert_eq_int(Ur.Menu.slot_at(400.0, 268.0, 1000.0, 700.0), 1, "the first row selects slot 1")
-    Test.assert_eq_int(Ur.Menu.slot_at(400.0, 332.0, 1000.0, 700.0), 2, "the second row selects slot 2")
-    Test.assert_eq_int(Ur.Menu.slot_at(400.0, 396.0, 1000.0, 700.0), 3, "the third row selects slot 3")
-    Test.assert_eq_int(Ur.Menu.slot_at(400.0, 430.0, 1000.0, 700.0), -1, "there is no fourth slot")
-    Test.assert_eq_int(Ur.Menu.slot_at(294.0, 500.0, 1000.0, 700.0), 0, "Back leaves the picker")
+    Test.assert_eq_str(Ur.Save.slot_path(legacy, 4), "/tmp/ur-custom-save.autosave.json", "the autosave has its own file")
+    let snapshot = "{\"version\":2,\"game\":{\"city\":{\"world_seed\":777,\"cash\":12345,\"month\":2,\"calendar_day\":5}}}"
+    let updated = Ur.Save.with_preview(snapshot, "2026-11-29 19:04", "")
+    Test.assert_true(String.contains(updated, ",\n\"version\""), "browser can strip the preview without changing the city payload")
+    match Ur.Save.slot_summary(updated) do
+      Ok(details) ->
+        Test.assert_eq_int(details.seed, 777, "shows the original region seed")
+        Test.assert_eq_int(details.cash, 12345, "shows the saved treasury")
+        Test.assert_eq_int(details.month, 2, "shows the saved month")
+        Test.assert_eq_int(details.day, 6, "shows the one-based city day")
+        Test.assert_eq_str(details.saved_at, "2026-11-29 19:04", "shows the local save timestamp")
+      Err(error) -> Test.assert_true(false, error)
+    end
+    match Ur.Save.slot_summary(snapshot) do
+      Ok(details) -> Test.assert_eq_int(details.cash, 12345, "legacy saves still show their treasury")
+      Err(error) -> Test.assert_true(false, error)
+    end
+    -- The four-row picker is centred in this 1000 x 700 window.
+    Test.assert_eq_int(Ur.Menu.slot_at(400.0, 193.0, 1000.0, 700.0, false), 1, "the first row selects slot 1")
+    Test.assert_eq_int(Ur.Menu.slot_at(400.0, 493.0, 1000.0, 700.0, false), 4, "the fourth row selects autosave in Load city")
+    Test.assert_eq_int(Ur.Menu.slot_at(400.0, 520.0, 1000.0, 700.0, true), -1, "there is no autosave row in Save city")
+    Test.assert_eq_int(Ur.Menu.slot_at(294.0, 604.0, 1000.0, 700.0, false), 0, "Back leaves the picker")
   end
 end

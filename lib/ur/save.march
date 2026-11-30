@@ -8,6 +8,13 @@ mod Ur.Save do
   alias Ur.ProductionFreight as Production
   type Game = { city : Ur.Sim.City, cx : Float, cz : Float, zoom : Float, yaw : Float, paused : Bool, speed : Int }
   type Session = { game : Game, evacuation : List(Ur.Citizens.EvacuationTrip) }
+  type Summary = { seed : Int, cash : Int, month : Int, day : Int, saved_at : String, thumbnail : Option(Bytes) }
+  type Slot = { present : Bool, summary : Option(Summary) }
+
+  fn autosave_slot() : Int do 4 end
+  fn thumbnail_width() : Int do 144 end
+  fn thumbnail_height() : Int do 81 end
+  fn thumbnail_bytes() : Int do thumbnail_width() * thumbnail_height() * 4 end
 
   fn path() : String do
     let home = Authority.must(Env.get("HOME", "."))
@@ -18,12 +25,54 @@ mod Ur.Save do
   fn slot_path(base : String, slot : Int) : String do
     if slot == 1 do base else
       let stem = if String.ends_with(base, ".json") do String.slice(base, 0, String.byte_size(base) - 5) else base end
-      stem ++ ".slot-" ++ int_to_string(slot) ++ ".json"
+      stem ++ (if slot == autosave_slot() do ".autosave" else ".slot-" ++ int_to_string(slot) end) ++ ".json"
     end
   end
 
-  fn occupied_slots(base : String) : List(Bool) do
-    List.map([1, 2, 3], fn slot -> exists(slot_path(base, slot)))
+  fn with_preview(text : String, saved_at : String, thumbnail : String) : String do
+    let metadata = Json.encode_object([("saved_at", Json.encode_string(saved_at)), ("thumbnail_rgba", Json.encode_string(thumbnail))])
+    "{\"save_info\":" ++ Json.to_string(metadata) ++ ",\n" ++ String.slice(text, 1, String.byte_size(text) - 1)
+  end
+
+  pfn summary_int(json : Json.JsonValue, key : String, fallback : Int) : Int do
+    match field(json, key) do
+      Ok(raw) -> match integer(raw) do Ok(n) -> n | Err(_) -> fallback end
+      Err(_) -> fallback
+    end
+  end
+
+  pfn preview_string(info : Option(Json.JsonValue), key : String) : String do
+    match info do
+      Some(json) -> match Json.get(json, key) do Some(Json.Str(text)) -> text | _ -> "" end
+      None -> ""
+    end
+  end
+
+  fn slot_summary(text : String) : Result(Summary, String) do
+    let? json = Json.parse(text)
+    let? game = field(json, "game")
+    let? city = field(game, "city")
+    let info = Json.get(json, "save_info")
+    let image = preview_string(info, "thumbnail_rgba")
+    let thumbnail = if String.byte_size(image) != thumbnail_bytes() / 3 * 4 do None else
+      match Base64.decode(image) do
+        Ok(bytes) -> if Bytes.length(bytes) == thumbnail_bytes() do Some(bytes) else None end
+        Err(_) -> None
+      end
+    end
+    Ok({ seed: summary_int(city, "world_seed", -1), cash: summary_int(city, "cash", 0),
+      month: summary_int(city, "month", 0), day: summary_int(city, "calendar_day", 0) + 1,
+      saved_at: preview_string(info, "saved_at"), thumbnail: thumbnail })
+  end
+
+  fn list_slots(base : String, saving : Bool) : List(Slot) do
+    let slots = if saving do [1, 2, 3] else [1, 2, 3, autosave_slot()] end
+    List.map(slots, fn slot ->
+      let path = slot_path(base, slot)
+      match read_text(path) do
+        Ok(text) -> { present: true, summary: match slot_summary(text) do Ok(info) -> Some(info) | Err(_) -> None end }
+        Err(_) -> { present: exists(path), summary: None }
+      end)
   end
 
   pfn integer(j : Json.JsonValue) : Result(Int, String) do
