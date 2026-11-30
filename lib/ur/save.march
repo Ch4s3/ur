@@ -14,6 +14,18 @@ mod Ur.Save do
     Authority.must(Env.get("UR_SAVE_PATH", home ++ "/.ur-save.json"))
   end
 
+  -- Slot 1 uses the original save, including any UR_SAVE_PATH override.
+  fn slot_path(base : String, slot : Int) : String do
+    if slot == 1 do base else
+      let stem = if String.ends_with(base, ".json") do String.slice(base, 0, String.byte_size(base) - 5) else base end
+      stem ++ ".slot-" ++ int_to_string(slot) ++ ".json"
+    end
+  end
+
+  fn occupied_slots(base : String) : List(Bool) do
+    List.map([1, 2, 3], fn slot -> exists(slot_path(base, slot)))
+  end
+
   pfn integer(j : Json.JsonValue) : Result(Int, String) do
     match j do
       Json.Number(n) ->
@@ -1708,14 +1720,22 @@ mod Ur.Save do
     let? session = load_session(path)
     Ok(session.game)
   end
-  fn write_text(path : String, text : String) : Result(Unit, String) do
+  fn stage_text(path : String, text : String) : Result(String, String) do
     let staging = path ++ "." ++ int_to_string(Authority.must(Process.pid())) ++ ".tmp"
     match File.write(staging, text) do
-      Ok(Ok(_)) -> match File.rename(staging, path) do
-        Ok(Ok(_)) -> Ok(())
-        _ -> Err("Could not replace the saved city.")
-      end
-      _ -> Err("Could not write the saved city.")
+      Ok(Ok(_)) -> Ok(staging)
+      _ ->
+        let _ = File.delete(staging)
+        Err("Could not write the saved city.")
+    end
+  end
+  fn write_text(path : String, text : String) : Result(Unit, String) do
+    let? staging = stage_text(path, text)
+    match File.rename(staging, path) do
+      Ok(Ok(_)) -> Ok(())
+      _ ->
+        let _ = File.delete(staging)
+        Err("Could not replace the saved city.")
     end
   end
   fn save_session_with_route(path : String, session : Session, route : Option(List(Ur.Volcano.LavaRun))) : Result(Unit, String) do
