@@ -45,9 +45,10 @@ the port or output directory.
 
 The browser shares the desktop toolbar's groups, tabs, tool art, prices, and
 construction requirements, along with its title, game, and region setup menus.
-Choose **New game → New island region** to enter a seed and set region options,
-or **Load city** to open the current browser save. New Game also offers three
-paused scenarios in both the desktop and browser builds:
+**New game** suggests a city name. Edit it or choose **New name** for another
+suggestion. Choose **New island region** to enter a seed and set region options,
+or **Load city** from the title menu to choose a browser save. New Game also
+offers three paused scenarios in both the desktop and browser builds:
 
 - **Catastrophic flooding** starts during a coastal flood. Reconnect hilltop
   power to the subway pumps and check access to the uphill school shelter.
@@ -68,11 +69,16 @@ staffing targets. In 3D, choose **Tunnel cutaway** in Layers or press **T** to
 see beneath the terrain and water along road tunnels.
 
 **Undo** or **Z** restores one of the last 16 building or facility edits, including the
-city's date before that edit. Open **Game menu** to save or load the current
-snapshot, including the camera and date. The **⋯** button opens the file actions.
+city's date before that edit. Open **Game menu** and choose **Save city** or
+**Load city** to use one of three slots. Each snapshot includes the camera and
+date. New saves show the city name, a screenshot from the camera, the region seed, the
+treasury, the city date, and the local time they were saved. Choose an occupied
+slot twice to overwrite it. Your existing browser save appears in **Slot 1**.
+Ur updates its separate **Autosave** after each in-game day. You can restore it
+from **Load city**. The **⋯** button opens the file actions.
 Use **Export city** to download a save or **Load file** to open one from either
-the desktop or browser game. **New game** opens a fresh region and keeps the
-previous browser save available until you save again.
+the desktop or browser game. **New game** opens a fresh region and keeps all
+three save slots available.
 Active evacuations and eruptions carry over when you import or export a city.
 Use the speed controls in the top bar to resume or pause the simulation. The
 calendar advances automatically and yields to the browser during settlement.
@@ -673,9 +679,11 @@ industries, trade chains, ferries and full-region streaming
 are future work. Power currently follows the harbour
 road network. Terrain grading is a parcel operation, not a voxel brush.
 
-Start a new city or load your saved city from the title menu. During play,
-open **Game menu** or press Escape to save, load, or start over. Ur keeps one
-save slot at `~/.ur-save.json`. Set `UR_SAVE_PATH` to use a different file.
+Start a new city or choose a save slot from the title menu. During play,
+open **Game menu** or press Escape to save, load, or start over. Ur keeps
+Slot 1 at `~/.ur-save.json` and uses `~/.ur-save.slot-2.json` and
+`~/.ur-save.slot-3.json` for the other two slots. The daily autosave is stored
+in `~/.ur-save.autosave.json`. Set `UR_SAVE_PATH` to change the base path.
 
 Construction previews show a cost and outline before release. Drag roads and
 utilities along a route, or drag out a zoning rectangle. A blocked parcel

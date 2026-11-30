@@ -35,17 +35,12 @@ mod Ur.Menu do
       end
     end
   end
-  fn at(mx : Float, my : Float, w : Float, h : Float, boot : Bool, saved : Bool) : Atom do
+  fn at(mx : Float, my : Float, w : Float, h : Float, boot : Bool) : Atom do
     let x = mx -. left(w)
     let y = my -. top(h, boot) -. 108.0
     if x < 22.0 || x >= 322.0 || y < 0.0 || y >= (if boot do 176.0 else 308.0 end) do :nothing else
       let row = float_to_int(y /. 44.0)
-      if y -. int_to_float(row) *. 44.0 >= 38.0 do :nothing else
-        match item(boot, row) do
-          :load_city -> if saved do :load_city else :nothing end
-          action -> action
-        end
-      end
+      if y -. int_to_float(row) *. 44.0 >= 38.0 do :nothing else item(boot, row) end
     end
   end
   doc "The Sea storms setting's name, 0 calm .. 4 harsh."
@@ -63,30 +58,29 @@ mod Ur.Menu do
       :sea -> "Sea storms · " ++ sea_name(sea) ++ "  (click to cycle)"
       :resume -> "Resume"
       :save_city -> "Save city"
-      :load_city -> if confirm == :load_city do "Load and replace current city" else "Load city" end
+      :load_city -> "Load city"
       :new_city -> if confirm == :new_city do "Start over without saving" else "New game" end
       :lighting -> "Lighting"
       :quit -> "Quit"
       _ -> ""
     end
   end
-  pfn buttons(a : Strata.Ui.Ui, x : Float, y : Float, boot : Bool, saved : Bool, confirm : Atom, hover : Atom, sea : Int, row : Int) : Strata.Ui.Ui do
+  pfn buttons(a : Strata.Ui.Ui, x : Float, y : Float, boot : Bool, confirm : Atom, hover : Atom, sea : Int, row : Int) : Strata.Ui.Ui do
     if row >= (if boot do 4 else 7 end) do a else
       let action = item(boot, row)
-      let enabled = action != :load_city || saved
       let hot = action == hover
       let confirming = action == confirm
-      let face = if confirming do Theme.danger_face() else Theme.face(row == 0, hot, enabled) end
+      let face = if confirming do Theme.danger_face() else Theme.face(row == 0, hot, true) end
       let a = U.rect(a, 0, x, y, 300.0, 38.0, face)
       let a = if confirming || row == 0 do
         U.rect(a, 0, x, y, 2.0, 38.0, if confirming do Theme.danger() else Theme.accent() end)
       else a end
       let a = T.text(a, 0, x +. 14.0, y +. 9.0, T.default_font(), 15.0,
-        if enabled do Theme.foreground() else Theme.disabled() end, button_name(action, confirm, sea))
-      buttons(a, x, y +. 44.0, boot, saved, confirm, hover, sea, row + 1)
+        Theme.foreground(), button_name(action, confirm, sea))
+      buttons(a, x, y +. 44.0, boot, confirm, hover, sea, row + 1)
     end
   end
-  fn draw(boot : Bool, saved : Bool, confirm : Atom, notice : String, mx : Float, my : Float, seed : Int, sea : Int) : Strata.Ui.Ui do
+  fn draw(boot : Bool, confirm : Atom, notice : String, mx : Float, my : Float, seed : Int, sea : Int) : Strata.Ui.Ui do
     let a = Strata.Render.ui_begin(1.0)
     let w = U.width(a)
     let h = U.height(a)
@@ -95,14 +89,14 @@ mod Ur.Menu do
     let a = Theme.frame(Theme.dim(a, 0.43), x, y, 344.0, height(boot), 92.0, Theme.accent())
     let a = label(a, x +. 22.0, y +. 20.0, 31.0, if boot do "UR" else "Game menu" end, true)
     let a = if boot do label(a, x +. 23.0, y +. 65.0, 12.0, "The island region", false) else a end
-    let a = buttons(a, x +. 22.0, y +. 108.0, boot, saved, confirm, at(mx, my, w, h, boot, saved), sea, 0)
+    let a = buttons(a, x +. 22.0, y +. 108.0, boot, confirm, at(mx, my, w, h, boot), sea, 0)
     let a = if !boot && seed >= 0 do label(a, x +. 22.0, y +. 488.0, 11.0, "Region seed  " ++ seed_code(seed), false) else a end
     T.styled(a, 0, x +. 22.0, y +. (if boot do 298.0 else 426.0 end), T.default_font(), 12.0,
       Theme.muted(), T.with_wrap(T.style(), 300.0), notice)
   end
   fn seed_code(seed : Int) : String do Controls.base36(seed) end
-  pfn setup_height() : Float do 630.0 end
-  pfn challenges_height() : Float do 420.0 end
+  pfn setup_height() : Float do 690.0 end
+  pfn challenges_height() : Float do 480.0 end
   pfn lighting_height() : Float do 560.0 end
   pfn settings_scale(w : Float, h : Float, height : Float) : Float do
     let fit = Math.min_float((w -. 16.0) /. 520.0, (h -. 16.0) /. height)
@@ -120,12 +114,82 @@ mod Ur.Menu do
     let a = if primary do U.rect(a, 0, x, y, 2.0, h, Theme.accent()) else a end
     centred(a, x +. width *. 0.5, y +. 9.0, width -. 18.0, 14.0, name, true)
   end
+  pfn slots_end(saving : Bool) : Float do if saving do 374.0 else 474.0 end end
+  pfn slots_height(saving : Bool) : Float do slots_end(saving) +. 81.0 end
+  fn slot_name(slot : Int) : String do if slot == Ur.Save.autosave_slot() do "Autosave" else "Slot " ++ int_to_string(slot) end end
+
+  fn prepare_slots(base : String, saving : Bool) : List(Ur.Save.Slot) do
+    let slots = Ur.Save.list_slots(base, saving)
+    let images = List.map(slots, fn entry -> match entry.summary do Some(info) -> info.thumbnail | None -> None end)
+    if !List.any(images, fn image -> Option.is_some(image)) do slots else
+      let blank = Bytes.from_u8_arr(NativeArray.make_u8(Ur.Save.thumbnail_bytes(), 0))
+      let pixels = List.fold_left(images, Bytes.from_string(""), fn (atlas, image) ->
+        Bytes.concat(atlas, match image do Some(thumbnail) -> thumbnail | None -> blank end))
+      if Strata.Render.ui_atlas(Ur.Save.thumbnail_width(), Ur.Save.thumbnail_height() * List.length(images), Bytes.to_u8_arr(pixels)) do slots
+      else List.map(slots, fn entry -> { entry with summary: Option.map(entry.summary, fn info -> { info with thumbnail: None }) }) end
+    end
+  end
+
+  -- Numbered slots are positive, Back is 0 and gaps return -1.
+  fn slot_at(mx : Float, my : Float, w : Float, h : Float, saving : Bool) : Int do
+    let (x, y) = settings_pointer(mx, my, w, h, slots_height(saving))
+    let bottom = slots_end(saving)
+    if x >= 30.0 && x < 490.0 && y >= 74.0 && y < bottom do
+      let row = float_to_int((y -. 74.0) /. 100.0)
+      if y < 164.0 +. int_to_float(row) *. 100.0 do row + 1 else -1 end
+    else if x >= 30.0 && x < 180.0 && y >= bottom +. 35.0 && y < bottom +. 73.0 do 0 else -1 end end
+  end
+  pfn slot_rows(a : Strata.Ui.Ui, x : Float, y : Float, saving : Bool, slots : List(Ur.Save.Slot), confirm : Int, hot : Int, slot : Int) : Strata.Ui.Ui do
+    match slots do
+      Nil -> a
+      Cons(saved, rest) ->
+        let enabled = saving || saved.present
+        let confirming = confirm == slot
+        let face = if confirming do Theme.danger_face() else Theme.face(false, hot == slot, enabled) end
+        let a = U.rect(a, 0, x, y, 460.0, 90.0, face)
+        let a = if confirming do U.rect(a, 0, x, y, 2.0, 90.0, Theme.danger()) else a end
+        let title = (if confirming do (if saving do "Overwrite " else "Load " end) else "" end) ++ slot_name(slot)
+        let name = match saved.summary do Some(info) -> info.name | None -> "" end
+        let image = match saved.summary do Some(info) -> Option.is_some(info.thumbnail) | None -> false end
+        let width = Ur.Save.thumbnail_width()
+        let height = Ur.Save.thumbnail_height()
+        let a = if image do U.image(a, 0, x +. 8.0, y +. 4.0, int_to_float(width), int_to_float(height),
+          (0, (slot - 1) * height, width, height), (1.0, 1.0, 1.0, 1.0)) else a end
+        let left = x +. (if image do 164.0 else 14.0 end)
+        let a = if enabled do fitted(a, left, y +. 8.0, x +. 446.0 -. left, 15.0,
+          if name == "" do title else title ++ " · " ++ name end, true)
+        else T.text(a, 0, left, y +. 8.0, T.default_font(), 15.0, Theme.disabled(), title) end
+        let a = match saved.summary do
+          None -> label(a, left, y +. 31.0, 12.0, if saved.present do "Saved city" else "Empty" end, false)
+          Some(info) ->
+            let seed = "Seed " ++ (if info.seed >= 0 do seed_code(info.seed) else "Classic" end) ++ " · "
+            let money = if info.cash < 0 do "−$" ++ int_to_string(0 - info.cash) else "$" ++ int_to_string(info.cash) end
+            let a = label(a, left, y +. 30.0, 12.0, seed ++ "Treasury " ++ money, false)
+            let a = label(a, left, y +. 47.0, 12.0, "Month " ++ int_to_string(info.month) ++ " · Day " ++ int_to_string(info.day), false)
+            if info.saved_at == "" do a else fitted(a, left, y +. 64.0, x +. 440.0 -. left, 12.0, "Saved " ++ info.saved_at, false) end
+        end
+        slot_rows(a, x, y +. 100.0, saving, rest, confirm, hot, slot + 1)
+    end
+  end
+  fn draw_slots(saving : Bool, slots : List(Ur.Save.Slot), confirm : Int, hot : Int, notice : String) : Strata.Ui.Ui do
+    let height = slots_height(saving)
+    let bottom = slots_end(saving)
+    let a = settings_ui(height)
+    let x = (U.width(a) -. 520.0) *. 0.5
+    let y = (U.height(a) -. height) *. 0.5
+    let a = Theme.frame(Theme.dim(a, 0.65), x, y, 520.0, height, 59.0, Theme.accent())
+    let a = label(a, x +. 30.0, y +. 16.0, 25.0, if saving do "Save city" else "Load city" end, true)
+    let a = slot_rows(a, x +. 30.0, y +. 74.0, saving, slots, confirm, hot, 1)
+    let a = T.styled(a, 0, x +. 30.0, y +. bottom +. 3.0, T.default_font(), 12.0,
+      Theme.muted(), T.with_wrap(T.style(), 460.0), notice)
+    settings_button(a, x +. 30.0, y +. bottom +. 35.0, 150.0, 38.0, "Back", false)
+  end
   fn challenge_click(mx : Float, my : Float, w : Float, h : Float) : Int do
     let (x, y) = settings_pointer(mx, my, w, h, challenges_height())
-    if x >= 30.0 && x < 490.0 && y >= 74.0 && y < 346.0 do
-      let row = float_to_int((y -. 74.0) /. 68.0)
-      if y < 132.0 +. int_to_float(row) *. 68.0 do row else -1 end
-    else if x >= 30.0 && x < 180.0 && y >= 360.0 && y < 398.0 do 4 else -1 end end
+    if x >= 30.0 && x < 490.0 && y >= 134.0 && y < 406.0 do
+      let row = float_to_int((y -. 134.0) /. 68.0)
+      if y < 192.0 +. int_to_float(row) *. 68.0 do row else -1 end
+    else if x >= 30.0 && x < 180.0 && y >= 420.0 && y < 458.0 do 4 else -1 end end
   end
   pfn challenge_rows(a : Strata.Ui.Ui, x : Float, y : Float, hot : Int, row : Int) : Strata.Ui.Ui do
     if row == 4 do a else
@@ -144,26 +208,45 @@ mod Ur.Menu do
       challenge_rows(a, x, y +. 68.0, hot, row + 1)
     end
   end
-  fn draw_challenges(hot : Int) : Strata.Ui.Ui do
+  -- Name controls keep the same local position in both New game pages.
+  fn city_name_at(mx : Float, my : Float, w : Float, h : Float, region_setup : Bool) : Int do
+    let height = if region_setup do setup_height() else challenges_height() end
+    let (x, y) = settings_pointer(mx, my, w, h, height)
+    if y < 91.0 || y >= 126.0 do 0
+    else if x >= 30.0 && x < 350.0 do 1
+    else if x >= 370.0 && x < 490.0 do 2 else 0 end end end
+  end
+  pfn draw_name(a : Strata.Ui.Ui, x : Float, y : Float, name : Ur.CityName.Field) : Strata.Ui.Ui do
+    let a = label(a, x +. 30.0, y +. 68.0, 12.0, "City name", true)
+    let (wide, _, _) = T.measure(T.default_font(), 14.0, name.value ++ "|", 0.0)
+    let size = if wide > 300.0 do 4200.0 /. wide else 14.0 end
+    let background = if name.focused && name.selected do Theme.face(true, true, true)
+      else Theme.face(name.focused, false, true) end
+    let a = Controls.text_field_at(a, x +. 30.0, y +. 91.0, 320.0, 35.0,
+      name.value, name.caret, name.focused && !name.selected, background, Theme.foreground(), size)
+    settings_button(a, x +. 370.0, y +. 91.0, 120.0, 35.0, "New name", false)
+  end
+  fn draw_challenges(hot : Int, name : Ur.CityName.Field) : Strata.Ui.Ui do
     let height = challenges_height()
     let a = settings_ui(height)
     let x = (U.width(a) -. 520.0) *. 0.5
     let y = (U.height(a) -. height) *. 0.5
     let a = Theme.frame(Theme.dim(a, 0.65), x, y, 520.0, height, 59.0, Theme.accent())
     let a = label(a, x +. 30.0, y +. 16.0, 25.0, "New game", true)
-    let a = challenge_rows(a, x +. 30.0, y +. 74.0, hot, 0)
-    settings_button(a, x +. 30.0, y +. 360.0, 150.0, 38.0, "Back", false)
+    let a = draw_name(a, x, y, name)
+    let a = challenge_rows(a, x +. 30.0, y +. 134.0, hot, 0)
+    settings_button(a, x +. 30.0, y +. 420.0, 150.0, 38.0, "Back", false)
   end
   -- A click on the new-region page: (row, step) on a slider row 0..7, or (17, 0) New seed, (18, 0) Back, (19, 0) Create region, (20, 0) the seed field.
   fn setup_click(mx : Float, my : Float, w : Float, h : Float) : (Int, Int) do
     let (x, y) = settings_pointer(mx, my, w, h, setup_height())
-    if y >= 555.0 && y < 593.0 do
+    if y >= 615.0 && y < 653.0 do
       if x >= 30.0 && x < 180.0 do (18, 0)
       else if x >= 310.0 && x < 490.0 do (19, 0) else (-1, 0) end end
-    else if y >= 70.0 && y < 105.0 && x >= 370.0 && x < 490.0 do (17, 0)
-    else if y >= 70.0 && y < 105.0 && x >= 30.0 && x < 350.0 do (20, 0)
-    else if y >= 125.0 && y < 525.0 && x >= 200.0 && x <= 480.0 do
-      let row = float_to_int((y -. 125.0) /. 50.0)
+    else if y >= 134.0 && y < 169.0 && x >= 370.0 && x < 490.0 do (17, 0)
+    else if y >= 134.0 && y < 169.0 && x >= 30.0 && x < 350.0 do (20, 0)
+    else if y >= 185.0 && y < 585.0 && x >= 200.0 && x <= 480.0 do
+      let row = float_to_int((y -. 185.0) /. 50.0)
       let value = Controls.slider_step(x, 210.0, 260.0, if row == 1 do 4 else 5 end)
       (row, if value < 0 do 0 else if value > 4 do 4 else value end end)
     else (-1, 0) end end end end
@@ -207,22 +290,23 @@ mod Ur.Menu do
       setup_rows(a, setup, x, y +. 50.0, i + 1)
     end
   end
-  fn draw_setup(setup : NativeIntArr, seed : Int, focused : Bool) : Strata.Ui.Ui do
+  fn draw_setup(setup : NativeIntArr, seed : Int, focused : Bool, name : Ur.CityName.Field) : Strata.Ui.Ui do
     let height = setup_height()
     let a = settings_ui(height)
     let x = (U.width(a) -. 520.0) *. 0.5
     let y = (U.height(a) -. height) *. 0.5
     let a = Theme.frame(Theme.dim(a, 0.65), x, y, 520.0, height, 59.0, Theme.accent())
     let a = label(a, x +. 30.0, y +. 16.0, 25.0, "New island region", true)
-    let a = Controls.text_field(a, x +. 30.0, y +. 70.0, 320.0, 35.0, "Seed  " ++ seed_code(seed), focused,
+    let a = draw_name(a, x, y, name)
+    let a = Controls.text_field(a, x +. 30.0, y +. 134.0, 320.0, 35.0, "Seed  " ++ seed_code(seed), focused,
       Theme.face(focused, false, true), Theme.foreground(), 14.0)
-    let a = settings_button(a, x +. 370.0, y +. 70.0, 120.0, 35.0, "New seed", false)
-    let a = setup_rows(a, setup, x, y +. 125.0, 0)
-    let a = U.rect(a, 0, x +. 30.0, y +. 518.0, 460.0, 1.0, Theme.edge())
-    let a = fitted(a, x +. 30.0, y +. 526.0, 460.0, 11.0,
+    let a = settings_button(a, x +. 370.0, y +. 134.0, 120.0, 35.0, "New seed", false)
+    let a = setup_rows(a, setup, x, y +. 185.0, 0)
+    let a = U.rect(a, 0, x +. 30.0, y +. 578.0, 460.0, 1.0, Theme.edge())
+    let a = fitted(a, x +. 30.0, y +. 586.0, 460.0, 11.0,
       "Founders stay at the harbour until homes are available.", false)
-    let a = settings_button(a, x +. 30.0, y +. 555.0, 150.0, 38.0, "Back", false)
-    settings_button(a, x +. 310.0, y +. 555.0, 180.0, 38.0, "Create region", true)
+    let a = settings_button(a, x +. 30.0, y +. 615.0, 150.0, 38.0, "Back", false)
+    settings_button(a, x +. 310.0, y +. 615.0, 180.0, 38.0, "Create region", true)
   end
   -- The lighting page: a slider a row (Ur.Lighting), and Back. A click answers (row, step); row 8 is Back.
   fn lighting_click(mx : Float, my : Float, w : Float, h : Float) : (Int, Int) do
