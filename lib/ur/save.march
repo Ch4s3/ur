@@ -8,7 +8,7 @@ mod Ur.Save do
   alias Ur.ProductionFreight as Production
   type Game = { city : Ur.Sim.City, cx : Float, cz : Float, zoom : Float, yaw : Float, paused : Bool, speed : Int }
   type Session = { game : Game, evacuation : List(Ur.Citizens.EvacuationTrip) }
-  type Summary = { seed : Int, cash : Int, month : Int, day : Int, saved_at : String, thumbnail : Option(Bytes) }
+  type Summary = { name : String, seed : Int, cash : Int, month : Int, day : Int, saved_at : String, thumbnail : Option(Bytes) }
   type Slot = { present : Bool, summary : Option(Summary) }
 
   fn autosave_slot() : Int do 4 end
@@ -29,8 +29,9 @@ mod Ur.Save do
     end
   end
 
-  fn with_preview(text : String, saved_at : String, thumbnail : String) : String do
-    let metadata = Json.encode_object([("saved_at", Json.encode_string(saved_at)), ("thumbnail_rgba", Json.encode_string(thumbnail))])
+  fn with_preview(text : String, saved_at : String, thumbnail : String, name : String) : String do
+    let metadata = Json.encode_object([("saved_at", Json.encode_string(saved_at)), ("thumbnail_rgba", Json.encode_string(thumbnail)),
+      ("city_name", Json.encode_string(Ur.CityName.clean(name)))])
     "{\"save_info\":" ++ Json.to_string(metadata) ++ ",\n" ++ String.slice(text, 1, String.byte_size(text) - 1)
   end
 
@@ -60,7 +61,8 @@ mod Ur.Save do
         Err(_) -> None
       end
     end
-    Ok({ seed: summary_int(city, "world_seed", -1), cash: summary_int(city, "cash", 0),
+    Ok({ name: Ur.CityName.clean(preview_string(info, "city_name")),
+      seed: summary_int(city, "world_seed", -1), cash: summary_int(city, "cash", 0),
       month: summary_int(city, "month", 0), day: summary_int(city, "calendar_day", 0) + 1,
       saved_at: preview_string(info, "saved_at"), thumbnail: thumbnail })
   end
@@ -1703,8 +1705,7 @@ mod Ur.Save do
   end
   fn encode_session(session : Session) : String do encode_session_with_route(session, None) end
   fn encode(game : Game) : String do encode_session({ game: game, evacuation: Nil }) end
-  fn decode_session_with_route(text : String) : Result((Session, Option(List(Ur.Volcano.LavaRun))), String) do
-    let? json = Json.parse(text)
+  pfn decode_session_json(json : Json.JsonValue) : Result((Session, Option(List(Ur.Volcano.LavaRun))), String) do
     let? tag = field(json, "version")
     let? version = integer(tag)
     if version == 2 do
@@ -1736,6 +1737,15 @@ mod Ur.Save do
       end
       Ok(({ game: game, evacuation: evacuation }, route))
     else Err("Unsupported save version.") end
+  end
+  fn decode_session_with_route(text : String) : Result((Session, Option(List(Ur.Volcano.LavaRun))), String) do
+    let? json = Json.parse(text)
+    decode_session_json(json)
+  end
+  fn decode_named_session(text : String) : Result((Session, Option(List(Ur.Volcano.LavaRun)), String), String) do
+    let? json = Json.parse(text)
+    let? (session, route) = decode_session_json(json)
+    Ok((session, route, Ur.CityName.clean(preview_string(Json.get(json, "save_info"), "city_name"))))
   end
   fn decode_session(text : String) : Result(Session, String) do
     let? (session, _) = decode_session_with_route(text)

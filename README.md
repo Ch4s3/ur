@@ -45,9 +45,10 @@ the port or output directory.
 
 The browser shares the desktop toolbar's groups, tabs, tool art, prices, and
 construction requirements, along with its title, game, and region setup menus.
-Choose **New game → New island region** to enter a seed and set region options,
-or **Load city** to choose a browser save. New Game also offers three
-paused scenarios in both the desktop and browser builds:
+**New game** suggests a city name. Edit it or choose **New name** for another
+suggestion. Choose **New island region** to enter a seed and set region options,
+or **Load city** from the title menu to choose a browser save. New Game also
+offers three paused scenarios in both the desktop and browser builds:
 
 - **Catastrophic flooding** starts during a coastal flood. Reconnect hilltop
   power to the subway pumps and check access to the uphill school shelter.
@@ -70,7 +71,7 @@ see beneath the terrain and water along road tunnels.
 **Undo** or **Z** restores one of the last 16 building or facility edits, including the
 city's date before that edit. Open **Game menu** and choose **Save city** or
 **Load city** to use one of three slots. Each snapshot includes the camera and
-date. New saves show a screenshot from the camera, the region seed, the
+date. New saves show the city name, a screenshot from the camera, the region seed, the
 treasury, the city date, and the local time they were saved. Choose an occupied
 slot twice to overwrite it. Your existing browser save appears in **Slot 1**.
 Ur updates its separate **Autosave** after each in-game day. You can restore it

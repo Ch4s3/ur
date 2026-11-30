@@ -2,6 +2,13 @@ mod SaveSlotsTest do
   needs IO
 
   fn main(_cap : Cap(IO)) : Unit do
+    Test.assert_eq_str(Ur.CityName.generate(0), "Pickle Quay", "generator combines a playful name and a local landmark")
+    Test.assert_true(Ur.CityName.generate(0) != Ur.CityName.generate(1), "a reroll can choose a different name")
+    let renamed = Ur.CityName.edit(Ur.CityName.field("Pickle Quay"), [233, 99, 104, 111])
+    Test.assert_eq_str(renamed.value, "écho", "typing replaces a generated suggestion with a Unicode name")
+    let nonbreaking = Option.unwrap(String.from_codepoint(160))
+    Test.assert_eq_str(Ur.CityName.clean(nonbreaking ++ " Éclair Quay " ++ nonbreaking), "Éclair Quay", "city names trim Unicode whitespace")
+    Test.assert_eq_str(Ur.CityName.clean(nonbreaking), "", "a blank name uses a suggestion")
     let legacy = "/tmp/ur-custom-save.json"
     Test.assert_eq_str(Ur.Save.slot_path(legacy, 1), legacy, "the original save remains in slot 1")
     Test.assert_eq_str(Ur.Save.slot_path(legacy, 2), "/tmp/ur-custom-save.slot-2.json", "slot 2 has an independent JSON file")
@@ -9,10 +16,11 @@ mod SaveSlotsTest do
     Test.assert_eq_str(Ur.Save.slot_path("/tmp/Ur é", 2), "/tmp/Ur é.slot-2.json", "custom paths can omit the extension")
     Test.assert_eq_str(Ur.Save.slot_path(legacy, 4), "/tmp/ur-custom-save.autosave.json", "the autosave has its own file")
     let snapshot = "{\"version\":2,\"game\":{\"city\":{\"world_seed\":777,\"cash\":12345,\"month\":2,\"calendar_day\":5}}}"
-    let updated = Ur.Save.with_preview(snapshot, "2026-11-29 19:04", "")
+    let updated = Ur.Save.with_preview(snapshot, "2026-11-29 19:04", "", "Puddle \"Quay\"")
     Test.assert_true(String.contains(updated, ",\n\"version\""), "browser can strip the preview without changing the city payload")
     match Ur.Save.slot_summary(updated) do
       Ok(details) ->
+        Test.assert_eq_str(details.name, "Puddle \"Quay\"", "shows the city name from the save file")
         Test.assert_eq_int(details.seed, 777, "shows the original region seed")
         Test.assert_eq_int(details.cash, 12345, "shows the saved treasury")
         Test.assert_eq_int(details.month, 2, "shows the saved month")
@@ -21,7 +29,9 @@ mod SaveSlotsTest do
       Err(error) -> Test.assert_true(false, error)
     end
     match Ur.Save.slot_summary(snapshot) do
-      Ok(details) -> Test.assert_eq_int(details.cash, 12345, "legacy saves still show their treasury")
+      Ok(details) ->
+        Test.assert_eq_str(details.name, "", "legacy saves have no name metadata")
+        Test.assert_eq_int(details.cash, 12345, "legacy saves still show their treasury")
       Err(error) -> Test.assert_true(false, error)
     end
     -- The four-row picker is centred in this 1000 x 700 window.

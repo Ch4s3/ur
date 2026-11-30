@@ -1,0 +1,49 @@
+mod Ur.CityName do
+  type Field = { value : String, caret : Int, focused : Bool, selected : Bool }
+
+  fn limit() : Int do 32 end
+
+  fn generate(entropy : Int) : String do
+    let starts = ["Pickle", "Noodle", "Soggy Sock", "Waffle", "Pocket", "Tater", "Grumble", "Doodle",
+      "Sneaky Kettle", "Biscuit", "Puddlewick", "Wobble", "Pigeon", "Odd Duck", "Turnip", "Marmalade",
+      "Button", "Hushpuppy", "Damp Lantern", "Bumble", "Crumb", "Wiggly", "Goose", "Plop"]
+    let ends = ["Quay", "Point", "Narrows", "Cove", "Harbour", "Landing", "Shoals", "Bluff", "Hollow", "Heights", "Reach", "Spit"]
+    let count = List.length(starts)
+    let index = int_mod_euclid(entropy, count * List.length(ends))
+    List.nth(starts, index % count) ++ " " ++ List.nth(ends, index / count)
+  end
+
+  pfn printable(cp : Int) : Bool do cp >= 32 && (cp < 127 || cp > 159) && cp != 8232 && cp != 8233 end
+
+  pfn whitespace(cp : Int) : Bool do
+    cp == 32 || cp == 160 || cp == 5760 || (cp >= 8192 && cp <= 8202) ||
+      cp == 8239 || cp == 8287 || cp == 12288 || cp == 65279
+  end
+
+  pfn trim(points : List(Int)) : List(Int) do
+    let leading = List.drop_while(points, whitespace)
+    List.reverse(List.drop_while(List.reverse(leading), whitespace))
+  end
+
+  fn clean(name : String) : String do
+    let points = trim(List.filter(String.to_codepoints(name), printable))
+    String.join(List.filter_map(trim(List.take(points, limit())), String.from_codepoint), "")
+  end
+
+  fn field(value : String) : Field do
+    { value: value, caret: String.byte_size(value), focused: true, selected: true }
+  end
+
+  fn edit(input : Field, events : List(Int)) : Field do
+    let events = List.filter(events, fn cp -> printable(cp) ||
+      cp == -259 || cp == -261 || cp == -263 || cp == -262 || cp == -268 || cp == -269)
+    match events do
+      Nil -> input
+      Cons(first, _) ->
+        let replace = input.selected && (printable(first) || first == -259 || first == -261)
+        let (value, caret) = Strata.Controls.text_edit(if replace do "" else input.value end,
+          if replace do 0 else input.caret end, events, limit())
+        { input with value: value, caret: caret, selected: false }
+    end
+  end
+end
