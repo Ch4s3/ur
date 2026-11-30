@@ -732,9 +732,11 @@ mod Ur.Scene do
   end
   -- Drawn weather for a city: cloud gathers over a quarter of a game day,
   -- rain over an eighth, and soaked streets dry over most of a day (24 real
-  -- seconds a day at 1x).
+  -- seconds a day at 1x). Shadows hold until the cover is heavy, so a merely
+  -- cloudy day, one in three, keeps its shape.
   fn new_weather(c : Ur.Sim.City, kind : Int) : Strata.Weather.Weather do
-    Strata.Weather.paced(Strata.Weather.settled(if c.climate_seed == 0 do 705 else c.climate_seed end, sky_for(c, kind)), 6.0, 3.0, 40.0)
+    let settled = Strata.Weather.settled(if c.climate_seed == 0 do 705 else c.climate_seed end, sky_for(c, kind))
+    Strata.Weather.holding_shadows(Strata.Weather.paced(settled, 6.0, 3.0, 40.0), 0.4)
   end
   fn daylight(phase : Float, w : Strata.Weather.Weather) : Unit do
     let angle = phase /. S.day_seconds() *. 6.283185307 - 1.570796327
