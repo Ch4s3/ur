@@ -384,6 +384,80 @@ mod RoadPlanningTest do
           "Bulldozing clears the promenade and the associated boat")
     end
   end
+  -- A deck takes over its own route; a street passing underneath carries on.
+  pfn under_deck() : Unit do
+    let c = fixture()
+    let street = List.map(List.range(9, 16), fn x -> S.index(x, 14))
+    let north = S.index(12, 13)
+    let south = S.index(12, 15)
+    -- Another street runs alongside, one parcel over.
+    let beside = S.index(11, 13)
+    -- A side street leaves from under the deck and carries on away.
+    let branch = [S.index(13, 15), S.index(13, 16)]
+    let roads = List.fold_left(List.append(branch, Cons(beside, Cons(north, Cons(south, street)))), c.roads,
+      fn (roads, lot) -> NativeArray.set_int(roads, lot, 1))
+    let stop = S.index(13, 14)
+    let land = { c with roads: roads, transit: NativeArray.set_int(c.transit, stop, 2),
+      stops: NativeArray.set_int(c.stops, stop, 1) }
+    let a = S.index(10, 14)
+    let b = S.index(14, 14)
+    let upper = S.build_grade(land, a, b, 50)
+    let paved = fn (city, lots) -> List.all(lots, fn lot -> S.get(city.roads, lot) == 1)
+    Test.assert_eq_int(S.grade_peer(upper, a), b, "The overpass opens")
+    Test.assert_true(S.get(upper.roads, S.index(11, 14)) == 0 && paved(upper, [beside]),
+      "No street is left running along under the deck, even beside a parallel one")
+    Test.assert_true(paved(upper, Cons(stop, branch)), "A side street still reaches the parcel it leaves from")
+    let lone = S.build_grade({ land with roads: NativeArray.set_int(land.roads, S.index(13, 16), 0) }, a, b, 50)
+    Test.assert_true(S.get(lone.roads, stop) == 0 && S.get(lone.transit, stop) == 0 && S.get(lone.stops, stop) == 0,
+      "A bus stop leaves with its street")
+    Test.assert_true(paved(upper, [north, S.index(12, 14), south]), "The crossing street carries on under the deck")
+    Test.assert_true(paved(upper, [S.index(9, 14), a, b, S.index(15, 14)]), "Both approaches and portals stay paved")
+    let lower = S.build_grade(land, a, b, 51)
+    Test.assert_true(S.grade_peer(lower, a) == b && paved(lower, street), "An underpass keeps the street above it")
+  end
+  -- Where a deck leaves the street it carries on the same cross-section, and
+  -- its ramp starts flat.
+  pfn deck_ends() : Unit do
+    let c = fixture()
+    let street = List.map(List.range(9, 16), fn x -> S.index(x, 14))
+    let roads = List.fold_left(street, c.roads, fn (roads, lot) -> NativeArray.set_int(roads, lot, 1))
+    let a = S.index(10, 14)
+    let b = S.index(14, 14)
+    let upper = S.build_grade({ c with roads: roads }, a, b, 50)
+    match Ur.BridgeMesh.arch(upper, a) do
+      None -> Test.assert_true(false, "An overpass has a smooth deck")
+      Some(deck) ->
+        let floats = Strata.Model.floats(deck.geometry)
+        let corners = List.fold_left(List.range(0, Strata.Model.count(deck.geometry) * 4), Nil, fn (out, k) ->
+          let o = k / 4 * 21 + k % 4 * 5
+          Cons((NativeArray.get_f32(floats, o), NativeArray.get_f32(floats, o + 1),
+            NativeArray.get_f32(floats, o + 2), float_to_int(NativeArray.get_f32(floats, k / 4 * 21 + 20))), out))
+        let has = fn (px, py, pz) -> List.any(corners, fn corner ->
+          let (x, y, z, _) = corner
+          x == px && y == py && z == pz)
+        let asphalt = int_to_float(11 - deck.floor)
+        let pavement = int_to_float(12 - deck.floor)
+        Test.assert_true(has(16.0, asphalt, 6.0) && has(16.0, asphalt, 26.0),
+          "The deck's carriageway starts where the street's does")
+        Test.assert_true(has(16.0, pavement, 2.0) && has(16.0, pavement, 30.0) &&
+          List.all(corners, fn corner ->
+            let (x, y, z, _) = corner
+            z >= 2.0 && z <= 30.0 && (x != 16.0 || y <= pavement)),
+          "The pavements carry straight on, with no parapet step at the end")
+        Test.assert_true(List.any(corners, fn corner ->
+          let (x, _, z, material) = corner
+          material == 8 && x >= 22.0 && x <= 29.0 && z >= 15.0 && z <= 16.0), "The lane dashes carry on up the deck")
+    end
+    Test.assert_true(S.grade_surface(upper, a, b, 0.03125) -. 10.0 < 1.0 &&
+      S.grade_surface(upper, a, b, 0.96875) -. 10.0 < 1.0, "Each ramp leaves the street without a kink")
+    Test.assert_true(Math.abs(S.grade_surface(upper, a, b, 0.5) -. 34.0) < 0.001, "The deck still clears six metres")
+    -- Along this span a voxel [x] of the parcel at [offset] lies that far from [a].
+    Test.assert_true(List.all([1, 3], fn offset ->
+      List.all(Ur.Landscape.structures(upper, S.index(10 + offset, 14), 0), fn piece ->
+        let bed = fn x -> S.grade_surface(upper, a, b, int_to_float(offset * 32 - 16 + x) /. 128.0)
+        int_to_float(piece.y + piece.h) <= Math.min_float(bed(piece.x), bed(piece.x + piece.w)))),
+      "Nothing under a ramp pokes up through its bed")
+  end
   fn main(_cap : Cap(IO)) : Unit do
     List.each([1, 2, 3, 4], fn kind ->
       let demo = Ur.Scenario.road_planning(kind, false)
@@ -401,6 +475,8 @@ mod RoadPlanningTest do
     long_bridge()
     tunnels()
     waterfront_quays()
+    under_deck()
+    deck_ends()
     Authority.must(println("Road planning checks passed"))
   end
 end

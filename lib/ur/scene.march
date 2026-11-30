@@ -1234,7 +1234,11 @@ mod Ur.Scene do
         let length = Math.sqrt(run *. run +. rise *. rise)
         let cells = S.clamp(float_to_int(length +. 0.5), 1, 32)
         let scale = length /. int_to_float(cells)
-        let width = S.clamp(float_to_int(18.0 /. scale +. 0.5), 9, 32)
+        let breadth = if !S.smooth_deck(c, a, b) || S.canal_arch(c, a, b) do 18 else
+          let kind = S.get(c.roads, first)
+          2 * (S.road_half_width(kind) + S.sidewalk_width(kind))
+        end
+        let width = S.clamp(float_to_int(int_to_float(breadth) /. scale +. 0.5), 9, 32)
         let offset = int_to_float(lo - middle + 16)
         let along = offset +. 2.0 *. scale *. Math.sin(pitch)
         let across = 16.0 -. int_to_float(width) *. scale *. 0.5
@@ -1301,6 +1305,28 @@ mod Ur.Scene do
     if Vk.model_set(model, Strata.Model.floats(mesh), Strata.Model.count(mesh)) &&
       Vk.chunk_begin(arch_slot(i), x, deck.floor, z, 0) && Vk.chunk_part(3, instance, 1) && Vk.chunk_commit() do ()
     else Ur.AppError.stop("Arch deck upload failed") end
+  end
+  -- A smooth deck shades the ground from one layer held a voxel under its bed, so
+  -- the layer's straight run never shows through the eased surface.
+  fn underside_shadow(a : NativeU8Arr, cells : Int, width : Int, i : Int) : NativeU8Arr do
+    if i >= cells * width * 4 do a else
+      underside_shadow(if i / cells % 4 == 0 do NativeArray.set_u8(a, i, 5) else a end, cells, width, i + 1)
+    end
+  end
+  pfn smooth_shadow(c : Ur.Sim.City, i : Int) : Unit do
+    let source = S.grade_source(c, i)
+    match bridge_deck(c, i, 0.0) do
+      Some(deck) ->
+        let handle = raised_shadow(i)
+        let shape = underside_shadow(NativeArray.make_u8(deck.cells * deck.width * 4, 0), deck.cells, deck.width, 0)
+        let (qx, qy, qz, qw) = deck_rotation(deck)
+        if S.canal_arch(c, source, S.grade_peer(c, source)) do Vk.body_drop(handle)
+        else if Vk.body_shape(handle, shape, deck.cells, 4, deck.width) do
+          Vk.body_voxel(handle, deck.scale *. 0.25)
+          Vk.body_place(handle, deck.x *. 0.25, (deck.y -. 1.0) *. 0.25, deck.z *. 0.25, qx, qy, qz, qw)
+        else Ur.AppError.stop("Overpass shadow upload failed") end end
+      None -> Vk.body_drop(raised_shadow(i))
+    end
   end
   pfn overpass(c : Ur.Sim.City, i : Int) : Unit do
     match bridge_deck(c, i, S.bridge_opening(c, i)) do
@@ -1466,7 +1492,7 @@ mod Ur.Scene do
     match Ur.BridgeMesh.arch(c, i) do
       Some(deck) ->
         arch_deck(i, x, z, deck)
-        Vk.body_drop(raised_shadow(i))
+        smooth_shadow(c, i)
         Vk.chunk_free(raised_slot(i))
       None ->
         Vk.chunk_free(arch_slot(i))
@@ -1546,9 +1572,9 @@ mod Ur.Scene do
     let after = S.grade_source(c, i)
     let old_peer = S.grade_peer(old, before)
     let new_peer = S.grade_peer(c, after)
-    let was_arch = S.canal_arch(old, before, old_peer)
-    let is_arch = S.canal_arch(c, after, new_peer)
-    was_arch != is_arch || (is_arch && (before != after || old_peer != new_peer ||
+    let was_smooth = S.smooth_deck(old, before, old_peer)
+    let is_smooth = S.smooth_deck(c, after, new_peer)
+    was_smooth != is_smooth || (is_smooth && (before != after || old_peer != new_peer ||
       S.get(old.heights, before) != S.get(c.heights, after) || S.get(old.heights, old_peer) != S.get(c.heights, new_peer) ||
       S.get(old.roads, before) != S.get(c.roads, after) || S.get(old.roads, old_peer) != S.get(c.roads, new_peer)))
   end
