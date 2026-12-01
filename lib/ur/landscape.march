@@ -1504,6 +1504,24 @@ mod Ur.Landscape do
         List.flat_map(steps, fn at -> footbridge_tread(c, i, east, at, 1)))
     end
   end
+  -- A lock's stone chamber: walls from the bed to three voxels above the upper level, thinner in the bays at each end where the gate leaves swing back, with a signal post at each end. The lamps are posed bodies drawn separately.
+  pfn lock_chamber(c : Ur.Sim.City, i : Int, east : Bool) : List(Ur.Architecture.Piece) do
+    let bed = Math.max_int(0, S.canal_level(c, i) - S.canal_depth())
+    let top = S.canal_lock_upper(c, i) + 3
+    let tall = top - bed
+    [canal_piece(east, 9, bed, 8, 14, tall, 2, 13),
+      canal_piece(east, 9, bed, 22, 14, tall, 2, 13),
+      canal_piece(east, 4, bed, 8, 5, tall, 1, 13),
+      canal_piece(east, 23, bed, 8, 5, tall, 1, 13),
+      canal_piece(east, 4, bed, 23, 5, tall, 1, 13),
+      canal_piece(east, 23, bed, 23, 5, tall, 1, 13),
+      canal_piece(east, 4, top, 7, 24, 1, 3, 7),
+      canal_piece(east, 4, top, 22, 24, 1, 3, 7),
+      canal_piece(east, 5, top + 1, 22, 2, 5, 2, 19),
+      canal_piece(east, 4, top + 6, 21, 4, 4, 3, 17),
+      canal_piece(east, 25, top + 1, 8, 2, 5, 2, 19),
+      canal_piece(east, 24, top + 6, 8, 4, 4, 3, 17)]
+  end
   pfn canal_parts(c : Ur.Sim.City, i : Int) : List(Ur.Architecture.Piece) do
     let east = S.canal_outlet(c, i, 0) || S.canal_outlet(c, i, 1) ||
       (!(S.canal_outlet(c, i, 2) || S.canal_outlet(c, i, 3)) && (S.canal_arm(c, i, 0) || S.canal_arm(c, i, 1)))
@@ -1512,12 +1530,8 @@ mod Ur.Landscape do
     let kind = S.get(c.canals, i)
     let dock = S.get(c.canal_docks, i)
     let works = if S.automatic_canal_gate(c, i) do automatic_gate_works(c, i, bank, water)
-      else if kind == 2 do List.append(coast_lock_gate(c, i, 0), [
-      canal_piece(east, 4, water, 8, 24, bank - water + 2, 2, 13),
-      canal_piece(east, 4, water, 22, 24, bank - water + 2, 2, 13),
-      canal_piece(east, 4, bank, 9, 1, 3, 2, 7),
-      canal_piece(east, 27, bank, 21, 1, 3, 2, 7)
-    ]) else if kind >= 3 do [
+      else if kind == 2 do List.append(coast_lock_gate(c, i, 0), lock_chamber(c, i, east))
+      else if kind >= 3 do [
       canal_piece(east, 15, bank, 7, 2, 9, 3, 13),
       canal_piece(east, 15, bank, 22, 2, 9, 3, 13),
       canal_piece(east, 15, if kind == 4 do water else bank + 5 end, 8, 2,

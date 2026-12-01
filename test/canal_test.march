@@ -16,7 +16,15 @@ mod CanalTest do
     let lock = S.index(6, 10)
     let b = S.index(7, 10)
     -- A canal stroke now holds one level, so a lock is only needed where the water steps down.
-    -- The stepped half (dig a to the lock at heights 20, then the lock, then b at height 4) waits for Task 3's lock levels.
+    -- The stepped half: the canal on high ground, a lock on the next step down, and the lower canal beyond it.
+    let terraced = { c with heights: NativeArray.set_int(NativeArray.set_int(NativeArray.set_int(c.heights, a, 20), lock, 12), b, 12) }
+    let top = (Ur.Build.preview(terraced, 127, a, a)).city
+    let stepped = S.act(top, lock, 128)
+    let beyond = (Ur.Build.preview(stepped, 127, b, b)).city
+    Test.assert_true(S.canal_level(beyond, a) == 16 && S.canal_level(beyond, lock) == 8 && S.canal_level(beyond, b) == 8 &&
+      S.canal_lock_upper(beyond, lock) == 16, "The stepped canal holds 16, 8 and 8 around a lock")
+    Test.assert_true(List.length(S.canal_path(beyond, a, b)) == 3, "Boats cross the lock between the two levels")
+    Test.assert_true(List.is_empty(S.canal_path(S.act(beyond, lock, 132), a, b)), "Without the lock the two levels do not join")
     let high = { c with heights: NativeArray.set_int(NativeArray.set_int(c.heights, a, 20), lock, 20) }
     let upper = Ur.Build.preview(high, 127, a, lock)
     Test.assert_true(upper.valid && S.get(upper.city.canal_levels, a) == 16 && S.get(upper.city.canal_levels, lock) == 16,
@@ -339,10 +347,15 @@ mod CanalTest do
     let raised = { c with heights: NativeArray.set_int(NativeArray.set_int(c.heights, mouth, 11), inland, 11) }
     let raised = (Ur.Build.preview(raised, 127, mouth, inland)).city
     let lock = S.act(raised, mouth, 128)
-    -- A stroke from the sea holds sea level through the raised ground; a raised canal stepped up from the sea waits for Task 3's locks.
+    -- A stroke from the sea holds sea level through the raised ground.
     Test.assert_true(S.canal_level(raised, mouth) == 0 && S.canal_level(raised, inland) == 0 && S.canal_wet(raised, mouth, 0, 16) &&
       S.canal_wet(lock, mouth, 0, 16) && S.canal_level(lock, mouth) == 0 && List.length(S.canal_path(lock, mouth, inland)) == 2,
       "A canal cut from the sea holds sea level, and a coastal lock keeps it navigable")
+    let stepped = { raised with canal_levels: NativeArray.set_int(raised.canal_levels, inland, 8) }
+    Test.assert_true(List.is_empty(S.canal_path(stepped, mouth, inland)), "A canal raised above the sea needs a lock at the coast")
+    let sea_lock = S.act(stepped, mouth, 128)
+    Test.assert_true(S.get(sea_lock.canals, mouth) == 2 && S.canal_level(sea_lock, mouth) == 0 && S.canal_lock_upper(sea_lock, mouth) == 8 &&
+      List.length(S.canal_path(sea_lock, mouth, inland)) == 2, "A coastal lock steps the canal up from the sea")
   end
 
   pfn shore_silt() : Unit do
@@ -734,6 +747,95 @@ mod CanalTest do
     end
   end
 
+  pfn lock_on_land_down() : Unit do
+    let p = S.index(5, 10)
+    let q = S.index(6, 10)
+    let r = S.index(7, 10)
+    let c = set_heights(fixture(), 10, 5, [20, 12, 12])
+    let top = (Ur.Build.preview(c, 127, p, p)).city
+    Test.assert_true(S.canal_level(top, p) == 16, "The canal on high ground holds 16")
+    let locked = S.act(top, q, 128)
+    Test.assert_true(S.get(locked.canals, q) == 2 && S.canal_lock_lower(locked, q) == 8 && S.canal_lock_upper(locked, q) == 16,
+      "A lock on clear land steps the canal down from 16 to 8")
+    Test.assert_true(S.canal_lock_sides(locked, q) == (1, 0), "The low side faces away from the canal")
+    let beside = Ur.Build.preview(locked, 127, r, r)
+    Test.assert_true(beside.valid && S.canal_level(beside.city, r) == 8, "A stroke beside the low side takes the lower level")
+    Test.assert_true(S.canal_path(beside.city, p, r) == [p, q, r], "The route crosses the lock")
+  end
+
+  pfn lock_on_land_up() : Unit do
+    let p = S.index(5, 10)
+    let q = S.index(6, 10)
+    let c = set_heights(fixture(), 10, 5, [4, 12, 12])
+    let flat = (Ur.Build.preview(c, 127, p, p)).city
+    let locked = S.act(flat, q, 128)
+    Test.assert_true(S.get(locked.canals, q) == 2 && S.canal_lock_lower(locked, q) == 0 && S.canal_lock_upper(locked, q) == 8,
+      "A lock on rising land steps the canal up from 0 to 8")
+    Test.assert_true(S.canal_lock_sides(locked, q) == (0, 1), "The low side faces the canal")
+    let beyond = Ur.Build.preview(locked, 127, S.index(7, 10), S.index(7, 10))
+    Test.assert_true(beyond.valid && S.canal_level(beyond.city, S.index(7, 10)) == 8, "A stroke beside the high side takes the upper level")
+  end
+
+  pfn lock_needless() : Unit do
+    let p = S.index(5, 10)
+    let q = S.index(6, 10)
+    let flat = (Ur.Build.preview(fixture(), 127, p, p)).city
+    let refused = S.act(flat, q, 128)
+    Test.assert_true(S.get(refused.canals, q) == 0, "A lock on ground at the canal's own level is refused")
+  end
+
+  pfn lock_on_canal() : Unit do
+    let a = S.index(5, 10)
+    let mid = S.index(6, 10)
+    let b = S.index(7, 10)
+    let cut = (Ur.Build.preview(fixture(), 127, a, b)).city
+    let by8 = { cut with canal_levels: NativeArray.set_int(cut.canal_levels, b, 8) }
+    let locked = S.act(by8, mid, 128)
+    Test.assert_true(S.get(locked.canals, mid) == 2 && S.canal_level(locked, mid) == 0 && S.canal_lock_upper(locked, mid) == 8,
+      "A canal parcel between levels 8 apart becomes a lock")
+    let by16 = { cut with canal_levels: NativeArray.set_int(cut.canal_levels, b, 16) }
+    Test.assert_true(S.get((S.act(by16, mid, 128)).canals, mid) == 1, "A step of 16 is refused")
+  end
+
+  pfn old_tall_lock() : Unit do
+    let a = S.index(5, 10)
+    let lock = S.index(6, 10)
+    let b = S.index(7, 10)
+    let c = set_heights(fixture(), 10, 5, [4, 20, 20])
+    let canals = NativeArray.set_int(NativeArray.set_int(NativeArray.set_int(c.canals, a, 1), lock, 2), b, 1)
+    let old = S.migrate_canal_levels({ c with canals: canals })
+    let game = { city: old, cx: 0.0, cz: 0.0, zoom: 100.0, yaw: 0.0, paused: true, speed: 1 }
+    match Ur.Save.decode(without_levels(Ur.Save.encode(game))) do
+      Ok(back) ->
+        Test.assert_true(S.canal_level(back.city, a) == 0 && S.canal_level(back.city, b) == 16 && S.canal_lock_upper(back.city, lock) == 16,
+          "A legacy lock across 16 has upper 16")
+        Test.assert_true(List.length(S.canal_path(back.city, a, b)) == 3, "A legacy lock across 16 still routes boats")
+      Err(reason) -> Test.assert_true(false, reason)
+    end
+  end
+
+  pfn lock_removed() : Unit do
+    let a = S.index(5, 10)
+    let mid = S.index(6, 10)
+    let b = S.index(7, 10)
+    let cut = (Ur.Build.preview(fixture(), 127, a, b)).city
+    let by8 = { cut with canal_levels: NativeArray.set_int(cut.canal_levels, b, 8) }
+    Test.assert_true(List.is_empty(S.canal_path(by8, a, b)), "Two levels do not join without a lock")
+    let locked = S.act(by8, mid, 128)
+    Test.assert_true(List.length(S.canal_path(locked, a, b)) == 3, "The lock joins the two levels")
+    Test.assert_true(List.is_empty(S.canal_path(S.act(locked, mid, 132), a, b)), "Removing the lock breaks the route")
+  end
+
+  pfn lock_dock() : Unit do
+    let a = S.index(5, 10)
+    let mid = S.index(6, 10)
+    let b = S.index(7, 10)
+    let cut = (Ur.Build.preview(fixture(), 127, a, b)).city
+    let locked = S.act(cut, mid, 128)
+    let docked = S.act(S.act(locked, mid, 130), mid, 130)
+    Test.assert_true(S.get(docked.canal_docks, mid) == 0 && !S.valid(docked.ferry_start), "A lock parcel takes no dock")
+  end
+
   fn main(_cap : Cap(IO)) : Unit do
     navigation()
     level_cut()
@@ -743,6 +845,13 @@ mod CanalTest do
     sea_start()
     cut_price()
     controls_keep_level()
+    lock_on_land_down()
+    lock_on_land_up()
+    lock_needless()
+    lock_on_canal()
+    old_tall_lock()
+    lock_removed()
+    lock_dock()
     stored_levels()
     legacy_levels()
     sidewalk_access()

@@ -1364,10 +1364,57 @@ mod Ur.Sim do
       Cons(first, rest) -> List.fold_left(rest, first, fn (low, level) -> Math.min_int(low, level))
     end
   end
-  -- The level a canal, sea or harbour neighbour offers a stroke on the given side of a parcel. A lock is read here as its stored level.
+  -- The level a lock's approach on one side offers: sea or harbour is 0, a canal is its stored level.
+  pfn lock_arm_level(c : City, lot : Int, side : Int) : Option(Int) do
+    let other = neighbour(lot, side)
+    if canal_lock_outlet(c, lot, side) || canal_lock_port(c, lot, side) do Some(0)
+    else if canal_water(c, other) do Some(canal_level(c, other))
+    else None end end
+  end
+  pfn lock_arms(c : City, lot : Int) : List((Int, Int)) do
+    List.filter_map([0, 1, 2, 3], fn side ->
+      match lock_arm_level(c, lot, side) do
+        Some(level) -> Some((side, level))
+        None -> None
+      end)
+  end
+  pfn arm_level(arm : (Int, Int)) : Int do
+    match arm do
+      (_, level) -> level
+    end
+  end
+  doc "A lock's lower level, which is its stored level."
+  fn canal_lock_lower(c : City, lot : Int) : Int do canal_level(c, lot) end
+  doc "The level of a lock's higher approach (sea or harbour 0, a canal its stored level). A lock with one approach so far reads that approach as the upper when it is above the stored level, else the upper is one step above."
+  fn canal_lock_upper(c : City, lot : Int) : Int do
+    let lower = canal_level(c, lot)
+    match lock_arms(c, lot) do
+      Cons(arm, Nil) -> if arm_level(arm) > lower do arm_level(arm) else lower + 8 end
+      arms -> List.fold_left(arms, lower, fn (high, arm) -> Math.max_int(high, arm_level(arm)))
+    end
+  end
+  doc "The sides of a lock facing its lower and its higher approach, as (low_side, high_side) directions 0..3."
+  fn canal_lock_sides(c : City, lot : Int) : (Int, Int) do
+    let lower = canal_level(c, lot)
+    match lock_arms(c, lot) do
+      Cons((side, level), Nil) -> if level > lower do (opposite(side), side) else (side, opposite(side)) end
+      Cons((first, a), Cons((second, b), _)) -> if b < a do (second, first) else (first, second) end
+      Nil -> (0, 1)
+    end
+  end
+  -- The level a canal parcel shows on one side: a lock shows its lower level on its low side, its upper on its high side and nothing (-1) on its flanks.
+  pfn canal_face_level(c : City, lot : Int, side : Int) : Int do
+    if get(c.canals, lot) != 2 do canal_level(c, lot) else
+      let (low, high) = canal_lock_sides(c, lot)
+      if side == high do canal_lock_upper(c, lot) else if side == low do canal_level(c, lot) else -1 end end
+    end
+  end
+  -- The level a canal, sea or harbour neighbour offers a stroke on the given side of a parcel.
   pfn canal_neighbour_level(c : City, lot : Int, side : Int) : Option(Int) do
     let other = neighbour(lot, side)
-    if canal_water(c, other) do Some(canal_level(c, other))
+    if canal_water(c, other) do
+      let level = canal_face_level(c, other, opposite(side))
+      if level < 0 do None else Some(level) end
     else if canal_open_sea(c, other) || canal_harbour_edge(c, lot, side) do Some(0)
     else None end end
   end
@@ -1533,15 +1580,13 @@ mod Ur.Sim do
     else if peer == walk_lot(bank) do canal_walk_open(c, peer) && canal_boardwalk(c, peer) == bank
     else List.any(canal_bank_edges(c, bank), fn node -> node == peer) end end
   end
-  -- A lock joins a neighbour that sits at the level of one of its approaches (Task 3 adds the upper approach).
-  pfn canal_lock_joins(c : City, lock : Int, other : Int) : Bool do
-    get(c.canals, lock) == 2 && canal_level(c, other) == canal_level(c, lock)
-  end
+  -- Neighbouring parcels join where the levels they show to each other are equal; a lock shows its lower and upper levels on its two ends.
   pfn canal_navigation(c : City, a : Int, b : Int) : Bool do
+    let side = unwrap_or(List.find([0, 1, 2, 3], fn s -> neighbour(a, s) == b), -1)
     let left = get(c.canals, a)
     let right = get(c.canals, b)
     left > 0 && right > 0 && !canal_gate_closed(c, a) && !canal_gate_closed(c, b) && bridge_air_clearance(c, b) >= 12 &&
-      (canal_level(c, a) == canal_level(c, b) || canal_lock_joins(c, a, b) || canal_lock_joins(c, b, a))
+      side >= 0 && canal_face_level(c, a, side) == canal_face_level(c, b, opposite(side))
   end
   pfn canal_port_water(c : City, lot : Int) : Bool do
     canal_open_sea(c, lot) && get(c.sea_shoals, lot) >= canal_depth() && bridge_air_clearance(c, lot) >= 12
@@ -7025,6 +7070,33 @@ mod Ur.Sim do
           else "Automatic flood gate installed. It closes when ocean water rises." end }
     end end end
   end
+  pfn canal_land_blocked(c : City, lot : Int) : Bool do
+    get(c.heights, lot) < 1 || get(c.roads, lot) > 0 ||
+      get(c.ferries, lot) > 0 || get(c.transit, lot) > 0 || get(c.parks, lot) > 0 || get(c.zones, lot) > 0 ||
+      get(c.buildings, lot) > 0 || get(c.construction, lot) > 0 || get(c.plants, lot) > 0 ||
+      valid(grade_source(c, lot)) || surface_parking(c, lot) || valid(campus_root(c, lot))
+  end
+  -- A lock on clear land in line with the end of one canal: it steps down if the land's natural level is below the canal's, up if it is a step or more above, and is otherwise needless.
+  pfn lock_on_land(c : City, lot : Int, price : Int) : City do
+    match List.filter([0, 1, 2, 3], fn side -> canal_water(c, neighbour(lot, side))) do
+      Cons(side, Nil) ->
+        let feeder = neighbour(lot, side)
+        let level = canal_level(c, feeder)
+        let natural = natural_canal_level(c, lot)
+        let bent = List.any([0, 1, 2, 3], fn arm -> arm / 2 != side / 2 && canal_arm(c, feeder, arm))
+        let far = if natural < level do level - 8 else level + 8 end
+        if canal_land_blocked(c, lot) || canal_footbridge_blocks_arm(c, lot) do { c with message: "Locks go on clear land or on a straight canal." }
+        else if get(c.canals, feeder) != 1 || bent || get(c.canal_docks, feeder) > 0 || canal_footbridge(c, feeder) > 0 do
+          { c with message: "Locks go in line with the end of a plain canal." }
+        else if natural >= level && natural < level + 8 do { c with message: "No lock is needed: the land already holds the canal's level." }
+        else if natural < level - 8 do { c with message: "The land falls more than one lock step here." }
+        else if natural > level && get(c.heights, lot) - far > 26 do { c with message: "Too deep to cut. Step the canal up with a navigation lock on lower ground." }
+        else if c.cash < price do { c with message: "Not enough funds for the lock." }
+        else { c with canals: NativeArray.set_int(c.canals, lot, 2), canal_levels: NativeArray.set_int(c.canal_levels, lot, Math.min_int(level, far)),
+          cash: c.cash - price, message: "Navigation lock opened." } end end end end end end
+      _ -> { c with message: "Locks go on a straight canal or in line with the end of one canal." }
+    end
+  end
   pfn canal_work(c : City, lot : Int, tool : Int) : City do
     let works = get(c.canals, lot)
     let price = cost(c, lot, tool)
@@ -7043,10 +7115,7 @@ mod Ur.Sim do
         end end end
       else if works > 0 do c
       else if canal_footbridge_blocks_arm(c, lot) do { c with message: "Remove the footbridge before branching the canal here." }
-      else if get(c.heights, lot) < 1 || get(c.roads, lot) > 0 ||
-        get(c.ferries, lot) > 0 || get(c.transit, lot) > 0 || get(c.parks, lot) > 0 || get(c.zones, lot) > 0 ||
-        get(c.buildings, lot) > 0 || get(c.construction, lot) > 0 || get(c.plants, lot) > 0 ||
-        valid(grade_source(c, lot)) || surface_parking(c, lot) || valid(campus_root(c, lot)) do
+      else if canal_land_blocked(c, lot) do
         { c with message: "Dig canals through clear, unzoned land." }
       else
         match stroke_canal_level(c, lot) do
@@ -7057,17 +7126,24 @@ mod Ur.Sim do
               cash: c.cash - price, message: "Canal dug." } end
         end
       end end end end
+    else if tool == 128 && works == 0 do lock_on_land(c, lot, price)
     else if works <= 0 || get(c.canal_docks, lot) > 0 || canal_footbridge(c, lot) > 0 do
       { c with message: "Choose a canal parcel away from docks and footbridges." }
     else if tool == 128 do
       let arms = List.filter([0, 1, 2, 3], fn arm ->
         canal_water(c, neighbour(lot, arm)) || canal_lock_outlet(c, lot, arm) || canal_lock_port(c, lot, arm))
       let aligned = match arms do Cons(a, Cons(b, Nil)) -> opposite(a) == b | _ -> false end
+      let span = match lock_arms(c, lot) do
+        Cons(first, Cons(second, Nil)) -> int_abs(arm_level(first) - arm_level(second))
+        _ -> 0
+      end
       if works == 2 do c
       else if lot == c.harbour_basin || works != 1 || !aligned do { c with message: "Locks need a straight canal with two clear approaches." }
+      else if span > 8 do
+        { c with message: "A lock steps the canal by one level at most." }
       else if c.cash < price do { c with message: "Not enough funds for the lock." }
       else { c with canals: NativeArray.set_int(c.canals, lot, 2), canal_levels: NativeArray.set_int(c.canal_levels, lot, lock_approach_level(c, lot, true)),
-        cash: c.cash - price, message: "Navigation lock opened." } end end end
+        cash: c.cash - price, message: "Navigation lock opened." } end end end end
     else if automatic_canal_gate(c, lot) do { c with message: "The automatic gate is controlled by ocean conditions." }
     else if works == 3 || works == 4 do
       { c with canals: NativeArray.set_int(c.canals, lot, if works == 3 do 4 else 3 end),
@@ -7076,7 +7152,7 @@ mod Ur.Sim do
       { c with message: "Put a flood barrier at a sea-level canal opening." }
     else if c.cash < price do { c with message: "Not enough funds for the barrier." }
     else { c with canals: NativeArray.set_int(c.canals, lot, 3), cash: c.cash - price, message: "Flood barrier built open. Click again to close it." }
-    end end end end end end end end end end end
+    end end end end end end end end end end end end
   end
   pfn expand_service(c : City, lot : Int, tool : Int) : City do
     let campus = campus_root(c, lot)
