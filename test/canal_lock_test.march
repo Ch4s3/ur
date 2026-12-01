@@ -1,0 +1,217 @@
+mod CanalLockTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+
+  -- Row 10: a canal at level 16 on high ground (x 3..5), a lock at x 6 and a canal at level 8 below it (x 7..9).
+  pfn fixture() : Ur.Sim.City do
+    let c = S.new()
+    let zero = NativeArray.make_int(S.count(), 0)
+    let heights = List.fold_left(List.range(3, 10), NativeArray.make_int(S.count(), 4), fn (hs, x) ->
+      NativeArray.set_int(hs, S.index(x, 10), if x <= 5 do 20 else 12 end))
+    let c = { c with heights: heights, harbour: S.index(2, 16), roads: zero, zones: zero, buildings: zero, plants: zero, cash: 100000 }
+    let top = (Ur.Build.preview(c, 127, S.index(3, 10), S.index(5, 10))).city
+    let locked = S.act(top, lock(), 128)
+    (Ur.Build.preview(locked, 127, S.index(7, 10), S.index(9, 10))).city
+  end
+  pfn lock() : Int do S.index(6, 10) end
+  pfn row(xs : List(Int)) : List(Int) do List.map(xs, fn x -> S.index(x, 10)) end
+  -- A water taxi pair across the lock, from the high reach (x 5) to the low reach (x 7).
+  pfn taxi(c : Ur.Sim.City) : Ur.Sim.City do S.act(S.act(c, S.index(5, 10), 130), S.index(7, 10), 130) end
+
+  pfn lock_window(boat : Ur.Lift.Vessel) : Ur.Lift.ShipWindow do
+    match List.find(boat.windows, fn w -> w.lock && w.portal == lock()) do
+      Some(w) -> w
+      None -> panic("The route has no lock window")
+    end
+  end
+  -- A boat's progress and its lock window (entry, exit) in the direction it now travels.
+  pfn place(c : Ur.Sim.City, boat : Ur.Lift.Vessel) : (Float, Float, Float) do
+    let w = lock_window(boat)
+    match Map.get(c.lift_vessels, boat.source, Map.int_cmp) do
+      Some(m) -> if m.outbound do (m.progress, w.entry, w.exit) else (m.progress, 1.0 -. w.exit, 1.0 -. w.entry) end
+      None -> (0.0, w.entry, w.exit)
+    end
+  end
+  pfn inside(c : Ur.Sim.City, boat : Ur.Lift.Vessel) : Bool do
+    let (p, entry, exit) = place(c, boat)
+    p > entry +. 0.000001 && p < exit
+  end
+  pfn entering(c : Ur.Sim.City, boat : Ur.Lift.Vessel) : Bool do
+    let (p, entry, exit) = place(c, boat)
+    p > entry +. 0.000001 && p < (entry +. exit) /. 2.0 -. 0.000001
+  end
+  pfn outbound(c : Ur.Sim.City, boat : Ur.Lift.Vessel) : Bool do
+    match Map.get(c.lift_vessels, boat.source, Map.int_cmp) do
+      Some(m) -> m.outbound
+      None -> true
+    end
+  end
+
+  pfn push_stage(stages : List(Int), stage : Int) : List(Int) do
+    match stages do
+      Cons(last, _) -> if last == stage do stages else Cons(stage, stages) end
+      Nil -> [stage]
+    end
+  end
+
+  type Crossing = { time : Float, started : Float, held : Float, exited : Float, stages : List(Int), early : Bool, unready : Bool, green : Bool }
+
+  pfn cross(c : Ur.Sim.City, boats : List(Ur.Lift.Vessel), boat : Ur.Lift.Vessel, seen : Crossing, frames : Int) : Crossing do
+    if frames == 0 || seen.exited >= 0.0 do seen else
+      let next = Ur.Lift.step(c, boats, Map.empty(), 0.1)
+      let time = seen.time +. 0.1
+      let state = S.lock_state(next, lock())
+      let (p, entry, exit) = place(next, boat)
+      let centre = (entry +. exit) /. 2.0
+      let started = if seen.started < 0.0 && state.stage != 0 do time else seen.started end
+      let at_entry = Math.abs(p -. entry) < 0.000001
+      let stages = if started >= 0.0 do push_stage(seen.stages, state.stage) else seen.stages end
+      -- The boat comes down from the high side, so its gates are the high ones and the far side is water 0.
+      let early = seen.early || (p > entry +. 0.000001 && p < centre -. 0.000001 && (state.stage != 2 || state.high_open < 1.0)) ||
+        (p > centre +. 0.000001 && p < exit && state.water > 0.0)
+      let unready = seen.unready || (entry < p && p < centre -. 0.000001 && state.stage >= 4)
+      let green = seen.green || (state.stage == 2 && S.lock_signal(next, lock(), 1))
+      cross(next, boats, boat, { time: time, started: started, held: if at_entry do seen.held +. 0.1 else seen.held end,
+        exited: if p >= exit do time else -1.0 end, stages: stages, early: early, unready: unready, green: green }, frames - 1)
+    end
+  end
+
+  pfn one_boat_cycle() : Unit do
+    let c = taxi(fixture())
+    let boats = Ur.Lift.routes(c, Nil)
+    Test.assert_true(List.length(boats) == 1, "The taxi across the lock has one boat")
+    let boat = unwrap(List.head_opt(boats))
+    let closed = { low_open: 0.0, high_open: 0.0, water: 1.0, stage: 0, serving: -1, last: 0, timer: 0.0 }
+    let c = { c with lock_states: Map.insert(Map.empty(), lock(), closed, Map.int_cmp) }
+    Test.assert_true(!S.lock_signal(c, lock(), 1) && !S.lock_signal(c, lock(), 0), "A closed lock shows red on both sides")
+    let seen = cross(c, boats, boat, { time: 0.0, started: -1.0, held: 0.0, exited: -1.0, stages: Nil, early: false, unready: false, green: false }, 400)
+    Test.assert_true(seen.exited > 0.0, "The boat crosses the lock")
+    Test.assert_true(seen.held > 0.5 && seen.held < 1.5, "The boat waits at the entry while the near gates open")
+    Test.assert_true(!seen.early, "The boat moves into the chamber only with its gates open, and out only once the water matches")
+    Test.assert_true(!seen.unready, "The chamber never fills while the boat is entering")
+    Test.assert_true(List.reverse(seen.stages) == [1, 2, 3, 4, 5, 6, 0], "The lock passes every stage of its cycle")
+    Test.assert_true(seen.exited -. seen.started >= 1.5 +. 1.5 +. 3.0 +. 1.5, "The crossing takes at least the gate and fill times")
+    Test.assert_true(seen.green, "The entry signal is green while the boat enters")
+  end
+
+  pfn record(served : List(Int), before : Int, after : Int) : List(Int) do
+    if after >= 0 && after != before do List.append(served, [after]) else served end
+  end
+  pfn count_inside(c : Ur.Sim.City, boats : List(Ur.Lift.Vessel)) : Int do
+    List.length(List.filter(boats, fn boat -> inside(c, boat)))
+  end
+
+  pfn alternate_run(c : Ur.Sim.City, boats : List(Ur.Lift.Vessel), served : List(Int), crowded : Bool, frames : Int) : (List(Int), Bool) do
+    if frames == 0 do (served, crowded) else
+      let before = (S.lock_state(c, lock())).serving
+      let next = Ur.Lift.step(c, boats, Map.empty(), 0.1)
+      let after = (S.lock_state(next, lock())).serving
+      alternate_run(next, boats, record(served, before, after), crowded || count_inside(next, boats) > 1, frames - 1)
+    end
+  end
+
+  pfn alternate() : Unit do
+    let c = fixture()
+    let low = Ur.Lift.vessel(c, S.count() + 1, row([8, 7, 6, 5, 4]), 0.64)
+    let queued = Ur.Lift.vessel(c, S.count() + 2, row([9, 8, 7, 6, 5, 4]), 0.64)
+    let high = Ur.Lift.vessel(c, S.count() + 3, row([4, 5, 6, 7, 8]), 0.64)
+    let boats = List.concat([low, queued, high])
+    Test.assert_true(List.length(boats) == 3, "Each boat crossing the lock gets a vessel")
+    let (served, crowded) = alternate_run(c, boats, Nil, false, 900)
+    Test.assert_true(List.take(served, 3) == [0, 1, 0], "The lock serves low, high, low")
+    Test.assert_true(!crowded, "Two boats are never inside the lock at once")
+  end
+
+  pfn queue_run(c : Ur.Sim.City, first : Ur.Lift.Vessel, second : Ur.Lift.Vessel, out : Bool, jumped : Bool, unready : Bool,
+    passed : Bool, frames : Int) : (Bool, Bool, Bool) do
+    if frames == 0 do (jumped, unready, passed) else
+      let next = Ur.Lift.step(c, [first, second], Map.empty(), 0.1)
+      let (p1, _, exit1) = place(next, first)
+      let out = out || (outbound(next, first) && p1 >= exit1)
+      let (p2, entry2, _) = place(next, second)
+      let ahead = outbound(next, second) && p2 > entry2 +. 0.000001
+      let stage = (S.lock_state(next, lock())).stage
+      let filling = stage == 4 && (entering(next, first) || entering(next, second))
+      queue_run(next, first, second, out, jumped || (ahead && !out), unready || filling, passed || ahead, frames - 1)
+    end
+  end
+
+  pfn same_side_queue() : Unit do
+    let c = fixture()
+    let boats = List.concat([Ur.Lift.vessel(c, S.count() + 1, row([8, 7, 6, 5, 4]), 0.64),
+      Ur.Lift.vessel(c, S.count() + 2, row([9, 8, 7, 6, 5, 4]), 0.64)])
+    match boats do
+      Cons(first, Cons(second, Nil)) ->
+        let (jumped, unready, passed) = queue_run(c, first, second, false, false, false, false, 600)
+        Test.assert_true(!jumped, "The second boat waits at the entry until the first has left")
+        Test.assert_true(!unready, "The chamber never fills while a boat is entering")
+        Test.assert_true(passed, "The second boat gets its turn")
+      _ -> Test.assert_true(false, "Both boats get vessels")
+    end
+  end
+
+  pfn lock_only_route() : Unit do
+    let boats = Ur.Lift.routes(taxi(fixture()), Nil)
+    Test.assert_true(List.length(boats) == 1 && List.any(boats, fn boat ->
+      List.any(boat.windows, fn w -> w.lock && w.portal == lock())), "A taxi through a lock with no drawbridge gets a vessel with a lock window")
+  end
+
+  pfn undo_clears() : Unit do
+    let c = fixture()
+    let held = { c with lock_states: Map.insert(Map.empty(), lock(), S.lock_state(c, lock()), Map.int_cmp) }
+    let kept = Ur.Lift.step(held, Nil, Map.empty(), 0.1)
+    Test.assert_true(Option.is_some(Map.get(kept.lock_states, lock(), Map.int_cmp)), "A lock keeps its state")
+    let gone = S.act(held, lock(), 132)
+    Test.assert_true(S.get(gone.canals, lock()) != 2, "The lock was removed")
+    let after = Ur.Lift.step(gone, Nil, Map.empty(), 0.1)
+    Test.assert_true(Option.is_none(Map.get(after.lock_states, lock(), Map.int_cmp)), "A state for a lot that is no longer a lock is dropped")
+  end
+
+  -- Runs lock_step with fixed waiting sides until the stage is `until`, returning the state and the seconds taken.
+  pfn drive(c : Ur.Sim.City, lot : Int, state : Ur.Sim.LockState, waiting : (Bool, Bool), until : Int, time : Float, frames : Int) : (Ur.Sim.LockState, Float) do
+    if frames == 0 || (time > 0.0 && state.stage == until) do (state, time) else
+      drive(c, lot, Ur.Lift.lock_step(c, lot, state, waiting, false, 0.1), waiting, until, time +. 0.1, frames - 1)
+    end
+  end
+
+  pfn sea_lock_cycles() : Unit do
+    let sea = S.index(4, 10)
+    let mouth = S.index(5, 10)
+    let inland = S.index(6, 10)
+    let c = S.new()
+    let zero = NativeArray.make_int(S.count(), 0)
+    let heights = NativeArray.set_int(NativeArray.set_int(NativeArray.set_int(NativeArray.make_int(S.count(), 4), sea, 0), S.index(3, 10), 0), mouth, 11)
+    let c = { c with heights: NativeArray.set_int(heights, inland, 11), harbour: S.index(2, 16), roads: zero, zones: zero, buildings: zero, plants: zero, cash: 100000 }
+    let dug = (Ur.Build.preview(c, 127, mouth, inland)).city
+    let stepped = { dug with canal_levels: NativeArray.set_int(dug.canal_levels, inland, 8) }
+    let sea_lock = S.act(stepped, mouth, 128)
+    Test.assert_true(S.get(sea_lock.canals, mouth) == 2 && S.canal_lock_lower(sea_lock, mouth) == 0 && S.canal_lock_upper(sea_lock, mouth) == 8,
+      "The sea lock spans the sea and the canal")
+    let rest = S.lock_state(sea_lock, mouth)
+    Test.assert_true(rest.water == 0.0 && rest.low_open == 1.0 && rest.last == 0 && S.lock_signal(sea_lock, mouth, 0), "An idle lock rests open to the sea")
+    let (filling, _) = drive(sea_lock, mouth, rest, (true, false), 4, 0.0, 200)
+    let (raised, fill_time) = drive(sea_lock, mouth, filling, (false, false), 5, 0.0, 200)
+    Test.assert_true(raised.water == 1.0 && fill_time > 2.9 && fill_time < 3.2, "The chamber fills from the sea to the canal in 3 s")
+    let (up, _) = drive(sea_lock, mouth, raised, (false, false), 0, 0.0, 200)
+    Test.assert_true(up.water == 1.0 && up.high_open == 1.0 && up.last == 0, "The boat leaves on the canal side")
+    let (draining, _) = drive(sea_lock, mouth, up, (false, true), 4, 0.0, 200)
+    let (lowered, _) = drive(sea_lock, mouth, draining, (false, false), 5, 0.0, 200)
+    Test.assert_true(lowered.water == 0.0, "The chamber drains back to the sea")
+    -- An old save's lock across two steps fills proportionally longer.
+    let tall = { sea_lock with canal_levels: NativeArray.set_int(sea_lock.canal_levels, inland, 16) }
+    let (tall_filling, _) = drive(tall, mouth, rest, (true, false), 4, 0.0, 200)
+    let (_, tall_time) = drive(tall, mouth, tall_filling, (false, false), 5, 0.0, 200)
+    Test.assert_true(tall_time > 5.9 && tall_time < 6.2, "A lock across 16 fills in 6 s")
+  end
+
+  fn main(_cap : Cap(IO)) : Unit do
+    lock_only_route()
+    one_boat_cycle()
+    alternate()
+    same_side_queue()
+    undo_clears()
+    sea_lock_cycles()
+    Authority.must(println("Canal lock checks passed"))
+  end
+end
