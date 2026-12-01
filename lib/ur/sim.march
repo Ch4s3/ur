@@ -1364,6 +1364,35 @@ mod Ur.Sim do
       Cons(first, rest) -> List.fold_left(rest, first, fn (low, level) -> Math.min_int(low, level))
     end
   end
+  -- The level a canal, sea or harbour neighbour offers a stroke on the given side of a parcel. A lock is read here as its stored level.
+  pfn canal_neighbour_level(c : City, lot : Int, side : Int) : Option(Int) do
+    let other = neighbour(lot, side)
+    if canal_water(c, other) do Some(canal_level(c, other))
+    else if canal_open_sea(c, other) || canal_harbour_edge(c, lot, side) do Some(0)
+    else None end end
+  end
+  pfn canal_ground_level(c : City, lot : Int, level : Int) : Result(Int, String) do
+    if natural_canal_level(c, lot) < level do Err("The land falls away here. Build a navigation lock to step the canal down.")
+    else if get(c.heights, lot) - level > 26 do Err("Too deep to cut. Step the canal up with a navigation lock.")
+    else Ok(level) end end
+  end
+  doc "The water level a canal dug on this parcel would hold: that of its canal, sea or harbour neighbours, else its natural level. Refused where neighbours disagree, the ground falls below the level, or the cut is over 26 voxels deep."
+  fn stroke_canal_level(c : City, lot : Int) : Result(Int, String) do
+    let levels = List.filter_map([0, 1, 2, 3], fn side -> canal_neighbour_level(c, lot, side))
+    match levels do
+      Nil -> canal_ground_level(c, lot, natural_canal_level(c, lot))
+      Cons(first, rest) ->
+        if List.all(rest, fn level -> level == first) do canal_ground_level(c, lot, first)
+        else Err("Canals at different levels meet only at a navigation lock.") end
+    end
+  end
+  -- A canal's price: the flat price plus a share for each voxel of cut beyond the canal's own two, tripling at the deepest cut.
+  pfn canal_dig_price(c : City, lot : Int) : Int do
+    match stroke_canal_level(c, lot) do
+      Ok(level) -> 140 * (24 + 2 * Math.max_int(0, get(c.heights, lot) - level - 2)) / 24
+      Err(_) -> 140
+    end
+  end
   doc "A city whose canal parcels each store their water level, for a save from before levels were kept. Natural levels are read before any lock is considered."
   fn migrate_canal_levels(c : City) : City do
     let levels = List.fold_left(List.range(0, count()), NativeArray.make_int(count(), 0), fn (levels, lot) ->
@@ -1504,11 +1533,15 @@ mod Ur.Sim do
     else if peer == walk_lot(bank) do canal_walk_open(c, peer) && canal_boardwalk(c, peer) == bank
     else List.any(canal_bank_edges(c, bank), fn node -> node == peer) end end
   end
+  -- A lock joins a neighbour that sits at the level of one of its approaches (Task 3 adds the upper approach).
+  pfn canal_lock_joins(c : City, lock : Int, other : Int) : Bool do
+    get(c.canals, lock) == 2 && canal_level(c, other) == canal_level(c, lock)
+  end
   pfn canal_navigation(c : City, a : Int, b : Int) : Bool do
     let left = get(c.canals, a)
     let right = get(c.canals, b)
     left > 0 && right > 0 && !canal_gate_closed(c, a) && !canal_gate_closed(c, b) && bridge_air_clearance(c, b) >= 12 &&
-      (canal_level(c, a) == canal_level(c, b) || left == 2 || right == 2)
+      (canal_level(c, a) == canal_level(c, b) || canal_lock_joins(c, a, b) || canal_lock_joins(c, b, a))
   end
   pfn canal_port_water(c : City, lot : Int) : Bool do
     canal_open_sea(c, lot) && get(c.sea_shoals, lot) >= canal_depth() && bridge_air_clearance(c, lot) >= 12
@@ -5588,7 +5621,7 @@ mod Ur.Sim do
       124 -> 220
       125 -> 440
       126 -> 480
-      127 -> 140
+      127 -> canal_dig_price(c, i)
       128 -> 650
       129 -> if get(c.canals, i) >= 3 do 0 else 780 end
       130 -> 600
@@ -7016,10 +7049,15 @@ mod Ur.Sim do
         get(c.buildings, lot) > 0 || get(c.construction, lot) > 0 || get(c.plants, lot) > 0 ||
         valid(grade_source(c, lot)) || surface_parking(c, lot) || valid(campus_root(c, lot)) do
         { c with message: "Dig canals through clear, unzoned land." }
-      else if c.cash < price do { c with message: "Not enough funds to dig the canal." }
-      else { c with canals: NativeArray.set_int(c.canals, lot, 1), canal_levels: NativeArray.set_int(c.canal_levels, lot, natural_canal_level(c, lot)),
-        cash: c.cash - price, message: "Canal dug." }
-      end end end end end
+      else
+        match stroke_canal_level(c, lot) do
+          Err(reason) -> { c with message: reason }
+          Ok(level) ->
+            if c.cash < price do { c with message: "Not enough funds to dig the canal." }
+            else { c with canals: NativeArray.set_int(c.canals, lot, 1), canal_levels: NativeArray.set_int(c.canal_levels, lot, level),
+              cash: c.cash - price, message: "Canal dug." } end
+        end
+      end end end end
     else if works <= 0 || get(c.canal_docks, lot) > 0 || canal_footbridge(c, lot) > 0 do
       { c with message: "Choose a canal parcel away from docks and footbridges." }
     else if tool == 128 do
