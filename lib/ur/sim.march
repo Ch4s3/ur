@@ -1352,12 +1352,12 @@ mod Ur.Sim do
   end
   doc "A canal parcel's stored water level."
   fn canal_level(c : City, lot : Int) : Int do get(c.canal_levels, lot) end
-  -- The level a lock parcel holds: the lower of its approaches, where a sea or harbour approach is 0 and a canal approach is its natural level.
-  pfn lock_approach_level(c : City, lot : Int) : Int do
+  -- The level a lock parcel holds: the lower of its approaches, where a sea or harbour approach is 0 and a canal approach is its stored level, or its natural level when a legacy save kept none.
+  pfn lock_approach_level(c : City, lot : Int, stored : Bool) : Int do
     let levels = List.filter_map([0, 1, 2, 3], fn side ->
       let other = neighbour(lot, side)
       if canal_lock_outlet(c, lot, side) || canal_lock_port(c, lot, side) do Some(0)
-      else if canal_water(c, other) do Some(natural_canal_level(c, other))
+      else if canal_water(c, other) do Some(if stored do canal_level(c, other) else natural_canal_level(c, other) end)
       else None end end)
     match levels do
       Nil -> natural_canal_level(c, lot)
@@ -1386,10 +1386,10 @@ mod Ur.Sim do
         else Err("Canals at different levels meet only at a navigation lock.") end
     end
   end
-  -- A canal's price: the flat price plus a share for each voxel of cut beyond the canal's own two, tripling at the deepest cut.
+  -- A canal's price: the flat price plus a share for each voxel the water sits below the parcel's natural level, tripling at 24 voxels.
   pfn canal_dig_price(c : City, lot : Int) : Int do
     match stroke_canal_level(c, lot) do
-      Ok(level) -> 140 * (24 + 2 * Math.max_int(0, get(c.heights, lot) - level - 2)) / 24
+      Ok(level) -> 140 * (24 + 2 * Math.max_int(0, natural_canal_level(c, lot) - level)) / 24
       Err(_) -> 140
     end
   end
@@ -1398,7 +1398,7 @@ mod Ur.Sim do
     let levels = List.fold_left(List.range(0, count()), NativeArray.make_int(count(), 0), fn (levels, lot) ->
       let kind = get(c.canals, lot)
       if kind == 0 do levels
-      else NativeArray.set_int(levels, lot, if kind == 2 do lock_approach_level(c, lot) else natural_canal_level(c, lot) end) end)
+      else NativeArray.set_int(levels, lot, if kind == 2 do lock_approach_level(c, lot, false) else natural_canal_level(c, lot) end) end)
     { c with canal_levels: levels }
   end
   fn canal_outlet(c : City, lot : Int, side : Int) : Bool do
@@ -6982,8 +6982,7 @@ mod Ur.Sim do
         canal_docks: if valid(peer) do NativeArray.set_int(docks, peer, 0) else docks end,
         message: "Canal dock pair removed." }
     else if get(c.canals, lot) > 1 do
-      { c with canals: NativeArray.set_int(c.canals, lot, 1), canal_levels: NativeArray.set_int(c.canal_levels, lot, natural_canal_level(c, lot)),
-        message: "Canal control removed." }
+      { c with canals: NativeArray.set_int(c.canals, lot, 1), message: "Canal control removed." }
     else if lot == c.harbour_basin do { c with message: "The harbour basin keeps its channel open." }
     else
       { c with canals: NativeArray.set_int(c.canals, lot, 0), canal_levels: NativeArray.set_int(c.canal_levels, lot, 0),
@@ -7067,7 +7066,7 @@ mod Ur.Sim do
       if works == 2 do c
       else if lot == c.harbour_basin || works != 1 || !aligned do { c with message: "Locks need a straight canal with two clear approaches." }
       else if c.cash < price do { c with message: "Not enough funds for the lock." }
-      else { c with canals: NativeArray.set_int(c.canals, lot, 2), canal_levels: NativeArray.set_int(c.canal_levels, lot, lock_approach_level(c, lot)),
+      else { c with canals: NativeArray.set_int(c.canals, lot, 2), canal_levels: NativeArray.set_int(c.canal_levels, lot, lock_approach_level(c, lot, true)),
         cash: c.cash - price, message: "Navigation lock opened." } end end end
     else if automatic_canal_gate(c, lot) do { c with message: "The automatic gate is controlled by ocean conditions." }
     else if works == 3 || works == 4 do

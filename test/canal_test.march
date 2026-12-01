@@ -22,7 +22,7 @@ mod CanalTest do
     Test.assert_true(upper.valid && S.get(upper.city.canal_levels, a) == 16 && S.get(upper.city.canal_levels, lock) == 16,
       "A stroke on high ground holds the upper level")
     let quoted = Ur.Build.preview(c, 127, a, b)
-    Test.assert_true(quoted.valid && quoted.changed && quoted.cost == 489, "Digging a canal applies to a whole stroke")
+    Test.assert_true(quoted.valid && quoted.changed && quoted.cost == 420, "Digging a canal applies to a whole stroke")
     let canal = quoted.city
     Test.assert_true(Ur.Food.walkable(canal, lock), "The canal bank is part of the pedestrian network")
     Test.assert_true(S.canal_wet(canal, lock, 16, 16) && !S.canal_wet(canal, lock, 16, 3), "Sidewalks flank the channel")
@@ -87,6 +87,37 @@ mod CanalTest do
     let joined = Ur.Build.preview(both, 127, S.index(6, 10), S.index(8, 10))
     Test.assert_true(!joined.valid && joined.blocked == S.index(8, 10), "The stroke stops where the levels meet")
     Test.assert_true(String.contains(joined.reason, "different levels"), "Different levels meet only at a lock")
+  end
+
+  pfn cut_price() : Unit do
+    let base = fixture()
+    let coast = { base with heights: NativeArray.set_int(NativeArray.set_int(base.heights, S.index(10, 12), 0), S.index(10, 13), 26) }
+    let deep = Ur.Build.preview(coast, 127, S.index(10, 13), S.index(10, 13))
+    Test.assert_true(deep.valid && S.canal_level(deep.city, S.index(10, 13)) == 0 && deep.cost == 420, "A 24-voxel extra cut costs three times the flat price")
+    let level = Ur.Build.preview(base, 127, S.index(5, 10), S.index(5, 10))
+    Test.assert_true(level.valid && level.cost == 140, "A level parcel costs the flat price")
+  end
+
+  pfn controls_keep_level() : Unit do
+    let a = S.index(5, 10)
+    let mid = S.index(6, 10)
+    let b = S.index(7, 10)
+    let hill = set_heights(fixture(), 10, 5, [4, 20, 4])
+    let cutting = (Ur.Build.preview(hill, 127, a, b)).city
+    Test.assert_true(List.all([a, mid, b], fn lot -> S.canal_level(cutting, lot) == 0), "The cutting holds level 0 through the hill")
+    let locked = S.act(cutting, mid, 128)
+    Test.assert_true(S.get(locked.canals, mid) == 2 && S.canal_level(locked, mid) == 0, "A lock in the cutting stores the stored level of its approaches")
+    let freed = S.act(locked, mid, 132)
+    Test.assert_true(S.get(freed.canals, mid) == 1 && S.canal_level(freed, mid) == 0, "Removing a lock leaves a plain canal at its stored level")
+    Test.assert_true(List.length(S.canal_path(freed, a, b)) == 3, "The cutting stays one navigable reach after the lock goes")
+    -- A lock's approach level is the stored level of its neighbours, not their natural level.
+    let long = set_heights(fixture(), 10, 5, [4, 20, 20, 20])
+    let run = (Ur.Build.preview(long, 127, S.index(5, 10), S.index(8, 10))).city
+    let inner = S.act(run, S.index(7, 10), 128)
+    Test.assert_true(S.get(inner.canals, S.index(7, 10)) == 2 && S.canal_level(inner, S.index(7, 10)) == 0, "A lock between cut parcels holds their stored level")
+    -- A reach stepped to level 8 beyond the lock has no route once the lock is removed.
+    let step = { locked with canal_levels: NativeArray.set_int(locked.canal_levels, b, 8) }
+    Test.assert_true(List.is_empty(S.canal_path(S.act(step, mid, 132), a, b)), "Removing a lock empties the route between two levels")
   end
 
   pfn sea_start() : Unit do
@@ -296,7 +327,7 @@ mod CanalTest do
     let c = { c with heights: heights }
     let from_land = Ur.Build.preview(c, 127, inland, offshore)
     let from_water = Ur.Build.preview(c, 127, offshore, inland)
-    Test.assert_true(from_land.valid && from_water.valid && from_land.cost == 326 && from_water.cost == 326 &&
+    Test.assert_true(from_land.valid && from_water.valid && from_land.cost == 280 && from_water.cost == 280 &&
       List.length(from_land.tiles) == 2 && !S.canal_water(from_land.city, sea),
       "A canal stroke can start or finish in open water without charging for sea parcels")
     Test.assert_true(S.canal_wet(from_land.city, mouth, 0, 16) &&
@@ -710,6 +741,8 @@ mod CanalTest do
     too_deep()
     levels_meet_at_lock()
     sea_start()
+    cut_price()
+    controls_keep_level()
     stored_levels()
     legacy_levels()
     sidewalk_access()
