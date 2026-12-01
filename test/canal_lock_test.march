@@ -95,19 +95,41 @@ mod CanalLockTest do
     Test.assert_true(seen.green, "The entry signal is green while the boat enters")
   end
 
-  pfn record(served : List(Int), before : Int, after : Int) : List(Int) do
-    if after >= 0 && after != before do List.append(served, [after]) else served end
-  end
   pfn count_inside(c : Ur.Sim.City, boats : List(Ur.Lift.Vessel)) : Int do
     List.length(List.filter(boats, fn boat -> inside(c, boat)))
   end
 
-  pfn alternate_run(c : Ur.Sim.City, boats : List(Ur.Lift.Vessel), served : List(Int), crowded : Bool, frames : Int) : (List(Int), Bool) do
-    if frames == 0 do (served, crowded) else
-      let before = (S.lock_state(c, lock())).serving
+  -- The side (0 low, 1 high) a boat comes from in the direction it now travels.
+  pfn side_of(c : Ur.Sim.City, boat : Ur.Lift.Vessel) : Int do
+    if (lock_window(boat)).rising == outbound(c, boat) do 0 else 1 end
+  end
+  -- Boats that passed a lock's near gates this frame, as (side, source), in boat order.
+  pfn entered(before : Ur.Sim.City, after : Ur.Sim.City, boats : List(Ur.Lift.Vessel)) : List((Int, Int)) do
+    List.filter_map(boats, fn boat ->
+      if !inside(before, boat) && inside(after, boat) do Some((side_of(after, boat), boat.source)) else None end)
+  end
+  -- A fill or drain with no boat in the chamber.
+  pfn empty_cycle(c : Ur.Sim.City, boats : List(Ur.Lift.Vessel)) : Bool do
+    (S.lock_state(c, lock())).stage == 4 && count_inside(c, boats) == 0
+  end
+  pfn pair_side(pair : (Int, Int)) : Int do
+    match pair do
+      (a, _) -> a
+    end
+  end
+  pfn pair_source(pair : (Int, Int)) : Int do
+    match pair do
+      (_, b) -> b
+    end
+  end
+
+  type Traffic = { entries : List((Int, Int)), crowded : Bool, empty : Bool }
+
+  pfn traffic(c : Ur.Sim.City, boats : List(Ur.Lift.Vessel), seen : Traffic, frames : Int) : Traffic do
+    if frames == 0 do seen else
       let next = Ur.Lift.step(c, boats, Map.empty(), 0.1)
-      let after = (S.lock_state(next, lock())).serving
-      alternate_run(next, boats, record(served, before, after), crowded || count_inside(next, boats) > 1, frames - 1)
+      traffic(next, boats, { entries: List.append(seen.entries, entered(c, next, boats)),
+        crowded: seen.crowded || count_inside(next, boats) > 1, empty: seen.empty || empty_cycle(next, boats) }, frames - 1)
     end
   end
 
@@ -118,9 +140,10 @@ mod CanalLockTest do
     let high = Ur.Lift.vessel(c, S.count() + 3, row([4, 5, 6, 7, 8]), 0.64)
     let boats = List.concat([low, queued, high])
     Test.assert_true(List.length(boats) == 3, "Each boat crossing the lock gets a vessel")
-    let (served, crowded) = alternate_run(c, boats, Nil, false, 900)
-    Test.assert_true(List.take(served, 3) == [0, 1, 0], "The lock serves low, high, low")
-    Test.assert_true(!crowded, "Two boats are never inside the lock at once")
+    let seen = traffic(c, boats, { entries: Nil, crowded: false, empty: false }, 900)
+    Test.assert_true(List.take(List.map(seen.entries, pair_side), 3) == [0, 1, 0], "Boats enter the chamber from low, high, low")
+    Test.assert_true(!seen.crowded, "Two boats are never inside the lock at once")
+    Test.assert_true(!seen.empty, "The lock never fills or drains an empty chamber")
   end
 
   pfn queue_run(c : Ur.Sim.City, first : Ur.Lift.Vessel, second : Ur.Lift.Vessel, out : Bool, jumped : Bool, unready : Bool,
@@ -147,8 +170,59 @@ mod CanalLockTest do
         Test.assert_true(!jumped, "The second boat waits at the entry until the first has left")
         Test.assert_true(!unready, "The chamber never fills while a boat is entering")
         Test.assert_true(passed, "The second boat gets its turn")
+        let seen = traffic(c, boats, { entries: Nil, crowded: false, empty: false }, 600)
+        Test.assert_true(List.take(List.map(seen.entries, pair_source), 2) == [first.source, second.source], "The boats enter in the order they arrived")
+        Test.assert_true(!seen.empty, "The lock never fills or drains an empty chamber")
       _ -> Test.assert_true(false, "Both boats get vessels")
     end
+  end
+
+  pfn approach(c : Ur.Sim.City, boat : Ur.Lift.Vessel, turned : Bool, time : Float, frames : Int) : (Bool, Float) do
+    if frames == 0 || inside(c, boat) do (turned, time) else
+      let next = Ur.Lift.step(c, [boat], Map.empty(), 0.1)
+      let stage = (S.lock_state(next, lock())).stage
+      approach(next, boat, turned || (stage >= 3 && !inside(next, boat)), time +. 0.1, frames - 1)
+    end
+  end
+
+  -- A boat from the side an idle lock rests open to enters at once, even from well beyond the waiting distance.
+  pfn open_side_enters() : Unit do
+    let c = fixture()
+    let boat = unwrap(List.head_opt(Ur.Lift.vessel(c, S.count() + 1, row([9, 8, 7, 6, 5, 4]), 0.64)))
+    let (turned, time) = approach(c, boat, false, 0.0, 200)
+    Test.assert_true(!turned, "The lock does not cycle before the boat enters")
+    Test.assert_true(time < 4.0, "The boat enters without waiting")
+  end
+
+  type Stray = { left : Bool, forced : Bool, back : Bool }
+
+  pfn stray_run(c : Ur.Sim.City, boat : Ur.Lift.Vessel, seen : Stray, frames : Int) : Stray do
+    if frames == 0 || seen.left do seen else
+      let state = S.lock_state(c, lock())
+      let (before, _, _) = place(c, boat)
+      let next = Ur.Lift.step(c, [boat], Map.empty(), 0.1)
+      let (p, entry, exit) = place(next, boat)
+      let centre = (entry +. exit) /. 2.0
+      -- The boat goes up from the low side, so it leaves through the high gates once the chamber is full.
+      let forced = p > before +. 0.000001 && p > centre +. 0.000001 && (state.high_open < 1.0 || state.water < 1.0)
+      stray_run(next, boat, { left: outbound(next, boat) && p >= exit, forced: seen.forced || forced,
+        back: seen.back || (outbound(next, boat) && p < before -. 0.000001) }, frames - 1)
+    end
+  end
+
+  -- A route rebuilt around a boat can leave it inside a lock window on an idle lock: the lock serves it out.
+  pfn stray_boat_leaves() : Unit do
+    let c = fixture()
+    let boat = unwrap(List.head_opt(Ur.Lift.vessel(c, S.count() + 1, row([8, 7, 6, 5, 4]), 0.64)))
+    let w = lock_window(boat)
+    let centre = (w.entry +. w.exit) /. 2.0
+    List.each([(w.entry +. centre) /. 2.0, centre, (centre +. w.exit) /. 2.0], fn progress ->
+      let motion = { progress: progress, outbound: true, moored: 0.0, call_from: -1, call_to: -1, call_progress: 0.0 }
+      let placed = { c with lift_vessels: Map.insert(Map.empty(), boat.source, motion, Map.int_cmp) }
+      let seen = stray_run(placed, boat, { left: false, forced: false, back: false }, 300)
+      Test.assert_true(seen.left, "A boat left inside a lock window is served out of it")
+      Test.assert_true(!seen.forced, "It never passes closed gates or leaves before the chamber matches")
+      Test.assert_true(!seen.back, "It never moves backwards"))
   end
 
   pfn lock_only_route() : Unit do
@@ -175,6 +249,26 @@ mod CanalLockTest do
     end
   end
 
+  -- Brings a lock from rest to a boat resting in the chamber: the boat waits on one side until stage 2, moves in for a
+  -- frame, then rests at the centre while the lock closes behind it (stage 4 begins).
+  pfn serve(c : Ur.Sim.City, lot : Int, state : Ur.Sim.LockState, waiting : (Bool, Bool)) : Ur.Sim.LockState do
+    let (ready, _) = drive(c, lot, state, waiting, 2, 0.0, 200)
+    let moved_in = Ur.Lift.lock_step(c, lot, ready, (false, false), true, 0.1)
+    let (filling, _) = drive(c, lot, moved_in, (false, false), 4, 0.0, 200)
+    filling
+  end
+
+  -- A lock prepared for a boat that never comes goes back to rest without counting a turn.
+  pfn no_show() : Unit do
+    let c = fixture()
+    let closed = { low_open: 0.0, high_open: 0.0, water: 1.0, stage: 0, serving: -1, last: 1, timer: 0.0 }
+    let (ready, _) = drive(c, lock(), closed, (true, false), 2, 0.0, 200)
+    let waited = Ur.Lift.lock_step(c, lock(), ready, (true, false), false, 0.1)
+    Test.assert_true(ready.stage == 2 && waited.stage == 2, "The lock holds its gates open while the boat is on its way")
+    let gone = Ur.Lift.lock_step(c, lock(), waited, (false, false), false, 0.1)
+    Test.assert_true(gone.stage == 0 && gone.serving == -1 && gone.last == 1, "Without the boat it goes idle and keeps the last side served")
+  end
+
   pfn sea_lock_cycles() : Unit do
     let sea = S.index(4, 10)
     let mouth = S.index(5, 10)
@@ -190,17 +284,17 @@ mod CanalLockTest do
       "The sea lock spans the sea and the canal")
     let rest = S.lock_state(sea_lock, mouth)
     Test.assert_true(rest.water == 0.0 && rest.low_open == 1.0 && rest.last == 0 && S.lock_signal(sea_lock, mouth, 0), "An idle lock rests open to the sea")
-    let (filling, _) = drive(sea_lock, mouth, rest, (true, false), 4, 0.0, 200)
+    let filling = serve(sea_lock, mouth, rest, (true, false))
     let (raised, fill_time) = drive(sea_lock, mouth, filling, (false, false), 5, 0.0, 200)
     Test.assert_true(raised.water == 1.0 && fill_time > 2.9 && fill_time < 3.2, "The chamber fills from the sea to the canal in 3 s")
     let (up, _) = drive(sea_lock, mouth, raised, (false, false), 0, 0.0, 200)
     Test.assert_true(up.water == 1.0 && up.high_open == 1.0 && up.last == 0, "The boat leaves on the canal side")
-    let (draining, _) = drive(sea_lock, mouth, up, (false, true), 4, 0.0, 200)
+    let draining = serve(sea_lock, mouth, up, (false, true))
     let (lowered, _) = drive(sea_lock, mouth, draining, (false, false), 5, 0.0, 200)
     Test.assert_true(lowered.water == 0.0, "The chamber drains back to the sea")
     -- An old save's lock across two steps fills proportionally longer.
     let tall = { sea_lock with canal_levels: NativeArray.set_int(sea_lock.canal_levels, inland, 16) }
-    let (tall_filling, _) = drive(tall, mouth, rest, (true, false), 4, 0.0, 200)
+    let tall_filling = serve(tall, mouth, rest, (true, false))
     let (_, tall_time) = drive(tall, mouth, tall_filling, (false, false), 5, 0.0, 200)
     Test.assert_true(tall_time > 5.9 && tall_time < 6.2, "A lock across 16 fills in 6 s")
   end
@@ -210,7 +304,10 @@ mod CanalLockTest do
     one_boat_cycle()
     alternate()
     same_side_queue()
+    open_side_enters()
+    stray_boat_leaves()
     undo_clears()
+    no_show()
     sea_lock_cycles()
     Authority.must(println("Canal lock checks passed"))
   end

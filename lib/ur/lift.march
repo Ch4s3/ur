@@ -168,15 +168,41 @@ mod Ur.Lift do
         end))
   end
 
-  -- Locks with a boat moving through their gates: past the near gates and not resting at the chamber centre or beyond the far gates.
-  pfn lock_inside(boats : List(Vessel), positions : Map(Int, Ur.Sim.VesselMotion)) : Map(Int, Bool) do
+  -- A boat past a lock's near gates and short of its far ones: the side it came from, where it is and the chamber centre.
+  type Chambered = { side : Int, at : Float, centre : Float }
+
+  pfn lock_boats(boats : List(Vessel), positions : Map(Int, Ur.Sim.VesselMotion)) : Map(Int, List(Chambered)) do
     List.fold_left(boats, Map.empty(), fn (out, boat) ->
       let motion = voyage(positions, boat.source)
       List.fold_left(boat.windows, out, fn (out, w) ->
         let (entry, exit) = interval(w, motion.outbound)
         let p = motion.progress
-        if w.lock && p > entry +. 0.000001 && p < exit && !near(p, (entry +. exit) /. 2.0) do Map.insert(out, w.portal, true, Map.int_cmp)
-        else out end))
+        if !w.lock || p <= entry +. 0.000001 || p >= exit do out else
+          let here = match Map.get(out, w.portal, Map.int_cmp) do Some(list) -> list | None -> Nil end
+          let boat_here = { side: lock_side(w, motion.outbound), at: p, centre: (entry +. exit) /. 2.0 }
+          Map.insert(out, w.portal, List.append(here, [boat_here]), Map.int_cmp)
+        end))
+  end
+
+  -- True when the lock's cycle belongs to boats from this side.
+  pfn served(state : Ur.Sim.LockState, side : Int) : Bool do state.stage >= 2 && state.serving == side end
+
+  -- A boat found in the chamber that the lock is not serving (left there when its route was rebuilt) is served out at once:
+  -- the lock closes behind it, turns the water and opens ahead of it. A served boat already resting at the centre before
+  -- anyone was seen entering has entered.
+  pfn adopt(state : Ur.Sim.LockState, chambered : List(Chambered)) : Ur.Sim.LockState do
+    let fresh = state.stage <= 1 || (state.stage == 2 && state.timer <= 0.0)
+    match List.filter(chambered, fn b -> !served(state, b.side)) do
+      Cons(stray, _) -> if fresh do { next_stage(state, 3) with serving: stray.side } else state end
+      Nil ->
+        let arrived = List.any(chambered, fn b -> b.side == state.serving && b.at >= b.centre -. 0.000001)
+        if state.stage == 2 && state.timer <= 0.0 && arrived do next_stage(state, 3) else state end
+    end
+  end
+
+  -- The lock waits for a served boat moving in to the centre, and in stage 6 for it to leave.
+  pfn moving(state : Ur.Sim.LockState, chambered : List(Chambered)) : Bool do
+    List.any(chambered, fn b -> served(state, b.side) && (state.stage == 6 || b.at < b.centre -. 0.000001))
   end
 
   -- The boat in each lock window: past the near gates and short of the far ones.
@@ -237,7 +263,12 @@ mod Ur.Lift do
           let opened = Math.min_float(1.0, gate(state, near_side) +. swing)
           set_gate(if opened >= 1.0 do next_stage(state, 2) else timed end, near_side, opened)
         else next_stage(state, 2) end end end
-      2 -> if inside do timed else next_stage(state, 3) end
+      -- The served boat may still be on its way: wait while it is, and give up without counting a turn if it stops coming.
+      2 ->
+        if inside do timed
+        else if state.timer > 0.0 do next_stage(state, 3)
+        else if waits(waiting, near_side) do state
+        else { next_stage(state, 0) with serving: -1 } end end end
       3 ->
         let closed = Math.max_float(0.0, gate(state, near_side) -. swing)
         set_gate(if closed <= 0.0 && !inside do next_stage(state, 4) else timed end, near_side, closed)
@@ -257,7 +288,8 @@ mod Ur.Lift do
   end
 
   -- How far a boat may go through one lock window: up to the near gates until the lock serves its side with them open and the
-  -- chamber is free, then to the chamber centre, where it rests until the far gates open.
+  -- chamber is free, then to the chamber centre, where it rests until the far gates open. A boat in the chamber that the
+  -- lock is not serving stays where it is until the lock takes it up.
   pfn lock_limit(c : Ur.Sim.City, boat : Vessel, w : ShipWindow, motion : Ur.Sim.VesselMotion, occupants : Map(Int, Int), limit : Float) : Float do
     let (entry, exit) = interval(w, motion.outbound)
     let centre = (entry +. exit) /. 2.0
@@ -269,9 +301,10 @@ mod Ur.Lift do
       let free = match Map.get(occupants, w.portal, Map.int_cmp) do Some(holder) -> holder == boat.source | None -> true end
       if state.stage == 2 && state.serving == side && gate(state, side) >= 1.0 && free do Math.min_float(limit, centre)
       else Math.min_float(limit, Math.max_float(entry, p)) end
+    else if !served(state, side) do Math.min_float(limit, p)
     else if p < centre -. 0.000001 do Math.min_float(limit, centre)
-    else if p > centre +. 0.000001 || (state.stage == 6 && state.serving == side) do limit
-    else Math.min_float(limit, Math.max_float(centre, p)) end end end end
+    else if state.stage == 6 do limit
+    else Math.min_float(limit, p) end end end end end
   end
 
   pfn lift_advance(previous : Option(Float), requested : Bool, occupied : Bool, dt : Float) : Option(Float) do
@@ -323,7 +356,7 @@ mod Ur.Lift do
   -- Every lock on a boat's route or already in motion advances; a state for a lot that is no longer a lock is dropped.
   pfn lock_states(c : Ur.Sim.City, boats : List(Vessel), positions : Map(Int, Ur.Sim.VesselMotion), dt : Float) : Map(Int, Ur.Sim.LockState) do
     let waiting = lock_waiting(boats, positions)
-    let inside = lock_inside(boats, positions)
+    let chambers = lock_boats(boats, positions)
     let routed = List.fold_left(boats, c.lock_states, fn (out, boat) ->
       List.fold_left(boat.windows, out, fn (out, w) ->
         if w.lock && Option.is_none(Map.get(out, w.portal, Map.int_cmp)) do Map.insert(out, w.portal, S.lock_state(c, w.portal), Map.int_cmp)
@@ -331,8 +364,9 @@ mod Ur.Lift do
     Map.fold(routed, Map.empty(), fn (out, lot, state) ->
       if S.get(c.canals, lot) != 2 do out else
         let sides = match Map.get(waiting, lot, Map.int_cmp) do Some(sides) -> sides | None -> (false, false) end
-        let busy = Option.is_some(Map.get(inside, lot, Map.int_cmp))
-        Map.insert(out, lot, lock_step(c, lot, state, sides, busy, dt), Map.int_cmp)
+        let chambered = match Map.get(chambers, lot, Map.int_cmp) do Some(list) -> list | None -> Nil end
+        let ready = adopt(state, chambered)
+        Map.insert(out, lot, lock_step(c, lot, ready, sides, moving(ready, chambered), dt), Map.int_cmp)
       end)
   end
 
