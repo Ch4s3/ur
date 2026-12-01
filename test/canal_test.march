@@ -529,8 +529,91 @@ mod CanalTest do
       "The crane picks up, raises, traverses, delivers and reverses for unloading")
   end
 
+  pfn stored_levels() : Unit do
+    let c = fixture()
+    let a = S.index(5, 10)
+    let b = S.index(7, 10)
+    let canal = (Ur.Build.preview(c, 127, a, b)).city
+    Test.assert_true(S.get(canal.canals, a) == 1, "The stroke dug a canal")
+    Test.assert_true(List.all([a, S.index(6, 10), b], fn lot -> S.get(canal.canal_levels, lot) == S.canal_level(canal, lot)),
+      "Each canal parcel stores the level canal_level reports")
+    let raised = { c with heights: NativeArray.make_int(S.count(), 30) }
+    let high = (Ur.Build.preview(raised, 127, a, b)).city
+    Test.assert_true(S.get(high.canals, a) == 1, "A canal was dug on high ground")
+    Test.assert_true(S.get(high.canal_levels, a) == 24 && S.canal_level(high, a) == 24, "A canal dug on high ground stores its natural level")
+    let filled = S.act(S.act(S.act(high, a, 132), S.index(6, 10), 132), b, 132)
+    Test.assert_true(S.get(filled.canal_levels, a) == 0 && S.get(filled.canals, a) == 0, "Filling a canal clears its stored level")
+  end
+
+  pfn fst_key(f : (String, Json.JsonValue)) : String do
+    match f do
+      (k, _) -> k
+    end
+  end
+
+  pfn drop_key(j : Json.JsonValue, name : String) : Json.JsonValue do
+    match j do
+      Json.Object(fields) -> Json.Object(List.filter(fields, fn f -> fst_key(f) != name))
+      other -> other
+    end
+  end
+
+  pfn strip_city(field : (String, Json.JsonValue)) : (String, Json.JsonValue) do
+    match field do
+      (k, city) -> if k == "city" do (k, drop_key(city, "canal_levels")) else (k, city) end
+    end
+  end
+
+  pfn strip_game(field : (String, Json.JsonValue)) : (String, Json.JsonValue) do
+    match field do
+      (k, Json.Object(game)) -> if k == "game" do (k, Json.Object(List.map(game, strip_city))) else (k, Json.Object(game)) end
+      other -> other
+    end
+  end
+
+  pfn without_levels(text : String) : String do
+    match Json.parse(text) do
+      Ok(Json.Object(top)) -> Json.to_string(Json.Object(List.map(top, strip_game)))
+      _ -> text
+    end
+  end
+
+  pfn legacy_levels() : Unit do
+    let c = fixture()
+    let a = S.index(5, 10)
+    let lock = S.index(6, 10)
+    let b = S.index(7, 10)
+    let c = { c with heights: NativeArray.set_int(c.heights, b, 18) }
+    let canal = S.act((Ur.Build.preview(c, 127, a, b)).city, lock, 128)
+    let sea_lock = S.index(10, 13)
+    let coast = { canal with heights: NativeArray.set_int(canal.heights, S.index(10, 12), 0) }
+    let sea_canal = S.act((Ur.Build.preview(coast, 127, sea_lock, S.index(10, 15))).city, sea_lock, 128)
+    Test.assert_true(S.get(sea_canal.canals, sea_lock) == 2, "The sea lock was built")
+    let game = { city: sea_canal, cx: 0.0, cz: 0.0, zoom: 100.0, yaw: 0.0, paused: true, speed: 1 }
+    let text = Ur.Save.encode(game)
+    Test.assert_true(String.contains(text, "canal_levels"), "A save stores canal levels")
+    let stripped = without_levels(text)
+    Test.assert_true(!String.contains(stripped, "canal_levels"), "The legacy save has no canal levels")
+    match Ur.Save.decode(stripped) do
+      Ok(back) ->
+        let lots = List.filter(List.range(0, S.count()), fn lot -> S.get(sea_canal.canals, lot) > 0)
+        Test.assert_true(List.length(lots) >= 4, "The legacy city has canal parcels")
+        Test.assert_true(List.all(lots, fn lot -> S.canal_level(back.city, lot) == S.canal_level(sea_canal, lot)),
+          "Migrated levels match the original city")
+        Test.assert_true(S.canal_level(back.city, sea_lock) == 0 && S.canal_level(back.city, lock) == 0 && S.canal_level(back.city, a) == S.natural_canal_level(sea_canal, a) &&
+          S.canal_level(back.city, b) == 16, "A lock takes the lower approach and canals keep their natural level")
+      Err(reason) -> Test.assert_true(false, reason)
+    end
+    match Ur.Save.decode(text) do
+      Ok(back) -> Test.assert_true(S.canal_level(back.city, b) == S.canal_level(sea_canal, b), "Stored levels round-trip")
+      Err(reason) -> Test.assert_true(false, reason)
+    end
+  end
+
   fn main(_cap : Cap(IO)) : Unit do
     navigation()
+    stored_levels()
+    legacy_levels()
     sidewalk_access()
     flood_gate()
     automatic_surge_gate()
