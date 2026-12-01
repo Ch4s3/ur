@@ -578,6 +578,23 @@ mod CanalTest do
     end
   end
 
+  pfn step_lot(step : (Int, Int)) : Int do
+    match step do
+      (lot, _) -> lot
+    end
+  end
+
+  pfn step_height(step : (Int, Int)) : Int do
+    match step do
+      (_, h) -> h
+    end
+  end
+
+  -- The pre-storage formula, written out independently of Ur.Sim.
+  pfn old_level(height : Int) : Int do
+    Math.min_int(96, Math.max_int(0, height - 2)) / 8 * 8
+  end
+
   pfn legacy_levels() : Unit do
     let c = fixture()
     let a = S.index(5, 10)
@@ -589,6 +606,11 @@ mod CanalTest do
     let coast = { canal with heights: NativeArray.set_int(canal.heights, S.index(10, 12), 0) }
     let sea_canal = S.act((Ur.Build.preview(coast, 127, sea_lock, S.index(10, 15))).city, sea_lock, 128)
     Test.assert_true(S.get(sea_canal.canals, sea_lock) == 2, "The sea lock was built")
+    let steps = [(S.index(5, 6), 4), (S.index(6, 6), 12), (S.index(7, 6), 20), (S.index(8, 6), 40), (S.index(9, 6), 100)]
+    let terraced = List.fold_left(steps, sea_canal.heights, fn (hs, step) -> NativeArray.set_int(hs, step_lot(step), step_height(step)))
+    let varied = (Ur.Build.preview({ sea_canal with heights: terraced }, 127, S.index(5, 6), S.index(9, 6))).city
+    Test.assert_true(List.all(steps, fn step -> S.get(varied.canals, step_lot(step)) == 1), "The varied-ground canal was dug")
+    let sea_canal = varied
     let game = { city: sea_canal, cx: 0.0, cz: 0.0, zoom: 100.0, yaw: 0.0, paused: true, speed: 1 }
     let text = Ur.Save.encode(game)
     Test.assert_true(String.contains(text, "canal_levels"), "A save stores canal levels")
@@ -598,8 +620,10 @@ mod CanalTest do
       Ok(back) ->
         let lots = List.filter(List.range(0, S.count()), fn lot -> S.get(sea_canal.canals, lot) > 0)
         Test.assert_true(List.length(lots) >= 4, "The legacy city has canal parcels")
-        Test.assert_true(List.all(lots, fn lot -> S.canal_level(back.city, lot) == S.canal_level(sea_canal, lot)),
-          "Migrated levels match the original city")
+        Test.assert_true(List.all(steps, fn step -> S.canal_level(back.city, step_lot(step)) == old_level(step_height(step))),
+          "Migrated plain-canal levels follow the old formula on varied ground")
+        Test.assert_true(List.map(steps, fn step -> S.canal_level(back.city, step_lot(step))) == [0, 8, 16, 32, 96],
+          "The expected levels are 0, 8, 16, 32 and 96")
         Test.assert_true(S.canal_level(back.city, sea_lock) == 0 && S.canal_level(back.city, lock) == 0 && S.canal_level(back.city, a) == S.natural_canal_level(sea_canal, a) &&
           S.canal_level(back.city, b) == 16, "A lock takes the lower approach and canals keep their natural level")
       Err(reason) -> Test.assert_true(false, reason)
