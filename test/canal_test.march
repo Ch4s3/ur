@@ -826,6 +826,16 @@ mod CanalTest do
     Test.assert_true(List.is_empty(S.canal_path(S.act(locked, mid, 132), a, b)), "Removing the lock breaks the route")
   end
 
+  pfn lock_flanks() : Unit do
+    let upper_row = (Ur.Build.preview(fixture(), 127, S.index(5, 10), S.index(7, 10))).city
+    let both = (Ur.Build.preview(upper_row, 127, S.index(5, 11), S.index(7, 11))).city
+    let levels = List.fold_left([S.index(5, 11), S.index(6, 11), S.index(7, 11)], both.canal_levels, fn (acc, lot) -> NativeArray.set_int(acc, lot, 8))
+    let canals = NativeArray.set_int(NativeArray.set_int(both.canals, S.index(6, 10), 2), S.index(6, 11), 2)
+    let side_by_side = { both with canals: canals, canal_levels: levels }
+    Test.assert_true(S.canal_level(side_by_side, S.index(6, 10)) == 0 && S.canal_level(side_by_side, S.index(6, 11)) == 8, "The two locks hold different levels")
+    Test.assert_true(List.is_empty(S.canal_path(side_by_side, S.index(6, 10), S.index(6, 11))), "Two locks side by side do not join across their flanks")
+  end
+
   pfn lock_dock() : Unit do
     let a = S.index(5, 10)
     let mid = S.index(6, 10)
@@ -852,6 +862,7 @@ mod CanalTest do
     old_tall_lock()
     lock_removed()
     lock_dock()
+    lock_flanks()
     stored_levels()
     legacy_levels()
     sidewalk_access()
