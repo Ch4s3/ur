@@ -106,6 +106,7 @@ try {
   const preset = { traffic: 2, starter: 1 }[demo] ?? 0;
   if (!commands.start(preset)) throw new Error('Ur could not start.');
   if (demo === 'traffic' && !comparison) core.ur_set_game_speed(1);
+  if (params.has('run')) core.ur_set_game_speed(1);
   let calendar = readCalendar(core);
   let foundingLots = readLandings();
   const landing = lot => foundingLots[lot] !== 0;

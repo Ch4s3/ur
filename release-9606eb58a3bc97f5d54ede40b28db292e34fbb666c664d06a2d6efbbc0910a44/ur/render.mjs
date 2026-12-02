@@ -3,19 +3,63 @@ import { webglRenderer } from './webgl-render.mjs?v=8';
 import { cameraProjection, fitCanvas, resolutionGovernor } from './camera.mjs?v=5';
 import { configureWebGPUCanvas, requestWebGPUDevice, withDeadline } from '../host.mjs';
 
+function diag(line) {
+  let box = document.getElementById('webgpu-diag');
+  if (!box) {
+    box = document.createElement('pre');
+    box.id = 'webgpu-diag';
+    box.style.cssText = 'position:fixed;left:8px;top:170px;z-index:99999;max-width:60vw;white-space:pre-wrap;font:16px/1.3 monospace;background:#000c;color:#ff0;padding:8px';
+    document.body.append(box);
+  }
+  box.textContent += line + '\n';
+}
+function frameMeter(canvas) {
+  let box = document.getElementById('webgpu-meter');
+  if (!box) {
+    box = document.createElement('pre');
+    box.id = 'webgpu-meter';
+    box.style.cssText = 'position:fixed;left:8px;top:300px;z-index:99999;white-space:pre-wrap;font:18px/1.3 monospace;background:#000c;color:#0ff;padding:8px';
+    document.body.append(box);
+  }
+  let times = [];
+  const history = [];
+  const tick = now => {
+    times.push(now);
+    if (now - times[0] >= 5000) {
+      const d = times.slice(1).map((v, i) => v - times[i]).sort((a, b) => a - b);
+      history.push(`${(d.length / ((now - times[0]) / 1000)).toFixed(1)} fps p50 ${d[d.length >> 1].toFixed(1)} p95 ${d[Math.floor(d.length * 0.95)].toFixed(1)} max ${d.at(-1).toFixed(0)}`);
+      box.textContent = `canvas ${canvas.width}x${canvas.height} dpr ${devicePixelRatio} ${document.documentElement.dataset.renderer}\n` + history.slice(-8).join('\n');
+      times = [now];
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
 export async function makeRenderer(canvas, width, depth, rasterSun, atlasLayers) {
-  const device = await withDeadline(requestWebGPUDevice(), 3000, 'WebGPU did not respond.').catch(() => null);
+  frameMeter(canvas);
+  const t0 = performance.now();
+  diag(`gpu: ${!!navigator.gpu} ua: ${navigator.userAgent.slice(-40)}`);
+  const device = await withDeadline(requestWebGPUDevice(), 3000, 'WebGPU did not respond.').catch(e => { diag('device: ' + e.message); return null; });
+  diag(`device: ${!!device} after ${(performance.now() - t0).toFixed(0)} ms`);
   if (device) {
+    device.addEventListener?.('uncapturederror', e => diag('uncaptured: ' + e.error.message.slice(0, 300)));
+    device.pushErrorScope('validation');
     try {
+      const t1 = performance.now();
       const attach = await withDeadline(prepareWebGPU(device, canvas, width, depth, rasterSun, atlasLayers),
-        10000, 'WebGPU could not prepare the terrain.');
+        60000, 'WebGPU could not prepare the terrain.');
+      diag(`prepared in ${(performance.now() - t1).toFixed(0)} ms`);
       const context = canvas.getContext('webgpu');
+      diag(`context: ${!!context}`);
+      const scope = await device.popErrorScope();
+      if (scope) diag('validation: ' + scope.message.slice(0, 400));
       if (context) return attach(context);
-    } catch {
-      // The native terrain and buildings also run on WebGL 2.
+    } catch (e) {
+      diag('prepare failed: ' + (e?.message ?? e) + '\n' + String(e?.stack ?? '').slice(0, 300));
     }
     device.destroy();
   }
+  diag('falling back to WebGL 2');
   return webglRenderer(canvas, width, depth, atlasLayers);
 }
 
