@@ -1382,9 +1382,32 @@ mod Ur.Landscape do
       let x = at % 4 * 8
       let z = at / 4 * 8
       let parts = if S.canal_wet(c, i, x + 4, z + 4) do parts
-        else canal_lining(c, i, x, z, Cons(A.piece(x, S.canal_bank_height(c, i), z, 8, 1, 8, 24), parts)) end
+        else bank_retaining(c, i, x, z, canal_lining(c, i, x, z, Cons(A.piece(x, S.canal_bank_height(c, i), z, 8, 1, 8, 24), parts))) end
       canal_bank(c, i, at + 1, parts)
     end
+  end
+  -- A level bank below the land behind it: each dry cell on the parcel's edge facing higher ground (not another canal)
+  -- gets a stone wall from the walk up to that ground, a voxel inside the parcel.
+  pfn bank_retaining(c : Ur.Sim.City, i : Int, x : Int, z : Int, parts : List(Ur.Architecture.Piece)) : List(Ur.Architecture.Piece) do
+    let walk = S.canal_bank_height(c, i) + 1
+    List.fold_left([0, 1, 2, 3], parts, fn (out, side) ->
+      let edge = match side do
+        0 -> x == 0
+        1 -> x == 24
+        2 -> z == 0
+        _ -> z == 24
+      end
+      let peer = S.neighbour(i, side)
+      let behind = if edge && S.valid(peer) && !S.canal_water(c, peer) do S.get(c.heights, peer) else 0 end
+      if behind <= walk do out else
+        let wall = match side do
+          0 -> A.piece(0, walk, z, 1, behind - walk, 8, 2)
+          1 -> A.piece(31, walk, z, 1, behind - walk, 8, 2)
+          2 -> A.piece(x, walk, 0, 8, behind - walk, 1, 2)
+          _ -> A.piece(x, walk, 31, 8, behind - walk, 1, 2)
+        end
+        Cons(wall, out)
+      end)
   end
   -- A parcel cut below its natural level is a cutting: each dry cell's edge on the channel is faced with a stone wall
   -- from the bed to the bank top, a voxel into the channel. (Every canal's ground stands 2 to 9 voxels above a level it

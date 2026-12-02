@@ -1,0 +1,17 @@
+-- Canal banks: every bank on a reach stands at one height, a little above its water, whatever the ground did; a lock steps it.
+mod CanalBankTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+
+  fn main(_cap : Cap(IO)) : Unit do
+    let c = Ur.Scenario.canal_lock_demo()
+    let upper = List.map([25, 26, 27], fn x -> S.canal_bank_height(c, S.index(x, 13)))
+    let lower = List.map([29, 30, 31], fn x -> S.canal_bank_height(c, S.index(x, 13)))
+    Test.assert_true(upper == [20, 20, 20], "the upper reach (water at 16) has level banks across the ridge cutting")
+    Test.assert_true(lower == [12, 12, 12], "the lower reach (water at 8) has level banks")
+    Test.assert_eq_int(S.canal_bank_height(c, Ur.Scenario.canal_lock_demo_lock()), 20, "the lock's banks meet the upper reach")
+    Test.assert_eq_int(S.canal_bank_height(c, S.index(25, 12)), S.get(c.heights, S.index(25, 12)), "land beside a canal keeps its ground")
+    Authority.must(println("Canal bank checks passed"))
+  end
+end

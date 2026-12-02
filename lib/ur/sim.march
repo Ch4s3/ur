@@ -1513,9 +1513,15 @@ mod Ur.Sim do
     (x >= 8 && x < 24 && ((z < reach && int_and(mask, 4) != 0) || (z >= 32 - reach && int_and(mask, 8) != 0)))
   end
   fn canal_depth() : Int do 6 end
+  doc "How far a canal's banks stand above its water, in voxels."
+  fn canal_bank_rise() : Int do 4 end
+  doc "The top of a canal parcel's dry banks: the same along a whole reach, `canal_bank_rise` above its water (a lock's, above its upper water), so the walk beside a canal is level and steps only at locks. The harbour basin keeps its ground (at least 4) and other parcels their ground."
   fn canal_bank_height(c : City, lot : Int) : Int do
     let ground = get(c.heights, lot)
-    if lot == c.harbour_basin do Math.max_int(4, ground) else ground end
+    if lot == c.harbour_basin do Math.max_int(4, ground)
+    else if get(c.canals, lot) == 2 do canal_lock_upper(c, lot) + canal_bank_rise()
+    else if canal_water(c, lot) do canal_level(c, lot) + canal_bank_rise()
+    else ground end end end
   end
   fn canal_port_side(c : City, lot : Int, side : Int) : Bool do
     canal_water(c, lot) && canal_harbour_edge(c, lot, side) && canal_level(c, lot) == 0
@@ -2203,6 +2209,12 @@ mod Ur.Sim do
     if tool == 125 do 56 else if tool == 126 do 10 else 32 end end
   end
   fn grade_tool(tool : Int) : Bool do (tool >= 50 && tool <= 52) || bridge_tool(tool) end
+  doc "The tool that raises each parcel of a dragged area by 8 voxels (Lower land, tool 6, takes 8 off)."
+  fn raise_land_tool() : Int do 157 end
+  doc "The tool that brings each parcel of a dragged area to the height of the parcel the drag started on."
+  fn level_land_tool() : Int do 158 end
+  doc "Whether [tool] moves earth: Lower land, Raise land or Level land."
+  fn earthworks_tool(tool : Int) : Bool do tool == 6 || tool == raise_land_tool() || tool == level_land_tool() end
   fn crossing_upkeep() : Int do 4 end
   fn grade_peer(c : City, i : Int) : Int do get(c.grades, i) % (count() + 1) - 1 end
   -- The first bridge family retains its original save tags. New families store
@@ -5640,7 +5652,9 @@ mod Ur.Sim do
       3 -> "Employment zone"
       4 -> "Gas power station"
       5 -> "Cycle height limit"
-      6 -> "Grade land"
+      6 -> "Lower land"
+      157 -> "Raise land"
+      158 -> "Level land"
       7 -> "Clear parcel"
       18 -> "Lay pipe"
       19 -> "Remove pipe"
@@ -5736,7 +5750,7 @@ mod Ur.Sim do
       2 | 3 | 28 -> 20
       4 -> 1800
       5 -> 40
-      6 -> 180
+      6 | 157 | 158 -> 180
       7 -> 40
       8 -> 3100
       9 -> 550
@@ -6606,7 +6620,7 @@ mod Ur.Sim do
   end
   pfn apply_tool(c : City, i : Int, tool : Int) : City do
     if c.harbour < 0 do land(c, i)
-    else if !valid(i) || tool < 1 || (tool > 86 && (tool < 93 || tool > 95) && !utility_upgrade(tool) && (tool < 103 || tool > 108) && tool != 114 && tool != 116 && tool != 117 && tool != 150 && tool != 154) do c
+    else if !valid(i) || tool < 1 || (tool > 86 && (tool < 93 || tool > 95) && !utility_upgrade(tool) && (tool < 103 || tool > 108) && tool != 114 && tool != 116 && tool != 117 && tool != 150 && tool != 154 && !earthworks_tool(tool)) do c
     else if get(c.property_status, i) > 0 do { c with message: "Manage this condemned property in the Parcel inspector." }
     else if tool == 78 do
       let price = cost(c, i, tool)
@@ -6719,8 +6733,9 @@ mod Ur.Sim do
       else if get(c.ferries, i) > 0 && tool == 7 do { c with message: "Use Remove transport to close the ferry route." }
       else if (tool == 2 || tool == 3 || tool == 28 || tool == 117 || kind > 0) && grade_kind(c, grade_source(c, i)) == 1 do { c with message: "Keep the area beneath this overpass clear." }
       else if occupied && !rezone && tool != 7 && tool != 5 do { c with message: "Occupied parcel. Clear it before changing its use." }
-      else if h > 28 && tool != 6 && tool != 7 do { c with message: "Too steep for construction. Grade the land first." }
+      else if h > 28 && !earthworks_tool(tool) && tool != 7 do { c with message: "Too steep for construction. Grade the land first." }
       else if tool == 6 && h <= 4 do { c with message: "Coastal land cannot be lowered further." }
+      else if tool == 157 && h >= 176 do { c with message: "This land cannot be raised further." }
       else if tool == 5 && (get(c.zones, i) == 0) do { c with message: "Zone land before setting a height limit." }
       else if tool == 7 && !occupied && get(c.zones, i) == 0 do c
       else
@@ -6740,6 +6755,7 @@ mod Ur.Sim do
       5 -> { paid with density: NativeArray.set_int(c.density, i, get(c.density, i) % 3 + 1) }
 
       6 -> { paid with heights: NativeArray.set_int(c.heights, i, clamp(h - 8, 4, 176)) }
+      157 -> { paid with heights: NativeArray.set_int(c.heights, i, clamp(h + 8, 4, 176)) }
 
       7 -> let bus = get(c.transit, i) == 2
         { paid with utility_service: NativeArray.set_int(c.utility_service, i, 0), car_free_days: NativeArray.set_int(c.car_free_days, i, 0), storefronts: NativeArray.set_int(c.storefronts, i, 0), fire_recovery: NativeArray.set_int(c.fire_recovery, i, 0), park_tiers: NativeArray.set_int(c.park_tiers, i, 0), streetscape: NativeArray.set_int(c.streetscape, i, 0), sidewalk_items: NativeArray.set_int(c.sidewalk_items, i, 0), parks: if get(c.parks, i) > 0 do NativeArray.set_int(c.parks, i, 0) else c.parks end, transit: if bus do NativeArray.set_int(c.transit, i, 0) else c.transit end,
@@ -6747,7 +6763,7 @@ mod Ur.Sim do
 
       _ -> c
         end
-      end end end end end end end end end end end end end end end
+      end end end end end end end end end end end end end end end end
     end end end end end end end end end end end end end end end end end
   end
   fn campus_root(c : City, i : Int) : Int do get(c.campus, i) - 1 end
@@ -7050,8 +7066,18 @@ mod Ur.Sim do
       (if lot == c.harbour do kind == 2 && canal_freight_access(c, lot) && harbour_water_access(c)
       else lot != c.harbour_basin && get(c.canals, lot) == 1 && (kind == 1 || canal_freight_access(c, lot)) end)
   end
-  pfn pair_canal_dock(c : City, lot : Int, tool : Int) : City do
+  -- where a click at [lot] docks: the parcel itself if it can, else a canal parcel beside it, so a click on the bank works
+  pfn canal_dock_at(c : City, lot : Int, kind : Int) : Int do
+    if canal_dock_available(c, lot, kind) || canal_water(c, lot) do lot else
+      match List.find(List.map([0, 1, 2, 3], fn side -> neighbour(lot, side)), fn peer -> valid(peer) && canal_dock_available(c, peer, kind)) do
+        Some(peer) -> peer
+        None -> lot
+      end
+    end
+  end
+  pfn pair_canal_dock(c : City, clicked : Int, tool : Int) : City do
     let kind = tool - 129
+    let lot = canal_dock_at(c, clicked, kind)
     let start = c.ferry_start
     let name = if kind == 1 do "Water taxi" else "Canal freight" end
     if !canal_dock_available(c, lot, kind) do
@@ -7338,7 +7364,7 @@ mod Ur.Sim do
       else if c.harbour >= 0 && valid(i) && (tool == 91 || tool == 92 || tool == 96) do build_waste_bins(c, i, tool)
       else if c.harbour >= 0 && valid(i) && tool >= 87 && tool <= 90 do build_parking(c, i, tool)
       else if surface_parking(c, i) && tool == 7 do build_parking(c, i, 90)
-      else if surface_parking(c, i) && (road_tool(tool) || facility_kind(tool) > 0 || tool == 2 || tool == 3 || tool == 28 || tool == 117 || tool == 53 || tool == 6 || (tool >= 33 && tool <= 36)) do
+      else if surface_parking(c, i) && (road_tool(tool) || facility_kind(tool) > 0 || tool == 2 || tool == 3 || tool == 28 || tool == 117 || tool == 53 || earthworks_tool(tool) || (tool >= 33 && tool <= 36)) do
         { c with message: "Remove the parking facility to build on the surface." }
       else if get(c.public_parking, i) == 3 && tool == 36 do { c with message: "The underground garage occupies this parcel." }
       else campus_action(c, i, tool) end end end end end end end end end end end end end end end end end end end end end
@@ -7364,7 +7390,7 @@ mod Ur.Sim do
       let destination = remote_food_island(c, i)
       let start = if tool == 37 do remote_food_island(c, c.ferry_start) else 0 end
       let island = if destination > 0 do destination else start end
-      let works = road_tool(tool) || tool == 6 || tool == 18 || (facility_kind(tool) >= 3 && facility_kind(tool) <= 6) || tool == 14 || tool == 15
+      let works = road_tool(tool) || earthworks_tool(tool) || tool == 18 || (facility_kind(tool) >= 3 && facility_kind(tool) <= 6) || tool == 14 || tool == 15
       if island == 0 || (tool == 37 && destination == start) || (!works && tool != 37) do next else
         let invested = get(c.island_spend, island) + spent
         let ledger = if c.expansion.island == island || (c.expansion.island == 0 && tool == 37) do
@@ -7376,6 +7402,20 @@ mod Ur.Sim do
   end
   -- The placement UI orders construction. Scenario setup installs completed facilities.
   fn draft_order(c : City, i : Int, tool : Int) : City do draft_action(c, i, tool, true) end
+  doc "City [c] with parcel [i] graded to height [target] (kept between 4 and 176): the checks of one Lower land or Raise land step, and one step's price for every 8 voxels moved. Unchanged when it is already there; a refused step's message when it cannot be graded."
+  fn level_land(c : City, i : Int, target : Int) : City do
+    let h = get(c.heights, i)
+    let target = clamp(target, 4, 176)
+    if !valid(i) || target == h do c else
+      let probe = draft_order(c, i, if target < h do 6 else raise_land_tool() end)
+      if get(probe.heights, i) == h do probe else
+        let price = (int_abs(target - h) + 7) / 8 * cost(c, i, 6)
+        if c.cash < price do { c with message: "Not enough funds. Wait for revenue or reduce investment." }
+        else { probe with heights: NativeArray.set_int(probe.heights, i, target), cash: c.cash - price,
+          construction_spend: c.construction_spend + price, message: tool_name(level_land_tool()) ++ " approved." } end
+      end
+    end
+  end
   fn draft_act(c : City, i : Int, tool : Int) : City do draft_action(c, i, tool, false) end
 
   pfn public_crews(c : City) : Int do

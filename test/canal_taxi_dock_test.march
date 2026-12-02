@@ -1,0 +1,41 @@
+-- Water taxi docks placed the way the browser and the toolbar place them: one committed command per bank.
+mod CanalTaxiDockTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+
+  pfn click(c : Ur.Sim.City, tool : Int, lot : Int) : Ur.Sim.City do
+    let quote = Ur.Build.preview(c, tool, lot, lot)
+    match Ur.Session.apply(c, Ur.Command.Construct(tool, quote)) do
+      Some(edit) -> edit.city
+      None -> panic("The " ++ S.tool_name(tool) ++ " command did not apply at " ++ int_to_string(lot) ++ ": " ++ quote.reason)
+    end
+  end
+
+  fn main(_cap : Cap(IO)) : Unit do
+    let base = S.new()
+    let heights = List.fold_left(List.range(11, 16), base.heights, fn (hs, row) ->
+      List.fold_left(List.range(0, 7), hs, fn (hs, k) ->
+        NativeArray.set_int(hs, S.index(25 + k, row), if int_abs(row - 13) <= 1 do (if k == 1 do 30 else if k == 0 || k == 2 do 20 else 12 end end) else 11 end)))
+    let c = { base with heights: heights, cash: base.cash + 100000 }
+    let upper = (Ur.Build.preview(c, 127, S.index(25, 13), S.index(27, 13))).city
+    let locked = S.act(upper, Ur.Scenario.canal_lock_demo_lock(), 128)
+    let canal = (Ur.Build.preview(locked, 127, S.index(29, 13), S.index(31, 13))).city
+    let (a, b) = Ur.Scenario.canal_lock_demo_taxi()
+    let direct = S.act(S.act(canal, a, 130), b, 130)
+    Test.assert_eq_int(S.get(direct.canal_docks, a), 1, "two clicks of the dock tool open a water taxi")
+    let first = click(canal, 130, a)
+    Test.assert_eq_int(first.ferry_start, a, "the first dock command waits for the other bank")
+    let second = click(first, 130, b)
+    Test.assert_eq_int(S.get(second.canal_docks, a), 1, "the second dock command opens the route: " ++ second.message)
+    Test.assert_eq_int(S.get(second.canal_docks, b), 1, "with docks at both banks")
+    Test.assert_eq_int(S.canal_taxi_peer(second, a), b, "and a taxi between them")
+    -- the tool asks for a canal bank: a click on the bank beside the water docks on the canal parcel there
+    let bank = S.index(25, 12)
+    let from_bank = click(canal, 130, bank)
+    Test.assert_eq_int(from_bank.ferry_start, a, "a click on the bank starts the dock on the canal beside it")
+    let paired = click(from_bank, 130, S.index(31, 14))
+    Test.assert_eq_int(S.canal_taxi_peer(paired, a), b, "and a click on the far bank opens the route")
+    Authority.must(println("Canal taxi dock checks passed"))
+  end
+end

@@ -84,7 +84,7 @@ mod Ur.Hud do
   pfn layer_legend_width(w : Float) : Float do Math.min_float(472.0, w -. 218.0) end
   pfn layer_legend_height(layer : Int) : Float do
     match layer do
-      27 | 28 | 29 | 32 | 33 | 34 | 39 | 40 | 41 -> 44.0
+      27 | 28 | 29 | 32 | 33 | 34 | 39 | 40 | 41 | 42 -> 44.0
       _ -> 24.0
     end
   end
@@ -1936,13 +1936,13 @@ mod Ur.Hud do
     end
   end
   fn speed_at(x : Float, y : Float, w : Float) : Int do
-    let start = w -. 180.0
-    if y >= 37.0 && y < 65.0 && x >= start && x < start +. 160.0 do
+    let start = w -. 220.0
+    if y >= 37.0 && y < 65.0 && x >= start && x < start +. 200.0 do
       float_to_int((x -. start) /. 40.0)
     else -1 end
   end
   pfn speed_buttons(u : Strata.Ui.Ui, x : Float, active : Int, hot : Int, button : Int) : Strata.Ui.Ui do
-    if button > 3 do u else
+    if button > 4 do u else
       let selected = active == button
       let text = if button == 0 do "Pause" else int_to_string(button) ++ "x" end
       let a = U.rect(u, 0, x, 37.0, 38.0, 28.0, Theme.face(selected, button == hot, true))
@@ -2697,6 +2697,7 @@ mod Ur.Hud do
           (if S.fertile(c, hover) do " · " ++ (S.crop_profile(S.crop_at(c, hover))).name else "" end)
         else "" end
       41 -> if S.valid(hover) && S.fishing_sea(c, hover) do S.fishing_policy_name(S.get(c.fishing_policy, hover)) else "" end
+      42 -> Ur.Layers.flood_detail(c, hover)
       _ -> ""
     end
   end
@@ -2735,7 +2736,7 @@ mod Ur.Hud do
     let clock = (if hour < 10 do "0" else "" end) ++ int_to_string(hour) ++ ":00"
     let date = "M" ++ int_to_string(c.month) ++ " · Day " ++ int_to_string(c.calendar_day + 1) ++ " · " ++ S.day_name(c.street_day)
     let a = fitted(a, w -. 180.0, 18.0, 160.0, 11.0, date ++ "  " ++ clock, true)
-    let a = speed_buttons(a, w -. 180.0, if paused do 0 else speed end, speed_at(mx, my, w), 0)
+    let a = speed_buttons(a, w -. 220.0, if paused do 0 else speed end, speed_at(mx, my, w), 0)
     let a = if layer > 0 do label(a, 24.0, 94.0, 13.0, "Layer: " ++ Ur.Layers.name(layer), true) else a end
     let a = if layer > 0 && !Ur.Layers.is_utility(layer) do layer_legend(a, layer, layer_detail(c, st, layer, hover)) else a end
     let a = if S.valid(hover) && S.public_trade(c, hover) && !sidebar_visible && !Ur.Layers.is_utility(layer) do

@@ -1,0 +1,27 @@
+-- The web wind layer's flat arrows: they point downwind and grow with the wind.
+mod WindArrowTest do
+  needs IO
+  needs IO.Console
+
+  pfn filled(cells : NativeIntArr, i : Int, n : Int) : Int do
+    if i >= 256 do n else filled(cells, i + 1, n + NativeArray.get_int(cells, i)) end
+  end
+  -- the column (or row, when [rows]) holding the most cells: the arrow head's base
+  pfn widest(cells : NativeIntArr, rows : Bool, k : Int, best : Int, most : Int) : Int do
+    if k >= 16 do best else
+      let n = List.fold_left(List.range(0, 16), 0, fn (a, j) -> a + NativeArray.get_int(cells, if rows do k * 16 + j else j * 16 + k end))
+      if n > most do widest(cells, rows, k + 1, k, n) else widest(cells, rows, k + 1, best, most) end
+    end
+  end
+
+  fn main(_cap : Cap(IO)) : Unit do
+    let east = Ur.Layers.wind_arrow_cells(0.0, 30)
+    Test.assert_true(widest(east, false, 0, 0, 0) > 8, "an east wind's arrow head sits east of the parcel centre")
+    Test.assert_true(widest(Ur.Layers.wind_arrow_cells(3.14159265, 30), false, 0, 0, 0) < 8, "a west wind's sits west")
+    Test.assert_true(widest(Ur.Layers.wind_arrow_cells(1.5707963, 30), true, 0, 0, 0) > 8, "a south wind's sits south")
+    Test.assert_true(filled(Ur.Layers.wind_arrow_cells(0.0, 50), 0, 0) > filled(Ur.Layers.wind_arrow_cells(0.0, 8), 0, 0), "a strong wind's arrow is longer than a light one's")
+    let m = Ur.Layers.wind_arrow(0.0, 30, 12)
+    Test.assert_true(m.quads > 0 && m.quads <= 32, "an arrow is a few flat runs, got " ++ int_to_string(m.quads))
+    Authority.must(println("Wind arrow checks passed"))
+  end
+end
