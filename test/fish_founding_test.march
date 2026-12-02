@@ -1,0 +1,32 @@
+-- Fish at founding: a new harbour's sea is stocked straight away, so the fish layer has something to show before the first midnight.
+mod FishFoundingTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+
+  pfn stocked(a : NativeIntArr, i : Int, n : Int) : Int do
+    if i >= S.count() do n else stocked(a, i + 1, if S.get(a, i) > 0 do n + 1 else n end) end
+  end
+  pfn first_difference(a : NativeIntArr, b : NativeIntArr, i : Int) : Int do
+    if i >= S.count() do -1 else if S.get(a, i) != S.get(b, i) do i else first_difference(a, b, i + 1) end end
+  end
+
+  fn main(_cap : Cap(IO)) : Unit do
+    let region = Ur.Session.new()
+    let c = match Ur.Session.apply(region, Ur.Command.FoundHarbour(462)) do
+      Some(edit) -> edit.city
+      None -> panic("Expected the harbour to be founded")
+    end
+    Test.assert_true(stocked(c.fish_capacity, 0, 0) > 100, "a new harbour's sea has room for fish")
+    Test.assert_eq_int(first_difference(c.fish, c.fish_capacity, 0), -1, "and starts full")
+    Test.assert_true(Ur.Fish.layer_material(c, first_sea(c, 0)) >= 0, "so the fish layer colours the sea on day one")
+    let habitat = Ur.Fish.habitat(c, Ur.Ocean.simulation_field(c))
+    let next = Ur.Fish.day(c, habitat)
+    let fresh = Ur.Fish.day({ c with fish: NativeArray.make_int(S.count(), 0), fish_capacity: NativeArray.make_int(S.count(), 0) }, habitat)
+    Test.assert_eq_int(first_difference(next.fish, fresh.fish, 0), -1, "and the first day ends where it would have without stocking")
+    Authority.must(println("Fish founding checks passed"))
+  end
+  pfn first_sea(c : Ur.Sim.City, i : Int) : Int do
+    if S.get(c.fish_capacity, i) > 0 do i else first_sea(c, i + 1) end
+  end
+end

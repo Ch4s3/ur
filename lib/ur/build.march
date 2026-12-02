@@ -57,7 +57,7 @@ mod Ur.Build do
   fn footprint(tool : Int, anchor : Int, target : Int) : List(Int) do
     if !S.valid(target) do Nil else
       let anchor = if S.valid(anchor) do anchor else target end
-      if S.area_policy_tool(tool) || S.fishing_policy_tool(tool) || tool == 2 || tool == 3 || tool == 28 || tool == 117 || (tool >= 29 && tool <= 32) do
+      if S.area_policy_tool(tool) || S.fishing_policy_tool(tool) || S.earthworks_tool(tool) || tool == 2 || tool == 3 || tool == 28 || tool == 117 || (tool >= 29 && tool <= 32) do
         let ax = anchor % S.width()
         let az = anchor / S.width()
         let bx = target % S.width()
@@ -112,6 +112,20 @@ mod Ur.Build do
     end
   end
 
+  -- Level land over [tiles]: each parcel graded to [height] (Ur.Sim.level_land); the first refused parcel stops it
+  pfn level_apply(c : Ur.Sim.City, tiles : List(Int), height : Int, draft : Preview) : Preview do
+    match tiles do
+      Nil -> draft
+      Cons(i, rest) ->
+        let before = { draft.city with message: "" }
+        let next = S.level_land(before, i, height)
+        let moved = S.get(next.heights, i) != S.get(before.heights, i)
+        if !moved && next.message != "" do { draft with city: c, valid: false, changed: false, blocked: i, reason: next.message } else
+          let city = if moved do next else draft.city end
+          level_apply(c, rest, height, { draft with city: city, cost: c.cash - city.cash, changed: draft.changed || moved })
+        end
+    end
+  end
   pfn stroke_has(tiles : List(Int), i : Int) : Bool do
     match tiles do
       Nil -> false
@@ -445,8 +459,10 @@ mod Ur.Build do
       else if c.harbour < 0 do footprint(0, -1, target) else footprint(tool, anchor, target) end end
     let tiles = if tool == 0 && c.harbour >= 0 do Nil
       else if S.fishing_policy_tool(tool) do List.filter(tiles, fn i -> S.fishing_sea(c, i))
+      -- earthworks leave the sea alone, so a drag can run up to the shore
+      else if S.earthworks_tool(tool) do List.filter(tiles, fn i -> S.get(c.heights, i) > 0)
       else if tool == 127 && c.harbour >= 0 do List.reverse(skip_open_sea(c, List.reverse(skip_open_sea(c, tiles))))
-      else tiles end end end
+      else tiles end end end end
     let campus = if S.campus_tool(tool) && c.harbour >= 0 do S.campus_footprint(c, tool, target) else Nil end
     let clicked_campus = S.campus_root(c, target)
     let clear_campus = tool == 7 && S.valid(clicked_campus) && List.length(tiles) == 1
@@ -467,13 +483,15 @@ mod Ur.Build do
       crossing(c, tool, anchor, target)
     else if street(tool) && c.harbour >= 0 do road_preview(c, tool, tiles, false)
     else if tool == 53 && c.harbour >= 0 do park_preview(c, tiles)
+    else if tool == S.level_land_tool() && c.harbour >= 0 do
+      level_apply(c, tiles, S.get(c.heights, if S.valid(anchor) do anchor else target end), draft)
     else
       let placement = if clear_campus || (c.harbour < 0 && S.valid(target)) do Cons(target, Nil) else tiles end
       let p = apply(c, tool, placement, draft, -1)
       if tool == 7 && p.changed do { p with city: S.resize_parks(p.city) }
       else if tool == 55 && p.changed do { p with tiles: upgraded_tiles(c.park_tiers, p.city.park_tiers, 0, Nil) }
       else p end end
-    end end end end end end end
+    end end end end end end end end
   end
 
   pfn cable_tool(tool : Int) : Bool do tool == 26 || tool == 27 || tool == 97 end

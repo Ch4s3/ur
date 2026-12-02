@@ -1,0 +1,54 @@
+-- Grading over a dragged rectangle: Lower land and Raise land move every parcel 8 voxels, Level land brings them all to the height of the parcel the drag started on.
+mod GradeAreaTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+
+  pfn clear(c : Ur.Sim.City, i : Int) : Bool do
+    S.valid(i) && S.get(c.heights, i) > 20 && S.get(c.heights, i) < 150 && S.get(c.zones, i) == 0 && S.get(c.roads, i) == 0 &&
+      S.get(c.buildings, i) == 0 && S.get(c.plants, i) == 0 && S.get(c.canals, i) == 0 && i != c.harbour
+  end
+  -- the first 3 × 2 block of clear land with uneven ground
+  pfn block(c : Ur.Sim.City, i : Int) : Int do
+    if i >= S.count() do -1 else
+      let x = i % S.width()
+      let cells = [i, i + 1, i + 2, i + S.width(), i + S.width() + 1, i + S.width() + 2]
+      if x + 2 < S.width() && List.all(cells, fn j -> clear(c, j)) && S.get(c.heights, i) != S.get(c.heights, i + S.width() + 2) do i
+      else block(c, i + 1) end
+    end
+  end
+  pfn heights(c : Ur.Sim.City, cells : List(Int)) : List(Int) do List.map(cells, fn j -> S.get(c.heights, j)) end
+
+  fn main(_cap : Cap(IO)) : Unit do
+    let c = { (S.new()) with cash: 1000000 }
+    let a = block(c, 0)
+    Test.assert_true(S.valid(a), "the starter map has a clear 3 × 2 block")
+    let b = a + S.width() + 2
+    let cells = [a, a + 1, a + 2, a + S.width(), a + S.width() + 1, b]
+    let before = heights(c, cells)
+
+    let lower = Ur.Build.preview(c, 6, a, b)
+    Test.assert_true(lower.valid && lower.changed, "Lower land works over a dragged rectangle: " ++ lower.reason)
+    Test.assert_eq_int(List.length(lower.tiles), 6, "and covers all six parcels")
+    Test.assert_true(heights(lower.city, cells) == List.map(before, fn h -> h - 8), "each 8 voxels lower")
+
+    let raise = Ur.Build.preview(c, S.raise_land_tool(), a, b)
+    Test.assert_true(raise.valid && raise.changed, "Raise land works over a dragged rectangle: " ++ raise.reason)
+    Test.assert_true(heights(raise.city, cells) == List.map(before, fn h -> h + 8), "each 8 voxels higher")
+
+    let level = Ur.Build.preview(c, S.level_land_tool(), a, b)
+    let top = S.get(c.heights, a)
+    Test.assert_true(level.valid && level.changed, "Level land works over a dragged rectangle: " ++ level.reason)
+    Test.assert_true(List.all(heights(level.city, cells), fn h -> h == top), "and brings every parcel to the starting parcel's height")
+    let moved = List.fold_left(before, 0, fn (n, h) -> n + (int_abs(h - top) + 7) / 8)
+    Test.assert_eq_int(level.cost, moved * S.cost(c, a, 6), "charging one grading step for every 8 voxels moved")
+    let flat = { c with heights: List.fold_left(cells, c.heights, fn (hs, j) -> NativeArray.set_int(hs, j, top)) }
+    Test.assert_true(!(Ur.Build.preview(flat, S.level_land_tool(), a, b)).changed, "level ground needs no work")
+
+    let built = { c with buildings: NativeArray.set_int(c.buildings, a + 1, 1), zones: NativeArray.set_int(c.zones, a + 1, 1) }
+    let blocked = Ur.Build.preview(built, S.level_land_tool(), a, b)
+    Test.assert_true(!blocked.valid, "a building in the way stops the grading")
+    Test.assert_eq_int(blocked.blocked, a + 1, "and the preview marks it")
+    Authority.must(println("Grade area checks passed"))
+  end
+end

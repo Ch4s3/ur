@@ -37,6 +37,7 @@ mod Ur.Layers do
       39 -> "Fish population"
       40 -> "Soil fertility"
       41 -> "Fishing policy"
+      42 -> "Flood depth"
       12 | 13 | 14 | 15 | 16 | 17 | 18 -> S.metric_name(layer - 12)
       _ -> "Off"
     end
@@ -80,6 +81,7 @@ mod Ur.Layers do
       39 -> "Pale blue: few fish · Deep teal: abundant · Red: below a third of capacity"
       40 -> "Red: poor soil · Amber: moderate · Green: fertile · Cyan: rich"
       41 -> "Open water unmarked · Amber: half catch · Green: protected"
+      42 -> "Pale blue: under 1 m · Blue: 1–2 m · Red: over 2 m · Amber: drying out, repairs under way"
       33 -> "Amber: storm risk · Blue: flooded now · Green: protection"
       32 -> "Blue: cooler than 25 °C · Clear: comfortable · Amber to red: hotter than 28 °C"
       29 -> "Arrows point downwind. Gray: light / blue: moderate / amber: strong."
@@ -188,12 +190,63 @@ mod Ur.Layers do
       let strength = if past >= later && past >= 2 do past * 15 else if later >= 2 do later * 5 else 0 end end
       NativeArray.set_int(field, i, strength))
   end
+  doc "A flat wind arrow over one parcel, as a 16 × 16 grid of half-metre cells (1 filled), centred on the parcel and pointing along [heading] (radians, 0 east, pi/2 south): a shaft as long as Ur.Scene.wind_arrow's for [speed], then a head."
+  fn wind_arrow_cells(heading : Float, speed : Int) : NativeIntArr do
+    let reach = int_to_float(S.clamp(speed / 2, 6, 23))
+    let dx = Math.cos(heading)
+    let dz = Math.sin(heading)
+    let tail = 0.0 -. (reach +. 6.0) /. 2.0
+    let neck = tail +. reach
+    List.fold_left(List.range(0, 256), NativeArray.make_int(256, 0), fn (cells, k) ->
+      let px = int_to_float(k % 16 * 2 + 1) -. 16.0
+      let pz = int_to_float(k / 16 * 2 + 1) -. 16.0
+      let along = px *. dx +. pz *. dz
+      let across = float_abs(pz *. dx -. px *. dz)
+      let shaft = along >= tail && along < neck && across <= 1.6
+      let head = along >= neck && along <= neck +. 6.0 && across <= (neck +. 6.0 -. along) *. 1.05
+      if shaft || head do NativeArray.set_int(cells, k, 1) else cells end)
+  end
+  doc "The web wind layer's arrow for [heading] and [speed] in material [tex]: one flat top face for each run of filled cells in a row of `wind_arrow_cells`, in parcel-local voxels."
+  fn wind_arrow(heading : Float, speed : Int, tex : Int) : Ur.SceneMesh.Mesh do
+    let cells = wind_arrow_cells(heading, speed)
+    List.fold_left(List.range(0, 16), { words: NativeArray.make_i32(128, 0), quads: 0 }, fn (m, row) ->
+      arrow_runs(cells, row, 0, -1, m, tex))
+  end
+  pfn arrow_runs(cells : NativeIntArr, row : Int, x : Int, start : Int, m : Ur.SceneMesh.Mesh, tex : Int) : Ur.SceneMesh.Mesh do
+    let on = x < 16 && NativeArray.get_int(cells, row * 16 + x) == 1
+    if on && start < 0 do arrow_runs(cells, row, x + 1, x, m, tex)
+    else if !on && start >= 0 do
+      let m = Ur.SceneMesh.face(m, start * 2, 0, row * 2, (x - start) * 2, 2, 0, tex)
+      if x >= 16 do m else arrow_runs(cells, row, x + 1, -1, m, tex) end
+    else if x >= 16 do m
+    else arrow_runs(cells, row, x + 1, start, m, tex) end end end
+  end
   fn heat_color(temperature : Int) : Int do
     if temperature < 250 do 12 else if temperature < 280 do 11 else if temperature < 330 do 10 else 6 end end end
+  end
+  doc "The flood depth layer's colour for parcel [i]: standing water now (Ur.Sim.surface_flood, quarter metres) pale blue under 1 m, blue to 2 m, red deeper; amber where it has drained but repairs go on; -1 on dry ground and the sea."
+  fn flood_material(c : Ur.Sim.City, i : Int) : Int do
+    let depth = if S.get(c.heights, i) > 0 do S.surface_flood(c, i) else 0 end
+    if S.get(c.heights, i) <= 0 do -1
+    else if depth >= 8 do 6
+    else if depth >= 4 do 31
+    else if depth > 0 do 12
+    else if S.flood_repair_days(c, i) > 0 do 10 else -1 end end end end end
+  end
+  doc "The flood depth layer's hover line for parcel [i]."
+  fn flood_detail(c : Ur.Sim.City, i : Int) : String do
+    if !S.valid(i) || S.get(c.heights, i) <= 0 do "" else
+      let depth = S.surface_flood(c, i)
+      let repairs = S.flood_repair_days(c, i)
+      let water = if depth == 0 do "No standing water" else
+        "Standing water " ++ int_to_string(depth / 4) ++ "." ++ (if depth % 4 == 0 do "0" else int_to_string(depth % 4 * 25) end) ++ " m" end
+      if repairs > 0 do water ++ " · repairs " ++ int_to_string(repairs) ++ (if repairs == 1 do " day" else " days" end) else water end
+    end
   end
   fn material(c : Ur.Sim.City, st : Ur.Sim.Stats, layer : Int, i : Int) : Int do
     let land = S.get(c.heights, i) > 0
     match layer do
+      42 -> flood_material(c, i)
       38 -> -1
       39 -> Ur.Fish.layer_material(c, i)
       40 ->
