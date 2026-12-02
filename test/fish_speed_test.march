@@ -1,0 +1,67 @@
+-- Fish speed: the coastal plume and the monthly spread give the same numbers as a plain whole-map reference.
+mod FishSpeedTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+
+  -- the plume summed over every parcel on the map, as it was first written
+  pfn reference_plume(c : Ur.Sim.City, i : Int, j : Int, total : Int) : Int do
+    if j >= S.count() do total else
+      let distance = int_abs(i % S.width() - j % S.width()) + int_abs(i / S.width() - j / S.width())
+      let nearby = if distance <= 8 do (S.get(c.pollution, j) + (if S.get(c.land_pollution, j) > 0 && S.coastal(c, j) do S.get(c.land_pollution, j) / 3 else 0 end)) * (9 - distance) / 9 else 0 end
+      reference_plume(c, i, j + 1, total + nearby)
+    end
+  end
+  pfn plume_mismatch(c : Ur.Sim.City, i : Int) : Int do
+    if i >= S.count() do -1
+    else if S.pollution_at(c, i) != S.clamp(reference_plume(c, i, 0, 0), 0, 100) do i
+    else plume_mismatch(c, i + 1) end end
+  end
+  -- sparse pollution everywhere, edges and corners included
+  pfn scatter(a : NativeIntArr, i : Int, every : Int, amount : Int) : NativeIntArr do
+    if i >= S.count() do a else scatter(NativeArray.set_int(a, i, if i % every == 0 do amount + i % 4 else 0 end), i + 1, every, amount) end
+  end
+
+  -- the monthly spread with each flow written out on its own
+  pfn reference_flow(fish : NativeIntArr, cap : NativeIntArr, i : Int, j : Int) : NativeIntArr do
+    let ki = S.get(cap, i)
+    let kj = S.get(cap, j)
+    if !S.valid(j) || ki <= 0 || kj <= 0 do fish else
+      let fi = int_to_float(S.get(fish, i)) /. int_to_float(ki)
+      let fj = int_to_float(S.get(fish, j)) /. int_to_float(kj)
+      let small = int_to_float(if ki < kj do ki else kj end)
+      let moved = float_to_int(0.1 *. (fi -. fj) *. small)
+      let moved = if moved > 0 do S.clamp(moved, 0, S.clamp(kj - S.get(fish, j), 0, S.get(fish, i)))
+        else 0 - S.clamp(0 - moved, 0, S.clamp(ki - S.get(fish, i), 0, S.get(fish, j))) end
+      let before_i = S.get(fish, i)
+      let before_j = S.get(fish, j)
+      NativeArray.set_int(NativeArray.set_int(fish, i, before_i - moved), j, before_j + moved)
+    end
+  end
+  pfn reference_spread(fish : NativeIntArr, cap : NativeIntArr, i : Int) : NativeIntArr do
+    if i >= S.count() do fish else
+      reference_spread(reference_flow(reference_flow(fish, cap, i, S.neighbour(i, 1)), cap, i, S.neighbour(i, 3)), cap, i + 1)
+    end
+  end
+  pfn fill(a : NativeIntArr, i : Int, seed : Int, top : Int) : NativeIntArr do
+    if i >= S.count() do a else fill(NativeArray.set_int(a, i, if (i * 7 + seed) % 5 == 0 do 0 else (i * seed * 7919) % top end), i + 1, seed, top) end
+  end
+  pfn first_difference(a : NativeIntArr, b : NativeIntArr, i : Int) : Int do
+    if i >= S.count() do -1 else if NativeArray.get_int(a, i) != NativeArray.get_int(b, i) do i else first_difference(a, b, i + 1) end end
+  end
+
+  fn main(_cap : Cap(IO)) : Unit do
+    let base = S.unclaimed()
+    let c = { base with pollution: scatter(NativeArray.make_int(S.count(), 0), 0, 7, 3),
+      land_pollution: scatter(NativeArray.make_int(S.count(), 0), 3, 5, 9) }
+    Test.assert_eq_int(plume_mismatch(c, 0), -1, "the coastal plume matches the whole-map sum on every parcel")
+    let heavy = { base with pollution: scatter(NativeArray.make_int(S.count(), 0), 0, 2, 40) }
+    Test.assert_eq_int(plume_mismatch(heavy, 0), -1, "and still matches where heavy pollution clamps at 100")
+
+    let cap = fill(NativeArray.make_int(S.count(), 0), 0, 3, 1000000)
+    let fish = fill(NativeArray.make_int(S.count(), 0), 0, 11, 1000000)
+    let expected = reference_spread(fill(NativeArray.make_int(S.count(), 0), 0, 11, 1000000), cap, 0)
+    Test.assert_eq_int(first_difference(Ur.Fish.spread(fish, cap), expected, 0), -1, "the monthly spread matches flow by flow")
+    Authority.must(println("Fish speed checks passed"))
+  end
+end

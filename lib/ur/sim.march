@@ -4853,14 +4853,23 @@ mod Ur.Sim do
   fn drift_pollution(c : City, traffic : NativeIntArr) : City do
     if !valid(c.harbour) do c else { c with air_pollution: update_air(c, access(c), traffic) } end
   end
-  pfn coastal_plume(c : City, i : Int, j : Int, total : Int) : Int do
-    if j >= count() do total else
-      let distance = int_abs(i % width() - j % width()) + int_abs(i / width() - j / width())
-      let nearby = if distance <= 8 do (get(c.pollution, j) + (if get(c.land_pollution, j) > 0 && coastal(c, j) do get(c.land_pollution, j) / 3 else 0 end)) * (9 - distance) / 9 else 0 end
-      coastal_plume(c, i, j + 1, total + nearby)
+  -- what parcel [j], [distance] steps away, adds to a plume: its water pollution and a third of polluted coastal land, fading to nothing at 9 steps
+  pfn plume_share(c : City, j : Int, distance : Int) : Int do
+    (get(c.pollution, j) + (if get(c.land_pollution, j) > 0 && coastal(c, j) do get(c.land_pollution, j) / 3 else 0 end)) * (9 - distance) / 9
+  end
+  -- one row [dz] of the plume around column [x], row [z]: only parcels within 8 steps and on the map
+  pfn plume_row(c : City, x : Int, z : Int, dz : Int, dx : Int, total : Int) : Int do
+    if dx > 8 - int_abs(dz) do total else
+      let nx = x + dx
+      let nz = z + dz
+      let share = if nx >= 0 && nx < width() && nz >= 0 && nz < depth() do plume_share(c, nz * width() + nx, int_abs(dx) + int_abs(dz)) else 0 end
+      plume_row(c, x, z, dz, dx + 1, total + share)
     end
   end
-  fn pollution_at(c : City, i : Int) : Int do clamp(coastal_plume(c, i, 0, 0), 0, 100) end
+  pfn coastal_plume(c : City, x : Int, z : Int, dz : Int, total : Int) : Int do
+    if dz > 8 do total else coastal_plume(c, x, z, dz + 1, plume_row(c, x, z, dz, 0 - (8 - int_abs(dz)), total)) end
+  end
+  fn pollution_at(c : City, i : Int) : Int do clamp(coastal_plume(c, i % width(), i / width(), 0 - 8, 0), 0, 100) end
   fn crop_yield(c : City, i : Int) : Int do
     let profile = crop_profile(crop_at(c, i))
     let fertile_yield = profile.potential * clamp(70 + soil_fertility(c, i) / 2, 0, 100) / 100

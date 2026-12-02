@@ -127,7 +127,10 @@ mod Ur.Fish do
       -- moved > 0 goes from i to j, < 0 from j to i; never more than the giver holds or the taker has room for
       let moved = if moved > 0 do S.clamp(moved, 0, S.clamp(kj - S.get(fish, j), 0, S.get(fish, i)))
         else 0 - S.clamp(0 - moved, 0, S.clamp(ki - S.get(fish, i), 0, S.get(fish, j))) end
-      NativeArray.set_int(NativeArray.set_int(fish, i, S.get(fish, i) - moved), j, S.get(fish, j) + moved)
+      -- read both stocks before writing, so the array is written in place rather than copied for every pair
+      let at_i = S.get(fish, i)
+      let at_j = S.get(fish, j)
+      NativeArray.set_int(NativeArray.set_int(fish, i, at_i - moved), j, at_j + moved)
     end
   end
   pfn spread_go(fish : NativeIntArr, cap : NativeIntArr, i : Int) : NativeIntArr do
