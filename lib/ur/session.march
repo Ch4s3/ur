@@ -135,6 +135,23 @@ mod Ur.Session do
     { coast with waves: Cons(waves, coast.waves) }
   end
 
+  -- The same survey a share at a time, so the browser keeps its frame.
+  type WaveSurvey = WaveSurvey(CoastSurvey, Ur.Sea.SampleWork)
+  type WaveProgress = SurveyingWaves(WaveSurvey) | SurveyedWaves(CoastSurvey)
+  fn begin_wave_survey(coast : CoastSurvey, forecast : Ur.Sea.Forecast) : WaveSurvey do
+    WaveSurvey(coast, Ur.Sea.begin_sample_coast(coast.sea, forecast, coast.waves))
+  end
+  doc "Run about [budget] cells' worth of a wave survey (Ur.Sea.step_sample_coast): the survey so far, or the coast with the forecast's waves, as `survey_waves` gives them."
+  fn step_wave_survey(survey : WaveSurvey, budget : Int) : WaveProgress do
+    match survey do
+      WaveSurvey(coast, work) ->
+        match Ur.Sea.step_sample_coast(work, budget) do
+          SamplePending(next) -> SurveyingWaves(WaveSurvey(coast, next))
+          SampleDone(waves) -> SurveyedWaves({ coast with waves: Cons(waves, coast.waves) })
+        end
+    end
+  end
+
   -- Each phase only retains the inputs still needed. The browser can return
   -- to its collector between phases; native callers can run them directly.
   type SessionDayWork = PrepareCalendar(Ur.Clock.DayStart, Ur.Sim.City, NativeIntArr)
