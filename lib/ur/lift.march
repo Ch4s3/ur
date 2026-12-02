@@ -1,14 +1,37 @@
 mod Ur.Lift do
   alias Ur.Sim as S
 
-  type ShipWindow = { portal : Int, entry : Float, exit : Float, lead : Float }
+  -- A stretch of a route where a boat may have to wait: a drawbridge, or a navigation lock (lock, with portal its parcel).
+  -- rising is true when, travelling outward, the boat enters a lock from its low side.
+  type ShipWindow = { portal : Int, entry : Float, exit : Float, lead : Float, lock : Bool, rising : Bool }
   type Vessel = { source : Int, speed : Float, windows : List(ShipWindow), path : List(Int), calls : List((Int, Float)) }
+
+  -- A lock window runs from just outside the near gates to just outside the far ones, centred on the chamber.
+  pfn lock_window(c : Ur.Sim.City, a : Int, b : Int, offset : Float, length : Float, lot : Int,
+    out : List(ShipWindow)) : List(ShipWindow) do
+    let seen = match out do
+      Cons(last, _) -> last.lock && last.portal == lot
+      Nil -> false
+    end
+    if seen do out else
+      let w = S.width()
+      let dx = b % w - a % w
+      let dz = b / w - a / w
+      let along = (lot % w - a % w) * dx + (lot / w - a / w) * dz
+      let t = Math.max_float(0.0, Math.min_float(1.0, int_to_float(along) /. int_to_float(dx * dx + dz * dz)))
+      let centre = offset +. t *. length
+      let (low, _) = S.canal_lock_sides(c, lot)
+      let from = S.opposite(S.direction(a, b))
+      Cons({ portal: lot, entry: centre -. 0.8, exit: centre +. 0.8, lead: 1.25, lock: true, rising: from == low }, out)
+    end
+  end
 
   pfn windows_in_leg(c : Ur.Sim.City, a : Int, b : Int, offset : Float, length : Float,
     steps : Int, at : Int, out : List(ShipWindow)) : List(ShipWindow) do
     if at > steps do out else
       let lot = S.water_route_lot(a, b, at, steps)
-      let out = if S.movable_leaf(c, lot) do
+      let out = if S.get(c.canals, lot) == 2 do lock_window(c, a, b, offset, length, lot, out)
+      else if S.movable_leaf(c, lot) do
         let start = offset +. int_to_float(at - 1) /. int_to_float(steps) *. length
         let finish = offset +. int_to_float(at + 1) /. int_to_float(steps) *. length
         let source = S.grade_source(c, lot)
@@ -19,10 +42,10 @@ mod Ur.Lift do
         match out do
           Cons(last, rest) ->
             if last.portal == portal && last.exit >= entry do Cons({ last with exit: exit }, rest)
-            else Cons({ portal: portal, entry: entry, exit: exit, lead: 1.25 }, out) end
-          Nil -> [{ portal: portal, entry: entry, exit: exit, lead: 1.25 }]
+            else Cons({ portal: portal, entry: entry, exit: exit, lead: 1.25, lock: false, rising: false }, out) end
+          Nil -> [{ portal: portal, entry: entry, exit: exit, lead: 1.25, lock: false, rising: false }]
         end
-      else out end
+      else out end end
       windows_in_leg(c, a, b, offset, length, steps, at + 1, out)
     end
   end
@@ -122,8 +145,166 @@ mod Ur.Lift do
       List.fold_left(boat.windows, out, fn (out, w) ->
         let (entry, exit) = interval(w, motion.outbound)
         let margin = if motion.moored > 0.0 do 0.0 else w.lead end
-        if motion.progress >= entry -. margin && motion.progress < exit do Map.insert(out, w.portal, true, Map.int_cmp)
+        if !w.lock && motion.progress >= entry -. margin && motion.progress < exit do Map.insert(out, w.portal, true, Map.int_cmp)
         else out end))
+  end
+
+  -- The side of a lock (0 low, 1 high) a boat enters from in the direction it now travels.
+  pfn lock_side(w : ShipWindow, outward : Bool) : Int do if w.rising == outward do 0 else 1 end end
+
+  pfn near(a : Float, b : Float) : Bool do Math.abs(a -. b) < 0.000001 end
+
+  -- Which sides of each lock have a boat approaching (within the window's lead) and not yet through the near gates.
+  pfn lock_waiting(boats : List(Vessel), positions : Map(Int, Ur.Sim.VesselMotion)) : Map(Int, (Bool, Bool)) do
+    List.fold_left(boats, Map.empty(), fn (out, boat) ->
+      let motion = voyage(positions, boat.source)
+      List.fold_left(boat.windows, out, fn (out, w) ->
+        let (entry, _) = interval(w, motion.outbound)
+        let margin = if motion.moored > 0.0 do 0.0 else w.lead end
+        if !w.lock || motion.progress < entry -. margin || motion.progress > entry +. 0.000001 do out else
+          let (low, high) = match Map.get(out, w.portal, Map.int_cmp) do Some(sides) -> sides | None -> (false, false) end
+          let side = lock_side(w, motion.outbound)
+          Map.insert(out, w.portal, (low || side == 0, high || side == 1), Map.int_cmp)
+        end))
+  end
+
+  -- A boat past a lock's near gates and short of its far ones: the side it came from, where it is and the chamber centre.
+  type Chambered = { side : Int, at : Float, centre : Float }
+
+  pfn lock_boats(boats : List(Vessel), positions : Map(Int, Ur.Sim.VesselMotion)) : Map(Int, List(Chambered)) do
+    List.fold_left(boats, Map.empty(), fn (out, boat) ->
+      let motion = voyage(positions, boat.source)
+      List.fold_left(boat.windows, out, fn (out, w) ->
+        let (entry, exit) = interval(w, motion.outbound)
+        let p = motion.progress
+        if !w.lock || p <= entry +. 0.000001 || p >= exit do out else
+          let here = match Map.get(out, w.portal, Map.int_cmp) do Some(list) -> list | None -> Nil end
+          let boat_here = { side: lock_side(w, motion.outbound), at: p, centre: (entry +. exit) /. 2.0 }
+          Map.insert(out, w.portal, List.append(here, [boat_here]), Map.int_cmp)
+        end))
+  end
+
+  -- True when the lock's cycle belongs to boats from this side.
+  pfn served(state : Ur.Sim.LockState, side : Int) : Bool do state.stage >= 2 && state.serving == side end
+
+  -- A boat found in the chamber that the lock is not serving (left there when its route was rebuilt) is served out at once:
+  -- the lock closes behind it, turns the water and opens ahead of it. A served boat already resting at the centre before
+  -- anyone was seen entering has entered.
+  pfn adopt(state : Ur.Sim.LockState, chambered : List(Chambered)) : Ur.Sim.LockState do
+    let fresh = state.stage <= 1 || (state.stage == 2 && state.timer <= 0.0)
+    match List.filter(chambered, fn b -> !served(state, b.side)) do
+      Cons(stray, _) -> if fresh do { next_stage(state, 3) with serving: stray.side } else state end
+      Nil ->
+        let arrived = List.any(chambered, fn b -> b.side == state.serving && b.at >= b.centre -. 0.000001)
+        if state.stage == 2 && state.timer <= 0.0 && arrived do next_stage(state, 3) else state end
+    end
+  end
+
+  -- The lock waits for a served boat moving in to the centre, and in stage 6 for it to leave.
+  pfn moving(state : Ur.Sim.LockState, chambered : List(Chambered)) : Bool do
+    List.any(chambered, fn b -> served(state, b.side) && (state.stage == 6 || b.at < b.centre -. 0.000001))
+  end
+
+  -- The boat in each lock window: past the near gates and short of the far ones.
+  pfn lock_occupants(boats : List(Vessel), positions : Map(Int, Ur.Sim.VesselMotion)) : Map(Int, Int) do
+    List.fold_left(boats, Map.empty(), fn (out, boat) -> occupy(out, boat, voyage(positions, boat.source)))
+  end
+  pfn occupy(out : Map(Int, Int), boat : Vessel, motion : Ur.Sim.VesselMotion) : Map(Int, Int) do
+    List.fold_left(boat.windows, out, fn (out, w) ->
+      let (entry, exit) = interval(w, motion.outbound)
+      let here = motion.progress > entry +. 0.000001 && motion.progress < exit
+      let holder = Map.get(out, w.portal, Map.int_cmp)
+      if !w.lock do out
+      else if here do Map.insert(out, w.portal, boat.source, Map.int_cmp)
+      else if holder == Some(boat.source) do Map.remove(out, w.portal, Map.int_cmp)
+      else out end end end)
+  end
+
+  pfn gate(state : Ur.Sim.LockState, side : Int) : Float do if side == 0 do state.low_open else state.high_open end end
+  pfn set_gate(state : Ur.Sim.LockState, side : Int, amount : Float) : Ur.Sim.LockState do
+    if side == 0 do { state with low_open: amount } else { state with high_open: amount } end
+  end
+  pfn side_water(side : Int) : Float do if side == 0 do 0.0 else 1.0 end end
+  pfn toward(value : Float, target : Float, rate : Float) : Float do
+    if value < target do Math.min_float(target, value +. rate) else Math.max_float(target, value -. rate) end
+  end
+  pfn waits(waiting : (Bool, Bool), side : Int) : Bool do
+    let (low, high) = waiting
+    if side == 0 do low else high end
+  end
+  -- The side whose gates stand fully open onto matching water, or -1.
+  pfn open_side(state : Ur.Sim.LockState) : Int do
+    if state.low_open >= 1.0 && state.water <= 0.0 do 0
+    else if state.high_open >= 1.0 && state.water >= 1.0 do 1 else -1 end end
+  end
+  pfn next_stage(state : Ur.Sim.LockState, stage : Int) : Ur.Sim.LockState do { state with stage: stage, timer: 0.0 } end
+
+  doc "Advances one lock: gates swing in 1.5 s and the chamber fills or drains in 3 s for each 8-voxel step. A boat waiting where the gates already stand open enters at once; when the chamber must turn for both sides, it serves the side not served last."
+  fn lock_step(c : Ur.Sim.City, lot : Int, state : Ur.Sim.LockState, waiting : (Bool, Bool), inside : Bool, dt : Float) : Ur.Sim.LockState do
+    let swing = dt /. 1.5
+    let span = Math.max_int(8, S.canal_lock_upper(c, lot) - S.canal_lock_lower(c, lot))
+    let fill = dt /. (3.0 *. int_to_float(span) /. 8.0)
+    let near_side = state.serving
+    let far_side = 1 - state.serving
+    let timed = { state with timer: state.timer +. dt }
+    match state.stage do
+      0 ->
+        let (low, high) = waiting
+        let ready = open_side(state)
+        let choice = if inside do -1
+          else if ready >= 0 && waits(waiting, ready) do ready
+          else if low && high do (if state.last == 0 do 1 else 0 end)
+          else if low do 0 else if high do 1 else -1 end end end end end
+        if choice < 0 do state else lock_step(c, lot, { next_stage(state, 1) with serving: choice }, waiting, inside, dt) end
+      1 ->
+        if gate(state, far_side) > 0.0 do set_gate(timed, far_side, Math.max_float(0.0, gate(state, far_side) -. swing))
+        else if state.water != side_water(near_side) do { timed with water: toward(state.water, side_water(near_side), fill) }
+        else if gate(state, near_side) < 1.0 do
+          let opened = Math.min_float(1.0, gate(state, near_side) +. swing)
+          set_gate(if opened >= 1.0 do next_stage(state, 2) else timed end, near_side, opened)
+        else next_stage(state, 2) end end end
+      -- The served boat may still be on its way: wait while it is, and give up without counting a turn if it stops coming.
+      2 ->
+        if inside do timed
+        else if state.timer > 0.0 do next_stage(state, 3)
+        else if waits(waiting, near_side) do state
+        else { next_stage(state, 0) with serving: -1 } end end end
+      3 ->
+        let closed = Math.max_float(0.0, gate(state, near_side) -. swing)
+        set_gate(if closed <= 0.0 && !inside do next_stage(state, 4) else timed end, near_side, closed)
+      4 ->
+        let water = toward(state.water, side_water(far_side), fill)
+        let moved = if water == side_water(far_side) do next_stage(state, 5) else timed end
+        { moved with water: water }
+      5 ->
+        let opened = Math.min_float(1.0, gate(state, far_side) +. swing)
+        set_gate(if opened >= 1.0 do next_stage(state, 6) else timed end, far_side, opened)
+      _ ->
+        if inside do timed else
+          let idle = next_stage(state, 0)
+          { idle with last: near_side, serving: -1 }
+        end
+    end
+  end
+
+  -- How far a boat may go through one lock window: up to the near gates until the lock serves its side with them open and the
+  -- chamber is free, then to the chamber centre, where it rests until the far gates open. A boat in the chamber that the
+  -- lock is not serving stays where it is until the lock takes it up.
+  pfn lock_limit(c : Ur.Sim.City, boat : Vessel, w : ShipWindow, motion : Ur.Sim.VesselMotion, occupants : Map(Int, Int), limit : Float) : Float do
+    let (entry, exit) = interval(w, motion.outbound)
+    let centre = (entry +. exit) /. 2.0
+    let p = motion.progress
+    let state = S.lock_state(c, w.portal)
+    let side = lock_side(w, motion.outbound)
+    if p >= exit || limit <= entry do limit
+    else if p <= entry +. 0.000001 do
+      let free = match Map.get(occupants, w.portal, Map.int_cmp) do Some(holder) -> holder == boat.source | None -> true end
+      if state.stage == 2 && state.serving == side && gate(state, side) >= 1.0 && free do Math.min_float(limit, centre)
+      else Math.min_float(limit, Math.max_float(entry, p)) end
+    else if !served(state, side) do Math.min_float(limit, p)
+    else if p < centre -. 0.000001 do Math.min_float(limit, centre)
+    else if state.stage == 6 do limit
+    else Math.min_float(limit, p) end end end end end
   end
 
   pfn lift_advance(previous : Option(Float), requested : Bool, occupied : Bool, dt : Float) : Option(Float) do
@@ -136,14 +317,15 @@ mod Ur.Lift do
     else None end end
   end
 
-  pfn ship_advance(c : Ur.Sim.City, boat : Vessel, motion : Ur.Sim.VesselMotion, dt : Float) : Ur.Sim.VesselMotion do
+  pfn ship_advance(c : Ur.Sim.City, boat : Vessel, motion : Ur.Sim.VesselMotion, occupants : Map(Int, Int), dt : Float) : Ur.Sim.VesselMotion do
     if motion.moored > 0.0 do { motion with moored: Math.max_float(0.0, motion.moored -. dt) } else
       let proposed = Math.min_float(1.0, motion.progress +. boat.speed *. dt)
       let allowed = List.fold_left(boat.windows, proposed, fn (limit, w) ->
         let (entry, exit) = interval(w, motion.outbound)
-        if motion.progress < exit && limit > entry && S.lift_amount(c, w.portal) < 1.0 do
+        if w.lock do lock_limit(c, boat, w, motion, occupants, limit)
+        else if motion.progress < exit && limit > entry && S.lift_amount(c, w.portal) < 1.0 do
           Math.min_float(limit, Math.max_float(entry, motion.progress))
-        else limit end)
+        else limit end end)
       let berth = List.fold_left(boat.calls, 1.0, fn (next, call) ->
         let (_, at) = call
         let at = if motion.outbound do at else 1.0 -. at end
@@ -171,6 +353,23 @@ mod Ur.Lift do
     end
   end
 
+  -- Every lock on a boat's route or already in motion advances; a state for a lot that is no longer a lock is dropped.
+  pfn lock_states(c : Ur.Sim.City, boats : List(Vessel), positions : Map(Int, Ur.Sim.VesselMotion), dt : Float) : Map(Int, Ur.Sim.LockState) do
+    let waiting = lock_waiting(boats, positions)
+    let chambers = lock_boats(boats, positions)
+    let routed = List.fold_left(boats, c.lock_states, fn (out, boat) ->
+      List.fold_left(boat.windows, out, fn (out, w) ->
+        if w.lock && Option.is_none(Map.get(out, w.portal, Map.int_cmp)) do Map.insert(out, w.portal, S.lock_state(c, w.portal), Map.int_cmp)
+        else out end))
+    Map.fold(routed, Map.empty(), fn (out, lot, state) ->
+      if S.get(c.canals, lot) != 2 do out else
+        let sides = match Map.get(waiting, lot, Map.int_cmp) do Some(sides) -> sides | None -> (false, false) end
+        let chambered = match Map.get(chambers, lot, Map.int_cmp) do Some(list) -> list | None -> Nil end
+        let ready = adopt(state, chambered)
+        Map.insert(out, lot, lock_step(c, lot, ready, sides, moving(ready, chambered), dt), Map.int_cmp)
+      end)
+  end
+
   fn step(c : Ur.Sim.City, boats : List(Vessel), occupied : Map(Int, Bool), dt : Float) : Ur.Sim.City do
     let requested = requests(boats, c.lift_vessels)
     let gates = Map.fold(requested, c.lift_decks, fn (gates, portal, _) ->
@@ -186,13 +385,15 @@ mod Ur.Lift do
         end
       end)
     let live = { c with lift_decks: decks }
-    let positions = List.fold_left(boats, Map.empty(), fn (out, boat) ->
-      let motion = ship_advance(live, boat, voyage(c.lift_vessels, boat.source), dt)
-      Map.insert(out, boat.source, bus_leg(boat.calls, motion), Map.int_cmp))
+    -- Boats move one at a time so only one can pass a lock's near gates in a turn.
+    let (positions, _) = List.fold_left(boats, (Map.empty(), lock_occupants(boats, c.lift_vessels)), fn (acc, boat) ->
+      let (out, occupants) = acc
+      let motion = bus_leg(boat.calls, ship_advance(live, boat, voyage(c.lift_vessels, boat.source), occupants, dt))
+      (Map.insert(out, boat.source, motion, Map.int_cmp), occupy(occupants, boat, motion)))
     let decks = Map.fold(requests(boats, positions), decks, fn (decks, portal, _) ->
       if Option.is_some(Map.get(decks, portal, Map.int_cmp)) do decks
       else Map.insert(decks, portal, 0.0, Map.int_cmp) end)
-    { live with lift_decks: decks, lift_vessels: positions }
+    { live with lift_decks: decks, lift_vessels: positions, lock_states: lock_states(c, boats, positions, dt) }
   end
   -- The other road agents already keep a route cursor. Time-driven service
   -- vehicles need one too so they can wait at a lift portal.

@@ -862,4 +862,33 @@ mod Ur.Scenario do
     S.act(c, S.index(21, 14), 39)
   end
 
+  -- The canal lock demo (UR_DEMO=30), on the small east island of the starting map: along row 13 a canal at level 16
+  -- cuts through a ridge (x 25..27, the ridge parcel 16 voxels below its natural level), a lock on the next parcel
+  -- (x 28) steps it down to a canal at level 8 (x 29..31), and a water taxi runs from x 25 to x 31 through the lock.
+  fn canal_lock_demo_lock() : Int do S.index(28, 13) end
+  fn canal_lock_demo_ridge() : Int do S.index(26, 13) end
+  fn canal_lock_demo_taxi() : (Int, Int) do (S.index(25, 13), S.index(31, 13)) end
+  fn canal_lock_demo_x() : Float do 28.0 *. 8.0 +. 4.0 end
+  fn canal_lock_demo_z() : Float do 13.0 *. 8.0 +. 4.0 end
+  pfn ridge_profile(row : Int) : List(Int) do
+    match int_abs(row - 13) do
+      0 -> [20, 34, 20, 12, 12, 12, 12]
+      1 -> [20, 30, 20, 12, 12, 12, 12]
+      _ -> [14, 20, 14, 11, 11, 11, 11]
+    end
+  end
+  fn canal_lock_demo() : Ur.Sim.City do
+    let base = S.new()
+    let heights = List.fold_left(List.range(11, 16), base.heights, fn (hs, row) ->
+      List.fold_left(List.enumerate(ridge_profile(row)), hs, fn (hs, step) ->
+        let (k, h) = step
+        NativeArray.set_int(hs, S.index(25 + k, row), h)))
+    let c = { base with heights: heights, cash: base.cash + 100000 }
+    let upper = (Ur.Build.preview(c, 127, S.index(25, 13), S.index(27, 13))).city
+    let locked = S.act(upper, canal_lock_demo_lock(), 128)
+    let lower = (Ur.Build.preview(locked, 127, S.index(29, 13), S.index(31, 13))).city
+    let (a, b) = canal_lock_demo_taxi()
+    S.act(S.act(lower, a, 130), b, 130)
+  end
+
 end

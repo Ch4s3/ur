@@ -31,8 +31,11 @@ mod Ur.Sim do
   type Households = { addresses : Map(Int, List(Int)), next : Int }
   type PublicWork = { lot : Int, tool : Int, remaining : Int, god : Int }
   type VesselMotion = { progress : Float, outbound : Bool, moored : Float, call_from : Int, call_to : Int, call_progress : Float }
+  -- A navigation lock's moving parts. water runs from 0 (lower level) to 1 (upper); stage is 0 idle, 1 opening near gates,
+  -- 2 boat entering, 3 closing, 4 filling or draining, 5 opening far gates, 6 boat leaving; serving and last are 0 low, 1 high, -1 none.
+  type LockState = { low_open : Float, high_open : Float, water : Float, stage : Int, serving : Int, last : Int, timer : Float }
   type City = {
-    lift_decks : Map(Int, Float), lift_vessels : Map(Int, VesselMotion),
+    lift_decks : Map(Int, Float), lift_vessels : Map(Int, VesselMotion), lock_states : Map(Int, LockState),
     public_works : List(PublicWork),
     households : Households, utility_service : NativeIntArr, milestones : NativeIntArr, facility_staff : NativeIntArr, facility_expansion : NativeIntArr, staffing_targets : NativeIntArr,
     shelter_demand : Option(ShelterDemand),
@@ -75,7 +78,7 @@ mod Ur.Sim do
     ground_rule : Int, quiet_rule : Int, ground_areas : NativeIntArr, quiet_areas : NativeIntArr, storefronts : NativeIntArr, footfall : NativeIntArr,
     fire_recovery : NativeIntArr,
     crime_history : List(CrimeMonth), livability_history : List(NativeIntArr),
-    road_shapes : NativeIntArr, canals : NativeIntArr, canal_footbridges : NativeIntArr, canal_docks : NativeIntArr, water_bus : NativeIntArr, water_bus_selection : Int,
+    road_shapes : NativeIntArr, canals : NativeIntArr, canal_levels : NativeIntArr, canal_footbridges : NativeIntArr, canal_docks : NativeIntArr, water_bus : NativeIntArr, water_bus_selection : Int,
     grades : NativeIntArr, grade_cover : NativeIntArr, parks : NativeIntArr, park_tiers : NativeIntArr, streetscape : NativeIntArr, sidewalk_items : NativeIntArr,
     campus : NativeIntArr, education : NativeIntArr, specializations : NativeIntArr, business_sector : NativeIntArr,
     empty_homes : NativeIntArr, home_arrivals : NativeIntArr, neighborhood_rents : NativeIntArr,
@@ -721,7 +724,7 @@ mod Ur.Sim do
   end
   pfn unclaimed_with_heights(heights : NativeIntArr) : City do
     let zero = NativeArray.make_int(count(), 0)
-    { lift_decks: Map.empty(), lift_vessels: Map.empty(), public_works: Nil, households: new_households(), economy: new_economy(), utility_service: zero, milestones: NativeArray.make_int(64, 0), facility_staff: NativeArray.make_int(count(), 0), facility_expansion: NativeArray.make_int(count(), 0), staffing_targets: NativeArray.make_int(count(), 0), shelter_demand: None, census: D.empty(), population_history: Nil, immigration: 1, council: NativeArray.make_int(count(), 0), religion: new_religion(), climate_seed: 0, rain_uniform: false, watch: 1, rain_now: NativeArray.make_int(count(), 0), storms: Nil, air: Ur.Air.empty(), world_seed: -1, volcanic: false, basalt: Map.empty(), volcano_ms: 0, volcanic_shade: Map.empty(), subsea_vent: -1, subsea_depths: Map.empty(), setup: default_setup(), founders: 0, storm_drains: zero, seawalls: zero, quays: zero, seabed: NativeArray.make_int(count(), 0), sea_heights: NativeArray.make_int(count(), 0), ferry_works: NativeArray.make_int(count(), 0), mangrove_harm: NativeArray.make_int(count(), 0), sea_counted: 2, sea_features: 1, sand_changes: NativeArray.make_int(0, 0), sea_run: 0, sand_peak: 0, sand_sector: 0, sand_day: 0, sand_marks: NativeArray.make_int(count(), 0), fishing_policy: zero, private_docks: zero, sea_shoals: NativeArray.make_int(count(), 63), sea_reefs: NativeArray.make_int(count(), 0), fish: NativeArray.make_int(count(), 0), fish_capacity: NativeArray.make_int(count(), 0), fish_last: NativeArray.make_int(count(), 0), fish_alerts: NativeArray.make_int(count(), 0), pump_orders: zero, surface_water: zero, flood_damage: zero, flood_active: false, rain_tanks: zero, subway_water: zero, road_shapes: zero, canals: zero, canal_footbridges: zero, canal_docks: zero, water_bus: zero, water_bus_selection: -1, soil_moisture: 70, pumping_cost: 0, battery: 0, hour: 9, grades: NativeArray.make_int(count(), 0), grade_cover: NativeArray.make_int(count(), 0), parks: NativeArray.make_int(count(), 0), park_tiers: NativeArray.make_int(count(), 0), streetscape: NativeArray.make_int(count(), 0), sidewalk_items: NativeArray.make_int(count(), 0), campus: NativeArray.make_int(count(), 0), education: new_education(), specializations: new_specializations(), business_sector: NativeArray.make_int(count(), 0), empty_homes: NativeArray.make_int(count(), 0), home_arrivals: NativeArray.make_int(count(), 0), housing_search: zero, newcomer_grace: zero, neighborhood_rents: NativeArray.make_int(80, 0), market_history: Nil, rent_pressure: neutral_rent_pressure(), business_age: NativeArray.make_int(count(), 0), property_status: NativeArray.make_int(count(), 0), property_arrears: NativeArray.make_int(count(), 0), property_sales: 0, finance_history: Nil, crime_history: Nil, fire_recovery: NativeArray.make_int(count(), 0), calendar_day: 0, clock_ms: 675, street_day: 0, car_free_days: NativeArray.make_int(count(), 0), ground_rule: 2, quiet_rule: 1, ground_areas: NativeArray.make_int(count(), 0), quiet_areas: NativeArray.make_int(count(), 0), storefronts: NativeArray.make_int(count(), 0), footfall: NativeArray.make_int(count(), 0), livability_history: Nil, construction_spend: 0, expansion: new_expansion(), island_spend: NativeArray.make_int(3, 0), island_exports: 0, island_crops: 0, island_catch: 0, production_freight: Production.empty(), freight: None, shop_stock: zero, shop_sales: zero, shop_delivered: zero, shop_imports: 0, shipments: Nil, harbour: -1, harbour_basin: -1, founding_map: true, heights: heights, roads: zero, tolls: zero, public_parking: zero,
+    { lift_decks: Map.empty(), lift_vessels: Map.empty(), lock_states: Map.empty(), public_works: Nil, households: new_households(), economy: new_economy(), utility_service: zero, milestones: NativeArray.make_int(64, 0), facility_staff: NativeArray.make_int(count(), 0), facility_expansion: NativeArray.make_int(count(), 0), staffing_targets: NativeArray.make_int(count(), 0), shelter_demand: None, census: D.empty(), population_history: Nil, immigration: 1, council: NativeArray.make_int(count(), 0), religion: new_religion(), climate_seed: 0, rain_uniform: false, watch: 1, rain_now: NativeArray.make_int(count(), 0), storms: Nil, air: Ur.Air.empty(), world_seed: -1, volcanic: false, basalt: Map.empty(), volcano_ms: 0, volcanic_shade: Map.empty(), subsea_vent: -1, subsea_depths: Map.empty(), setup: default_setup(), founders: 0, storm_drains: zero, seawalls: zero, quays: zero, seabed: NativeArray.make_int(count(), 0), sea_heights: NativeArray.make_int(count(), 0), ferry_works: NativeArray.make_int(count(), 0), mangrove_harm: NativeArray.make_int(count(), 0), sea_counted: 2, sea_features: 1, sand_changes: NativeArray.make_int(0, 0), sea_run: 0, sand_peak: 0, sand_sector: 0, sand_day: 0, sand_marks: NativeArray.make_int(count(), 0), fishing_policy: zero, private_docks: zero, sea_shoals: NativeArray.make_int(count(), 63), sea_reefs: NativeArray.make_int(count(), 0), fish: NativeArray.make_int(count(), 0), fish_capacity: NativeArray.make_int(count(), 0), fish_last: NativeArray.make_int(count(), 0), fish_alerts: NativeArray.make_int(count(), 0), pump_orders: zero, surface_water: zero, flood_damage: zero, flood_active: false, rain_tanks: zero, subway_water: zero, road_shapes: zero, canals: zero, canal_levels: zero, canal_footbridges: zero, canal_docks: zero, water_bus: zero, water_bus_selection: -1, soil_moisture: 70, pumping_cost: 0, battery: 0, hour: 9, grades: NativeArray.make_int(count(), 0), grade_cover: NativeArray.make_int(count(), 0), parks: NativeArray.make_int(count(), 0), park_tiers: NativeArray.make_int(count(), 0), streetscape: NativeArray.make_int(count(), 0), sidewalk_items: NativeArray.make_int(count(), 0), campus: NativeArray.make_int(count(), 0), education: new_education(), specializations: new_specializations(), business_sector: NativeArray.make_int(count(), 0), empty_homes: NativeArray.make_int(count(), 0), home_arrivals: NativeArray.make_int(count(), 0), housing_search: zero, newcomer_grace: zero, neighborhood_rents: NativeArray.make_int(80, 0), market_history: Nil, rent_pressure: neutral_rent_pressure(), business_age: NativeArray.make_int(count(), 0), property_status: NativeArray.make_int(count(), 0), property_arrears: NativeArray.make_int(count(), 0), property_sales: 0, finance_history: Nil, crime_history: Nil, fire_recovery: NativeArray.make_int(count(), 0), calendar_day: 0, clock_ms: 675, street_day: 0, car_free_days: NativeArray.make_int(count(), 0), ground_rule: 2, quiet_rule: 1, ground_areas: NativeArray.make_int(count(), 0), quiet_areas: NativeArray.make_int(count(), 0), storefronts: NativeArray.make_int(count(), 0), footfall: NativeArray.make_int(count(), 0), livability_history: Nil, construction_spend: 0, expansion: new_expansion(), island_spend: NativeArray.make_int(3, 0), island_exports: 0, island_crops: 0, island_catch: 0, production_freight: Production.empty(), freight: None, shop_stock: zero, shop_sales: zero, shop_delivered: zero, shop_imports: 0, shipments: Nil, harbour: -1, harbour_basin: -1, founding_map: true, heights: heights, roads: zero, tolls: zero, public_parking: zero,
       transit: zero, stops: zero, ferries: zero, ferry_start: -1, service: NativeArray.make_int(count(), 1), bus_headways: NativeArray.make_int(count(), 0), bus_fare: 1,
       zones: zero, density: NativeArray.make_int(count(), 3), nuisance: NativeArray.make_int(count(), 3),
       buildings: zero, housing_losses: zero, business_losses: zero, construction: zero, plants: zero, paused_facilities: zero, pipes: zero, grid: zero, pollution: zero, land_pollution: zero, air_pollution: zero,
@@ -756,7 +759,7 @@ mod Ur.Sim do
     end
   end
   pfn install_harbour_basin(c : City, basin : Int) : City do
-    { c with harbour_basin: basin, canals: NativeArray.set_int(c.canals, basin, 1) }
+    { c with harbour_basin: basin, canals: NativeArray.set_int(c.canals, basin, 1), canal_levels: NativeArray.set_int(c.canal_levels, basin, 0) }
   end
   fn can_land(c : City, i : Int) : Bool do
     c.harbour < 0 && valid(i) && get(c.heights, i) <= 18 && coastal(c, i) &&
@@ -788,7 +791,7 @@ mod Ur.Sim do
   end
   fn new() : City do
     let zero = NativeArray.make_int(count(), 0)
-    seed({ lift_decks: Map.empty(), lift_vessels: Map.empty(), public_works: Nil, households: new_households(), economy: new_economy(), utility_service: zero, milestones: NativeArray.make_int(64, 0), facility_staff: NativeArray.make_int(count(), 0), facility_expansion: NativeArray.make_int(count(), 0), staffing_targets: NativeArray.make_int(count(), 0), shelter_demand: None, census: D.empty(), population_history: Nil, immigration: 1, council: NativeArray.make_int(count(), 0), religion: new_religion(), climate_seed: 0, rain_uniform: false, watch: 0, rain_now: NativeArray.make_int(count(), 0), storms: Nil, air: Ur.Air.empty(), world_seed: -1, volcanic: false, basalt: Map.empty(), volcano_ms: 0, volcanic_shade: Map.empty(), subsea_vent: -1, subsea_depths: Map.empty(), setup: default_setup(), founders: 0, storm_drains: zero, seawalls: zero, quays: zero, seabed: NativeArray.make_int(count(), 0), sea_heights: NativeArray.make_int(count(), 0), ferry_works: NativeArray.make_int(count(), 0), mangrove_harm: NativeArray.make_int(count(), 0), sea_counted: 2, sea_features: 1, sand_changes: NativeArray.make_int(0, 0), sea_run: 0, sand_peak: 0, sand_sector: 0, sand_day: 0, sand_marks: NativeArray.make_int(count(), 0), fishing_policy: zero, private_docks: zero, sea_shoals: NativeArray.make_int(count(), 63), sea_reefs: NativeArray.make_int(count(), 0), fish: NativeArray.make_int(count(), 0), fish_capacity: NativeArray.make_int(count(), 0), fish_last: NativeArray.make_int(count(), 0), fish_alerts: NativeArray.make_int(count(), 0), pump_orders: zero, surface_water: zero, flood_damage: zero, flood_active: false, rain_tanks: zero, subway_water: zero, road_shapes: zero, canals: zero, canal_footbridges: zero, canal_docks: zero, water_bus: zero, water_bus_selection: -1, soil_moisture: 70, pumping_cost: 0, battery: 0, hour: 9, grades: NativeArray.make_int(count(), 0), grade_cover: NativeArray.make_int(count(), 0), parks: NativeArray.make_int(count(), 0), park_tiers: NativeArray.make_int(count(), 0), streetscape: NativeArray.make_int(count(), 0), sidewalk_items: NativeArray.make_int(count(), 0), campus: NativeArray.make_int(count(), 0), education: new_education(), specializations: new_specializations(), business_sector: NativeArray.make_int(count(), 0), empty_homes: NativeArray.make_int(count(), 0), home_arrivals: NativeArray.make_int(count(), 0), housing_search: zero, newcomer_grace: zero, neighborhood_rents: NativeArray.make_int(80, 0), market_history: Nil, rent_pressure: neutral_rent_pressure(), business_age: NativeArray.make_int(count(), 0), property_status: NativeArray.make_int(count(), 0), property_arrears: NativeArray.make_int(count(), 0), property_sales: 0, finance_history: Nil, crime_history: Nil, fire_recovery: NativeArray.make_int(count(), 0), calendar_day: 0, clock_ms: 0, street_day: 0, car_free_days: NativeArray.make_int(count(), 0), ground_rule: 2, quiet_rule: 1, ground_areas: NativeArray.make_int(count(), 0), quiet_areas: NativeArray.make_int(count(), 0), storefronts: NativeArray.make_int(count(), 0), footfall: NativeArray.make_int(count(), 0), livability_history: Nil, construction_spend: 0, expansion: new_expansion(), island_spend: NativeArray.make_int(3, 0), island_exports: 0, island_crops: 0, island_catch: 0, production_freight: Production.empty(), freight: None, shop_stock: NativeArray.make_int(count(), 0), shop_sales: NativeArray.set_int(NativeArray.make_int(count(), 0), index(8, 20), 8), shop_delivered: NativeArray.make_int(count(), 0), shop_imports: 0, shipments: Nil, harbour: index(9, 21), harbour_basin: -1, founding_map: false, heights: terrain_fill(NativeArray.make_int(count(), 0), 0), roads: NativeArray.make_int(count(), 0), tolls: NativeArray.make_int(count(), 0), public_parking: NativeArray.make_int(count(), 0), transit: NativeArray.make_int(count(), 0), stops: NativeArray.make_int(count(), 0), ferries: NativeArray.make_int(count(), 0), ferry_start: -1, service: NativeArray.make_int(count(), 1), bus_headways: NativeArray.make_int(count(), 0), bus_fare: 1,
+    seed({ lift_decks: Map.empty(), lift_vessels: Map.empty(), lock_states: Map.empty(), public_works: Nil, households: new_households(), economy: new_economy(), utility_service: zero, milestones: NativeArray.make_int(64, 0), facility_staff: NativeArray.make_int(count(), 0), facility_expansion: NativeArray.make_int(count(), 0), staffing_targets: NativeArray.make_int(count(), 0), shelter_demand: None, census: D.empty(), population_history: Nil, immigration: 1, council: NativeArray.make_int(count(), 0), religion: new_religion(), climate_seed: 0, rain_uniform: false, watch: 0, rain_now: NativeArray.make_int(count(), 0), storms: Nil, air: Ur.Air.empty(), world_seed: -1, volcanic: false, basalt: Map.empty(), volcano_ms: 0, volcanic_shade: Map.empty(), subsea_vent: -1, subsea_depths: Map.empty(), setup: default_setup(), founders: 0, storm_drains: zero, seawalls: zero, quays: zero, seabed: NativeArray.make_int(count(), 0), sea_heights: NativeArray.make_int(count(), 0), ferry_works: NativeArray.make_int(count(), 0), mangrove_harm: NativeArray.make_int(count(), 0), sea_counted: 2, sea_features: 1, sand_changes: NativeArray.make_int(0, 0), sea_run: 0, sand_peak: 0, sand_sector: 0, sand_day: 0, sand_marks: NativeArray.make_int(count(), 0), fishing_policy: zero, private_docks: zero, sea_shoals: NativeArray.make_int(count(), 63), sea_reefs: NativeArray.make_int(count(), 0), fish: NativeArray.make_int(count(), 0), fish_capacity: NativeArray.make_int(count(), 0), fish_last: NativeArray.make_int(count(), 0), fish_alerts: NativeArray.make_int(count(), 0), pump_orders: zero, surface_water: zero, flood_damage: zero, flood_active: false, rain_tanks: zero, subway_water: zero, road_shapes: zero, canals: zero, canal_levels: zero, canal_footbridges: zero, canal_docks: zero, water_bus: zero, water_bus_selection: -1, soil_moisture: 70, pumping_cost: 0, battery: 0, hour: 9, grades: NativeArray.make_int(count(), 0), grade_cover: NativeArray.make_int(count(), 0), parks: NativeArray.make_int(count(), 0), park_tiers: NativeArray.make_int(count(), 0), streetscape: NativeArray.make_int(count(), 0), sidewalk_items: NativeArray.make_int(count(), 0), campus: NativeArray.make_int(count(), 0), education: new_education(), specializations: new_specializations(), business_sector: NativeArray.make_int(count(), 0), empty_homes: NativeArray.make_int(count(), 0), home_arrivals: NativeArray.make_int(count(), 0), housing_search: zero, newcomer_grace: zero, neighborhood_rents: NativeArray.make_int(80, 0), market_history: Nil, rent_pressure: neutral_rent_pressure(), business_age: NativeArray.make_int(count(), 0), property_status: NativeArray.make_int(count(), 0), property_arrears: NativeArray.make_int(count(), 0), property_sales: 0, finance_history: Nil, crime_history: Nil, fire_recovery: NativeArray.make_int(count(), 0), calendar_day: 0, clock_ms: 0, street_day: 0, car_free_days: NativeArray.make_int(count(), 0), ground_rule: 2, quiet_rule: 1, ground_areas: NativeArray.make_int(count(), 0), quiet_areas: NativeArray.make_int(count(), 0), storefronts: NativeArray.make_int(count(), 0), footfall: NativeArray.make_int(count(), 0), livability_history: Nil, construction_spend: 0, expansion: new_expansion(), island_spend: NativeArray.make_int(3, 0), island_exports: 0, island_crops: 0, island_catch: 0, production_freight: Production.empty(), freight: None, shop_stock: NativeArray.make_int(count(), 0), shop_sales: NativeArray.set_int(NativeArray.make_int(count(), 0), index(8, 20), 8), shop_delivered: NativeArray.make_int(count(), 0), shop_imports: 0, shipments: Nil, harbour: index(9, 21), harbour_basin: -1, founding_map: false, heights: terrain_fill(NativeArray.make_int(count(), 0), 0), roads: NativeArray.make_int(count(), 0), tolls: NativeArray.make_int(count(), 0), public_parking: NativeArray.make_int(count(), 0), transit: NativeArray.make_int(count(), 0), stops: NativeArray.make_int(count(), 0), ferries: NativeArray.make_int(count(), 0), ferry_start: -1, service: NativeArray.make_int(count(), 1), bus_headways: NativeArray.make_int(count(), 0), bus_fare: 1,
       zones: NativeArray.make_int(count(), 0), density: NativeArray.make_int(count(), 3), nuisance: NativeArray.make_int(count(), 3), buildings: NativeArray.make_int(count(), 0), housing_losses: NativeArray.make_int(count(), 0), business_losses: NativeArray.make_int(count(), 0), construction: NativeArray.make_int(count(), 0),
       plants: NativeArray.set_int(NativeArray.set_int(NativeArray.make_int(count(), 0), index(8, 21), 1), index(9, 22), 3),
       paused_facilities: NativeArray.make_int(count(), 0), pipes: NativeArray.set_int(NativeArray.make_int(count(), 0), index(9, 21), 1), grid: NativeArray.make_int(count(), 0), pollution: NativeArray.make_int(count(), 0), land_pollution: NativeArray.make_int(count(), 0), air_pollution: NativeArray.make_int(count(), 0), trash: 0, waste_live: false, waste_bins: NativeArray.make_int(count(), 0), waste_stock: NativeArray.make_int(count(), 0), waste_sites: NativeArray.make_int(count(), 0), waste_last: NativeArray.make_int(count(), 0), waste_log: NativeArray.make_int(count(), 0), waste_runs: Nil,
@@ -1346,10 +1349,137 @@ mod Ur.Sim do
   pfn canal_lock_port(c : City, lot : Int, side : Int) : Bool do
     canal_harbour_edge(c, lot, side) && canal_water(c, neighbour(lot, opposite(side)))
   end
-  fn canal_level(c : City, lot : Int) : Int do
-    let sea_lock = get(c.canals, lot) == 2 &&
-      List.any([0, 1, 2, 3], fn side -> canal_lock_outlet(c, lot, side) || canal_lock_port(c, lot, side))
-    if lot == c.harbour_basin || sea_lock do 0 else clamp(get(c.heights, lot) - 2, 0, 96) / 8 * 8 end
+  doc "A canal parcel's natural water level: the harbour basin is 0, else the ground eight-voxel step two voxels below the bank."
+  fn natural_canal_level(c : City, lot : Int) : Int do
+    if lot == c.harbour_basin do 0 else clamp(get(c.heights, lot) - 2, 0, 96) / 8 * 8 end
+  end
+  doc "A canal parcel's stored water level."
+  fn canal_level(c : City, lot : Int) : Int do get(c.canal_levels, lot) end
+  -- The level a lock parcel holds: the lower of its approaches, where a sea or harbour approach is 0 and a canal approach is its stored level, or its natural level when a legacy save kept none.
+  pfn lock_approach_level(c : City, lot : Int, stored : Bool) : Int do
+    let levels = List.filter_map([0, 1, 2, 3], fn side ->
+      let other = neighbour(lot, side)
+      if canal_lock_outlet(c, lot, side) || canal_lock_port(c, lot, side) do Some(0)
+      else if canal_water(c, other) do Some(if stored do canal_level(c, other) else natural_canal_level(c, other) end)
+      else None end end)
+    match levels do
+      Nil -> natural_canal_level(c, lot)
+      Cons(first, rest) -> List.fold_left(rest, first, fn (low, level) -> Math.min_int(low, level))
+    end
+  end
+  -- The level a lock's approach on one side offers: sea or harbour is 0, a plain canal its stored level, and a neighbouring lock the level it shows on the face toward this one (none on its flank). [follow] false reads a neighbouring lock's stored level instead, which ends the look-up between two locks side by side.
+  pfn lock_arm_level(c : City, lot : Int, side : Int, follow : Bool) : Option(Int) do
+    let other = neighbour(lot, side)
+    if canal_lock_outlet(c, lot, side) || canal_lock_port(c, lot, side) do Some(0)
+    else if !canal_water(c, other) do None
+    else if follow && get(c.canals, other) == 2 do
+      let level = lock_face_level(c, other, opposite(side), false)
+      if level < 0 do None else Some(level) end
+    else Some(canal_level(c, other)) end end end
+  end
+  -- A lock's approaches: its two in-line faces only. The axis is the one with an approach at both ends, else the axis of its first approach, so a canal beside a flank is never an approach.
+  pfn lock_arms_by(c : City, lot : Int, follow : Bool) : List((Int, Int)) do
+    let arms = List.filter_map([0, 1, 2, 3], fn side ->
+      match lock_arm_level(c, lot, side, follow) do
+        Some(level) -> Some((side, level))
+        None -> None
+      end)
+    let has = fn side -> List.any(arms, fn arm -> arm_side(arm) == side)
+    let axis = if has(0) && has(1) do 0 else if has(2) && has(3) do 1 else
+      match arms do
+        Cons(arm, _) -> arm_side(arm) / 2
+        Nil -> 0
+      end end end
+    List.filter(arms, fn arm -> arm_side(arm) / 2 == axis)
+  end
+  pfn lock_arms(c : City, lot : Int) : List((Int, Int)) do lock_arms_by(c, lot, true) end
+  pfn arm_side(arm : (Int, Int)) : Int do
+    match arm do
+      (side, _) -> side
+    end
+  end
+  pfn arm_level(arm : (Int, Int)) : Int do
+    match arm do
+      (_, level) -> level
+    end
+  end
+  doc "A lock's lower level, which is its stored level."
+  fn canal_lock_lower(c : City, lot : Int) : Int do canal_level(c, lot) end
+  pfn lock_upper_by(c : City, lot : Int, follow : Bool) : Int do
+    let lower = canal_level(c, lot)
+    match lock_arms_by(c, lot, follow) do
+      Cons(arm, Nil) -> if arm_level(arm) > lower do arm_level(arm) else lower + 8 end
+      arms -> List.fold_left(arms, lower, fn (high, arm) -> Math.max_int(high, arm_level(arm)))
+    end
+  end
+  pfn lock_sides_by(c : City, lot : Int, follow : Bool) : (Int, Int) do
+    let lower = canal_level(c, lot)
+    match lock_arms_by(c, lot, follow) do
+      Cons((side, level), Nil) -> if level > lower do (opposite(side), side) else (side, opposite(side)) end
+      Cons((first, a), Cons((second, b), _)) -> if b < a do (second, first) else (first, second) end
+      _ -> (0, 1)
+    end
+  end
+  pfn lock_face_level(c : City, lot : Int, side : Int, follow : Bool) : Int do
+    let (low, high) = lock_sides_by(c, lot, follow)
+    if side == high do lock_upper_by(c, lot, follow) else if side == low do canal_level(c, lot) else -1 end end
+  end
+  doc "The level of a lock's higher approach (sea or harbour 0, a canal its stored level, another lock the level of its facing end). A lock with one approach so far reads that approach as the upper when it is above the stored level, else the upper is one step above."
+  fn canal_lock_upper(c : City, lot : Int) : Int do lock_upper_by(c, lot, true) end
+  doc "The sides of a lock facing its lower and its higher approach, as (low_side, high_side) directions 0..3. They lie on the lock's axis: a canal beside a flank is not an approach."
+  fn canal_lock_sides(c : City, lot : Int) : (Int, Int) do lock_sides_by(c, lot, true) end
+  -- The level a canal parcel shows on one side: a lock shows its lower level on its low side, its upper on its high side and nothing (-1) on its flanks.
+  pfn canal_face_level(c : City, lot : Int, side : Int) : Int do
+    if get(c.canals, lot) != 2 do canal_level(c, lot) else lock_face_level(c, lot, side, true) end
+  end
+  -- The level a canal neighbour offers a stroke on the given side of a parcel.
+  pfn canal_neighbour_level(c : City, lot : Int, side : Int) : Option(Int) do
+    let other = neighbour(lot, side)
+    if canal_water(c, other) do
+      let level = canal_face_level(c, other, opposite(side))
+      if level < 0 do None else Some(level) end
+    else None end
+  end
+  -- Open sea or the harbour on the given side of a parcel, where a canal at level 0 opens.
+  pfn canal_sea_side(c : City, lot : Int, side : Int) : Bool do
+    canal_open_sea(c, neighbour(lot, side)) || canal_harbour_edge(c, lot, side)
+  end
+  -- A lock on the given side of a parcel showing it a flank.
+  pfn canal_lock_flank(c : City, lot : Int, side : Int) : Bool do
+    let other = neighbour(lot, side)
+    canal_water(c, other) && get(c.canals, other) == 2 && canal_face_level(c, other, opposite(side)) < 0
+  end
+  pfn canal_ground_level(c : City, lot : Int, level : Int) : Result(Int, String) do
+    if natural_canal_level(c, lot) < level do Err("The land falls away here. Build a navigation lock to step the canal down.")
+    else if get(c.heights, lot) - level > 26 do Err("Too deep to cut. Step the canal up with a navigation lock.")
+    else Ok(level) end end
+  end
+  doc "The water level a canal dug on this parcel would hold: that of its canal neighbours; with none, sea level beside open sea or the harbour, else its natural level. A canal beside the sea keeps the level of the canal it joins, and opens to the sea only at level 0 or through a sea lock. Refused beside a lock's flank, where neighbours disagree, where the ground falls below the level, or where the cut is over 26 voxels deep."
+  fn stroke_canal_level(c : City, lot : Int) : Result(Int, String) do
+    let levels = List.filter_map([0, 1, 2, 3], fn side -> canal_neighbour_level(c, lot, side))
+    if List.any([0, 1, 2, 3], fn side -> canal_lock_flank(c, lot, side)) do Err("Canals join a lock only at its ends.") else
+    match levels do
+      Nil -> canal_ground_level(c, lot, if List.any([0, 1, 2, 3], fn side -> canal_sea_side(c, lot, side)) do 0 else natural_canal_level(c, lot) end)
+      Cons(first, rest) ->
+        if List.all(rest, fn level -> level == first) do canal_ground_level(c, lot, first)
+        else Err("Canals at different levels meet only at a navigation lock.") end
+    end
+    end
+  end
+  -- A canal's price: the flat price plus a share for each voxel the water sits below the parcel's natural level, tripling at 24 voxels.
+  pfn canal_dig_price(c : City, lot : Int) : Int do
+    match stroke_canal_level(c, lot) do
+      Ok(level) -> 140 * (24 + 2 * Math.max_int(0, natural_canal_level(c, lot) - level)) / 24
+      Err(_) -> 140
+    end
+  end
+  doc "A city whose canal parcels each store their water level, for a save from before levels were kept. Natural levels are read before any lock is considered."
+  fn migrate_canal_levels(c : City) : City do
+    let levels = List.fold_left(List.range(0, count()), NativeArray.make_int(count(), 0), fn (levels, lot) ->
+      let kind = get(c.canals, lot)
+      if kind == 0 do levels
+      else NativeArray.set_int(levels, lot, if kind == 2 do lock_approach_level(c, lot, false) else natural_canal_level(c, lot) end) end)
+    { c with canal_levels: levels }
   end
   fn canal_outlet(c : City, lot : Int, side : Int) : Bool do
     canal_water(c, lot) && canal_open_sea(c, neighbour(lot, side)) &&
@@ -1483,11 +1613,13 @@ mod Ur.Sim do
     else if peer == walk_lot(bank) do canal_walk_open(c, peer) && canal_boardwalk(c, peer) == bank
     else List.any(canal_bank_edges(c, bank), fn node -> node == peer) end end
   end
+  -- Neighbouring parcels join where the levels they show to each other are equal; a lock shows its lower and upper levels on its two ends.
   pfn canal_navigation(c : City, a : Int, b : Int) : Bool do
+    let side = unwrap_or(List.find([0, 1, 2, 3], fn s -> neighbour(a, s) == b), -1)
     let left = get(c.canals, a)
     let right = get(c.canals, b)
     left > 0 && right > 0 && !canal_gate_closed(c, a) && !canal_gate_closed(c, b) && bridge_air_clearance(c, b) >= 12 &&
-      (canal_level(c, a) == canal_level(c, b) || left == 2 || right == 2)
+      side >= 0 && canal_face_level(c, a, side) >= 0 && canal_face_level(c, a, side) == canal_face_level(c, b, opposite(side))
   end
   pfn canal_port_water(c : City, lot : Int) : Bool do
     canal_open_sea(c, lot) && get(c.sea_shoals, lot) >= canal_depth() && bridge_air_clearance(c, lot) >= 12
@@ -2140,6 +2272,18 @@ mod Ur.Sim do
       let a = grade_source(c, i)
       lift_amount(c, lift_portal(c, a, grade_peer(c, a)))
     end
+  end
+  doc "A lock's moving parts; a lock with none yet rests idle with its low gates open and the chamber at its lower level."
+  fn lock_state(c : City, lot : Int) : LockState do
+    match Map.get(c.lock_states, lot, Map.int_cmp) do
+      Some(state) -> state
+      None -> { low_open: 1.0, high_open: 0.0, water: 0.0, stage: 0, serving: -1, last: 0, timer: 0.0 }
+    end
+  end
+  doc "True when a lock's signal on one side (0 low, 1 high) is green: that side's gates are fully open and the chamber matches it."
+  fn lock_signal(c : City, lot : Int, side : Int) : Bool do
+    let state = lock_state(c, lot)
+    if side == 0 do state.low_open >= 1.0 && state.water <= 0.0 else state.high_open >= 1.0 && state.water >= 1.0 end
   end
   fn bridge_ship_open(c : City, i : Int) : Bool do
     !movable_leaf(c, i) || bridge_opening(c, i) >= 1.0
@@ -5567,7 +5711,7 @@ mod Ur.Sim do
       124 -> 220
       125 -> 440
       126 -> 480
-      127 -> 140
+      127 -> if i == c.harbour do 140 else canal_dig_price(c, i) end
       128 -> 650
       129 -> if get(c.canals, i) >= 3 do 0 else 780 end
       130 -> 600
@@ -6931,7 +7075,8 @@ mod Ur.Sim do
       { c with canals: NativeArray.set_int(c.canals, lot, 1), message: "Canal control removed." }
     else if lot == c.harbour_basin do { c with message: "The harbour basin keeps its channel open." }
     else
-      { c with canals: NativeArray.set_int(c.canals, lot, 0), ferry_start: if c.ferry_start == lot do -1 else c.ferry_start end,
+      { c with canals: NativeArray.set_int(c.canals, lot, 0), canal_levels: NativeArray.set_int(c.canal_levels, lot, 0),
+        ferry_start: if c.ferry_start == lot do -1 else c.ferry_start end,
         message: "Canal filled in." }
     end end end end
   end
@@ -6970,6 +7115,41 @@ mod Ur.Sim do
           else "Automatic flood gate installed. It closes when ocean water rises." end }
     end end end
   end
+  pfn canal_land_blocked(c : City, lot : Int) : Bool do
+    get(c.heights, lot) < 1 || get(c.roads, lot) > 0 ||
+      get(c.ferries, lot) > 0 || get(c.transit, lot) > 0 || get(c.parks, lot) > 0 || get(c.zones, lot) > 0 ||
+      get(c.buildings, lot) > 0 || get(c.construction, lot) > 0 || get(c.plants, lot) > 0 ||
+      valid(grade_source(c, lot)) || surface_parking(c, lot) || valid(campus_root(c, lot))
+  end
+  -- A lock on clear land in line with the end of one canal. With open sea or the harbour beyond it in line, it is a sea lock stepping the canal down to the sea, one step at most. Otherwise it steps down if the land's natural level is below the canal's, up if it is a step or more above, and is otherwise needless.
+  pfn lock_on_land(c : City, lot : Int, price : Int) : City do
+    match List.filter([0, 1, 2, 3], fn side -> canal_water(c, neighbour(lot, side))) do
+      Cons(side, Nil) ->
+        let feeder = neighbour(lot, side)
+        let level = canal_level(c, feeder)
+        let natural = natural_canal_level(c, lot)
+        let bent = List.any([0, 1, 2, 3], fn arm -> arm / 2 != side / 2 && canal_arm(c, feeder, arm))
+        let sea = canal_sea_side(c, lot, opposite(side))
+        let far = if sea do 0 else if natural < level do level - 8 else level + 8 end end
+        if canal_land_blocked(c, lot) || canal_footbridge_blocks_arm(c, lot) do { c with message: "Locks go on clear land or on a straight canal." }
+        else if get(c.canals, feeder) != 1 || bent || get(c.canal_docks, feeder) > 0 || canal_footbridge(c, feeder) > 0 do
+          { c with message: "Locks go in line with the end of a plain canal." }
+        else if sea && level > 8 do { c with message: sea_lock_too_high() }
+        else if sea && get(c.heights, lot) > 26 do { c with message: "Too deep to cut a sea lock here." }
+        else if sea do
+          if c.cash < price do { c with message: "Not enough funds for the lock." }
+          else { c with canals: NativeArray.set_int(c.canals, lot, 2), canal_levels: NativeArray.set_int(c.canal_levels, lot, 0),
+            cash: c.cash - price, message: "Sea lock opened." } end
+        else if natural >= level && natural < level + 8 do { c with message: "No lock is needed: the land already holds the canal's level." }
+        else if natural < level - 8 do { c with message: "The land falls more than one lock step here." }
+        else if natural > level && get(c.heights, lot) - far > 26 do { c with message: "Too deep to cut. Step the canal up with a navigation lock on lower ground." }
+        else if c.cash < price do { c with message: "Not enough funds for the lock." }
+        else { c with canals: NativeArray.set_int(c.canals, lot, 2), canal_levels: NativeArray.set_int(c.canal_levels, lot, Math.min_int(level, far)),
+          cash: c.cash - price, message: "Navigation lock opened." } end end end end end end end end end
+      _ -> { c with message: "Locks go on a straight canal or in line with the end of one canal." }
+    end
+  end
+  pfn sea_lock_too_high() : String do "A sea lock steps down to the sea by one level at most. Step the canal down with locks inland first." end
   pfn canal_work(c : City, lot : Int, tool : Int) : City do
     let works = get(c.canals, lot)
     let price = cost(c, lot, tool)
@@ -6988,24 +7168,41 @@ mod Ur.Sim do
         end end end
       else if works > 0 do c
       else if canal_footbridge_blocks_arm(c, lot) do { c with message: "Remove the footbridge before branching the canal here." }
-      else if get(c.heights, lot) < 1 || get(c.roads, lot) > 0 ||
-        get(c.ferries, lot) > 0 || get(c.transit, lot) > 0 || get(c.parks, lot) > 0 || get(c.zones, lot) > 0 ||
-        get(c.buildings, lot) > 0 || get(c.construction, lot) > 0 || get(c.plants, lot) > 0 ||
-        valid(grade_source(c, lot)) || surface_parking(c, lot) || valid(campus_root(c, lot)) do
+      else if canal_land_blocked(c, lot) do
         { c with message: "Dig canals through clear, unzoned land." }
-      else if c.cash < price do { c with message: "Not enough funds to dig the canal." }
-      else { c with canals: NativeArray.set_int(c.canals, lot, 1), cash: c.cash - price, message: "Canal dug." }
-      end end end end end
+      else
+        match stroke_canal_level(c, lot) do
+          Err(reason) -> { c with message: reason }
+          Ok(level) ->
+            if c.cash < price do { c with message: "Not enough funds to dig the canal." }
+            else { c with canals: NativeArray.set_int(c.canals, lot, 1), canal_levels: NativeArray.set_int(c.canal_levels, lot, level),
+              cash: c.cash - price, message: "Canal dug." } end
+        end
+      end end end end
+    else if tool == 128 && works == 0 do lock_on_land(c, lot, price)
     else if works <= 0 || get(c.canal_docks, lot) > 0 || canal_footbridge(c, lot) > 0 do
       { c with message: "Choose a canal parcel away from docks and footbridges." }
     else if tool == 128 do
       let arms = List.filter([0, 1, 2, 3], fn arm ->
         canal_water(c, neighbour(lot, arm)) || canal_lock_outlet(c, lot, arm) || canal_lock_port(c, lot, arm))
       let aligned = match arms do Cons(a, Cons(b, Nil)) -> opposite(a) == b | _ -> false end
+      let levels = List.map(lock_arms(c, lot), arm_level)
+      let span = match levels do
+        Cons(first, Cons(second, Nil)) -> int_abs(first - second)
+        _ -> 0
+      end
+      let lower = match levels do
+        Cons(first, rest) -> List.fold_left(rest, first, fn (low, level) -> Math.min_int(low, level))
+        Nil -> canal_level(c, lot)
+      end
+      let sea = List.any([0, 1, 2, 3], fn arm -> canal_lock_outlet(c, lot, arm) || canal_lock_port(c, lot, arm))
       if works == 2 do c
       else if lot == c.harbour_basin || works != 1 || !aligned do { c with message: "Locks need a straight canal with two clear approaches." }
+      else if span > 8 do
+        { c with message: if sea do sea_lock_too_high() else "A lock steps the canal by one level at most." end }
       else if c.cash < price do { c with message: "Not enough funds for the lock." }
-      else { c with canals: NativeArray.set_int(c.canals, lot, 2), cash: c.cash - price, message: "Navigation lock opened." } end end end
+      else { c with canals: NativeArray.set_int(c.canals, lot, 2), canal_levels: NativeArray.set_int(c.canal_levels, lot, lower),
+        cash: c.cash - price, message: if sea do "Sea lock opened." else "Navigation lock opened." end } end end end end
     else if automatic_canal_gate(c, lot) do { c with message: "The automatic gate is controlled by ocean conditions." }
     else if works == 3 || works == 4 do
       { c with canals: NativeArray.set_int(c.canals, lot, if works == 3 do 4 else 3 end),
@@ -7014,7 +7211,7 @@ mod Ur.Sim do
       { c with message: "Put a flood barrier at a sea-level canal opening." }
     else if c.cash < price do { c with message: "Not enough funds for the barrier." }
     else { c with canals: NativeArray.set_int(c.canals, lot, 3), cash: c.cash - price, message: "Flood barrier built open. Click again to close it." }
-    end end end end end end end end end end end
+    end end end end end end end end end end end end
   end
   pfn expand_service(c : City, lot : Int, tool : Int) : City do
     let campus = campus_root(c, lot)
