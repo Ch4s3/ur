@@ -911,7 +911,7 @@ mod Ur.Scene do
       let ground = if wet do Math.max_int(1, canal_level - S.canal_depth()) else h end
       let (flood_level, depth) = flood_at(probe, x + 2, z + 2, ground)
       let flooded = depth > 0 && flood_level >= canal_level
-      let level = if flooded do flood_level else canal_level end
+      let level = if flooded do flood_level else if wet do still_canal_level(c, lot, x + 2, z + 2, canal_level) else canal_level end end
       let mesh = if level <= 0 || level < y || level >= y + 32 do mesh
       else if channel do canal_surface(mesh, x, level - y, z) else
         let concentration = S.clamp(depth * 4 + 15, 0, 63)
@@ -935,7 +935,9 @@ mod Ur.Scene do
       let slot = if layer < 4 do i * 4 + layer else high_slot(i, layer) end
       let flood = probe.high >= y && probe.low < y + 32
       let level = S.canal_level(c, i)
-      let channel = S.canal_water(c, i) && level > 0 && level >= y && level < y + 32
+      -- a lock draws the upper level past its high gates, which may lie in the next layer up
+      let upper = if S.get(c.canals, i) == 2 do S.canal_lock_upper(c, i) else level end
+      let channel = S.canal_water(c, i) && ((level > 0 && level >= y && level < y + 32) || (upper > 0 && upper >= y && upper < y + 32))
       if peak > y || occupied(parts, y) || flood || channel do
         let m = surface(c, empty(), hs, x, z, S.volcanic_highland(c, i % S.width(), i / S.width()), y, 0)
         let a = terrain_light(NativeArray.make_u8(32768, 0), hs, y, 0)
@@ -2217,6 +2219,139 @@ mod Ur.Scene do
       else gate end)
   end
 
+  -- A navigation lock's moving parts, each a posed body: four mitre gate leaves (parts 0 and 1 at the low end, 2 and 3 at
+  -- the high end), the chamber water (4), and at each end a lamp head lit red (5 low, 7 high) or green (6 low, 8 high),
+  -- one of each pair shown. The stone chamber and the signal posts are static (Ur.Landscape.lock_chamber).
+  type LockBody = { lot : Int, slot : Int }
+  pfn lock_slot(i : Int, part : Int) : Int do flood_gate_slot(2 * S.count() + i * 10 + part) end
+  pfn lock_parts() : List(Int) do [0, 1, 2, 3, 4, 5, 6, 7, 8] end
+  -- Locks drawn at most: the flood gates keep the first 2N gate slots and the locks the next 2N.
+  pfn lock_capacity() : Int do S.count() / 5 end
+  pfn lock_bed(c : Ur.Sim.City, lot : Int) : Int do Math.max_int(0, S.canal_lock_lower(c, lot) - S.canal_depth()) end
+  -- True when the lock's low end is its west or north end, the end nearer the parcel's origin along the chamber.
+  pfn lock_low_first(c : Ur.Sim.City, lot : Int) : Bool do
+    match S.canal_lock_sides(c, lot) do
+      (low, _) -> low % 2 == 0
+    end
+  end
+  -- A point (along the chamber, across it) in parcel voxels to (x, z).
+  pfn lock_xz(along_x : Bool, a : Int, v : Int) : (Int, Int) do if along_x do (a, v) else (v, a) end end
+  doc "The chamber water's height in voxels: the lower level plus the share of the step it has filled."
+  fn lock_water_height(c : Ur.Sim.City, lot : Int) : Float do
+    let lower = int_to_float(S.canal_lock_lower(c, lot))
+    let state = S.lock_state(c, lot)
+    lower +. (int_to_float(S.canal_lock_upper(c, lot)) -. lower) *. state.water
+  end
+  doc "The still water at a point of a lock parcel ([along] voxels down the chamber from the parcel's west or north edge): the chamber's water between the gates, the upper level past the high gates and the lower level past the low ones."
+  fn lock_water_at(c : Ur.Sim.City, lot : Int, along : Float) : Float do
+    if along >= 4.0 && along < 28.0 do lock_water_height(c, lot)
+    else if (along < 16.0) == lock_low_first(c, lot) do int_to_float(S.canal_lock_lower(c, lot))
+    else int_to_float(S.canal_lock_upper(c, lot)) end end
+  end
+  -- The still canal surface drawn on a 4-voxel cell centred at (x, z) of a canal parcel: a lock's chamber cells draw none
+  -- (its water is a posed body) and its cells past the high gates draw the upper level.
+  pfn still_canal_level(c : Ur.Sim.City, lot : Int, x : Int, z : Int, level : Int) : Int do
+    if S.get(c.canals, lot) != 2 do level else
+      let along = if L.lock_along_x(c, lot) do x else z end
+      if along >= 4 && along < 28 do -1
+      else float_to_int(lock_water_at(c, lot, int_to_float(along))) end
+    end
+  end
+
+  pfn lock_leaf_height(c : Ur.Sim.City, lot : Int) : Int do
+    S.clamp(S.canal_lock_upper(c, lot) + 2 - lock_bed(c, lot), 2, 32)
+  end
+  pfn upload_lock(c : Ur.Sim.City, body : LockBody) : Unit do
+    let lot = body.lot
+    let along_x = L.lock_along_x(c, lot)
+    let height = lock_leaf_height(c, lot)
+    let leaf = box(box(empty(), 0, 0, 0, 7, height - 1, 1, 1), 0, height - 1, 0, 7, 1, 1, 19)
+    List.each([0, 1, 2, 3], fn part -> upload_boat_body(lock_slot(body.slot, part), leaf))
+    let (wx, wz) = lock_xz(along_x, 4, 9)
+    let (ww, wd) = lock_xz(along_x, 24, 14)
+    let water = NativeArray.set_i32(NativeArray.make_i32(2, 0), 0, Q.with_drop(Q.pack0(wx, 0, wz, ww, wd, 0), 6))
+    let water = NativeArray.set_i32(water, 1, Q.pack1(canal_material(), 255, canal_material() + 1))
+    if Vk.body_begin(lock_slot(body.slot, 4)) && Vk.chunk_part(2, water, 1) && Vk.chunk_commit() do ()
+    else Ur.AppError.stop("Lock water upload failed") end
+    -- Each lamp head faces boats approaching its end, on the signal housing's outer face: red above, green below.
+    List.each([0, 1], fn end_ ->
+      let first = end_ == 0
+      let (a, v) = if first do (3, 22) else (28, 9) end
+      let (x, z) = lock_xz(along_x, a, v)
+      let (w, d) = lock_xz(along_x, 1, 2)
+      let side = if first == lock_low_first(c, lot) do 0 else 1 end
+      List.each([false, true], fn green ->
+        let mesh = box(box(vehicle_body(), x, 2, z, w, 1, d, if green do 4 else 30 end), x, 0, z, w, 1, d, if green do 20 else 4 end)
+        upload_boat_body(lock_slot(body.slot, 5 + side * 2 + (if green do 1 else 0 end)), mesh)))
+  end
+  pfn pose_lock_leaf(slot : Int, lot : Int, along_x : Bool, first : Bool, leaf : Int, opening : Float, bed : Int) : Unit do
+    let theta = opening *. 3.141592653589793 *. 70.0 /. 180.0
+    let hinge_a = if first do 4.0 else 28.0 end
+    let inward = if first do 1.0 else -1.0 end
+    let hinge_v = if leaf == 0 do 9.0 else 23.0 end
+    let closed = if leaf == 0 do 1.0 else -1.0 end
+    let da = inward *. Math.sin(theta)
+    let dv = closed *. Math.cos(theta)
+    let (hx, hz, dx, dz) = if along_x do (hinge_a, hinge_v, da, dv) else (hinge_v, hinge_a, dv, da) end
+    let yaw = Math.atan2(0.0 -. dz, dx)
+    let x = int_to_float(lot % S.width() * 32) +. hx -. Math.sin(yaw) *. 0.5
+    let z = int_to_float(lot / S.width() * 32) +. hz -. Math.cos(yaw) *. 0.5
+    let angle = yaw *. 0.5
+    Vk.slot_pose(slot, x *. 0.25, int_to_float(bed) *. 0.25, z *. 0.25, 0.0, Math.sin(angle), 0.0, Math.cos(angle))
+  end
+  pfn pose_lock(c : Ur.Sim.City, body : LockBody) : Unit do
+    let lot = body.lot
+    let state = S.lock_state(c, lot)
+    let along_x = L.lock_along_x(c, lot)
+    let low_first = lock_low_first(c, lot)
+    let bed = lock_bed(c, lot)
+    List.each([0, 1, 2, 3], fn part ->
+      let first = (part < 2) == low_first
+      let opening = if part < 2 do state.low_open else state.high_open end
+      pose_lock_leaf(lock_slot(body.slot, part), lot, along_x, first, part % 2, Math.max_float(0.0, Math.min_float(1.0, opening)), bed))
+    let ox = int_to_float(lot % S.width() * 32) *. 0.25
+    let oz = int_to_float(lot / S.width() * 32) *. 0.25
+    Vk.slot_pose(lock_slot(body.slot, 4), ox, lock_water_height(c, lot) *. 0.25, oz, 0.0, 0.0, 0.0, 1.0)
+    let lamps = int_to_float(L.lock_wall_top(c, lot) + 6) *. 0.25
+    List.each([0, 1], fn side ->
+      let green = S.lock_signal(c, lot, side)
+      let red_slot = lock_slot(body.slot, 5 + side * 2)
+      let green_slot = red_slot + 1
+      Vk.slot_pose(red_slot, ox, lamps, oz, 0.0, 0.0, 0.0, 1.0)
+      Vk.slot_pose(green_slot, ox, lamps, oz, 0.0, 0.0, 0.0, 1.0)
+      Vk.chunk_show(red_slot, !green)
+      Vk.chunk_show(green_slot, green))
+  end
+  fn clear_canal_locks(locks : List(LockBody)) : Unit do
+    List.each(locks, fn body -> List.each(lock_parts(), fn part -> Vk.chunk_free(lock_slot(body.slot, part))))
+  end
+  doc "Draws each navigation lock's gates, chamber water and signal lamps from its state (Ur.Sim.lock_state). A refresh finds the locks again and uploads their bodies; every frame poses them."
+  fn canal_locks(c : Ur.Sim.City, previous : List(LockBody), refresh : Bool) : List(LockBody) do
+    let locks = if refresh do
+      let lots = List.take(List.filter(List.range(0, S.count()), fn lot -> S.get(c.canals, lot) == 2), lock_capacity())
+      let next = List.map(List.enumerate(lots), fn step ->
+        let (i, lot) = step
+        { lot: lot, slot: i })
+      clear_canal_locks(List.drop(previous, List.length(next)))
+      List.each(next, fn body -> upload_lock(c, body))
+      next
+    else previous end
+    List.each(locks, fn body -> pose_lock(c, body))
+    locks
+  end
+  -- The water a boat floats on at (x, z) voxels on a leg from a to b, [eased] the levels eased along the leg: in a lock
+  -- parcel the chamber's water between the gates and the reach's level past them, beside a lock its own parcel's level.
+  pfn boat_level(c : Ur.Sim.City, a : Int, b : Int, x : Float, z : Float, eased : Float) : Float do
+    if S.get(c.canals, a) != 2 && S.get(c.canals, b) != 2 do eased else
+      let px = S.clamp(float_to_int(x) / 32, 0, S.width() - 1)
+      let pz = S.clamp(float_to_int(z) / 32, 0, S.depth() - 1)
+      let lot = S.index(px, pz)
+      if S.get(c.canals, lot) == 2 do
+        lock_water_at(c, lot, if L.lock_along_x(c, lot) do x -. int_to_float(px * 32) else z -. int_to_float(pz * 32) end)
+      else if S.canal_water(c, lot) do int_to_float(S.canal_level(c, lot)) else 0.0 end end
+    end
+  end
+
   -- A ferry is a body, posed every frame on the swell (float_ferries); a refresh uploads its mesh and sets it level.
   pfn canal_boat_mesh(taxi : Bool) : Ur.SceneMesh.Mesh do
     if taxi do vessel_mesh(true, true) else
@@ -2324,7 +2459,7 @@ mod Ur.Scene do
       else () end
       let path = S.canal_service_path(c, i, peer)
       let spans = int_to_float(List.length(path) - 1)
-      let lift = List.any(path, fn lot -> S.movable_leaf(c, lot))
+      let lift = List.any(path, fn lot -> S.movable_leaf(c, lot) || S.get(c.canals, lot) == 2)
       let stop = if !taxi && (S.canal_crane_bank(c, i) >= 0 || S.canal_crane_bank(c, peer) >= 0) do 3.5 else 0.0 end
       let (position, outward, dwell) = if lift do
         match Map.get(c.lift_vessels, i, Map.int_cmp) do
@@ -2349,7 +2484,7 @@ mod Ur.Scene do
       let (bx, bz, high) = canal_boat_point(c, b, a)
       let x = ax +. (bx -. ax) *. u
       let z = az +. (bz -. az) *. u
-      let level = low +. (high -. low) *. u
+      let level = boat_level(c, a, b, x, z, low +. (high -. low) *. u)
       let direction = if outward do 1.0 else -1.0 end
       let (dx, dz) = if a == b do (if S.canal_arm(c, a, 0) || S.canal_arm(c, a, 1) do (1.0, 0.0) else (0.0, 1.0) end)
         else (dx *. direction, dz *. direction) end
@@ -2395,7 +2530,7 @@ mod Ur.Scene do
         let dz = (bz -. az) *. direction /. 32.0
         let x = ax +. (bx -. ax) *. u
         let z = az +. (bz -. az) *. u
-        let level = low +. (high -. low) *. u
+        let level = boat_level(c, a, b, x, z, low +. (high -. low) *. u)
         let yaw = Math.atan2(0.0 -. dz, dx) *. 0.5
         Vk.slot_pose(slot, (x -. dx *. 9.0 +. dz *. 4.0) *. 0.25, (level +. 1.0) *. 0.25,
           (z -. dz *. 9.0 -. dx *. 4.0) *. 0.25, 0.0, Math.sin(yaw), 0.0, Math.cos(yaw))

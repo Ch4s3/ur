@@ -1382,25 +1382,54 @@ mod Ur.Landscape do
       let x = at % 4 * 8
       let z = at / 4 * 8
       let parts = if S.canal_wet(c, i, x + 4, z + 4) do parts
-        else Cons(A.piece(x, S.canal_bank_height(c, i), z, 8, 1, 8, 24), parts) end
+        else canal_lining(c, i, x, z, Cons(A.piece(x, S.canal_bank_height(c, i), z, 8, 1, 8, 24), parts)) end
       canal_bank(c, i, at + 1, parts)
+    end
+  end
+  -- A parcel cut below its natural level is a cutting: each dry cell's edge on the channel is faced with a stone wall
+  -- from the bed to the bank top, a voxel into the channel. (Every canal's ground stands 2 to 9 voxels above a level it
+  -- holds naturally, and keeps its earth banks.) A lock's chamber walls stand between its gates, so its lining runs only
+  -- past the gates at each end.
+  pfn canal_lining(c : Ur.Sim.City, i : Int, x : Int, z : Int, parts : List(Ur.Architecture.Piece)) : List(Ur.Architecture.Piece) do
+    let bank = S.canal_bank_height(c, i)
+    let level = S.canal_level(c, i)
+    if bank - level <= 2 || S.natural_canal_level(c, i) <= level do parts else
+      let bed = Math.max_int(0, level - S.canal_depth())
+      let tall = bank + 1 - bed
+      let lock = S.get(c.canals, i) == 2
+      let along_x = lock_along_x(c, i)
+      List.fold_left([0, 1, 2, 3], parts, fn (out, side) ->
+        let (nx, nz) = match side do
+          0 -> (x - 8, z)
+          1 -> (x + 8, z)
+          2 -> (x, z - 8)
+          _ -> (x, z + 8)
+        end
+        if nx < 0 || nx >= 32 || nz < 0 || nz >= 32 || !S.canal_wet(c, i, nx + 4, nz + 4) do out else
+          -- the run lies along z for a wall facing x, along x for one facing z
+          let run_x = side >= 2
+          let start = if run_x do x else z end
+          let spans = if lock && run_x == along_x do
+            List.filter([(start, Math.min_int(start + 8, 4)), (Math.max_int(start, 28), start + 8)], fn span ->
+              match span do (a, b) -> b > a end)
+          else [(start, start + 8)] end
+          List.fold_left(spans, out, fn (out, span) ->
+            match span do
+              (a, b) ->
+                let wall = match side do
+                  0 -> A.piece(x - 1, bed, a, 1, tall, b - a, 2)
+                  1 -> A.piece(x + 8, bed, a, 1, tall, b - a, 2)
+                  2 -> A.piece(a, bed, z - 1, b - a, tall, 1, 2)
+                  _ -> A.piece(a, bed, z + 8, b - a, tall, 1, 2)
+                end
+                Cons(wall, out)
+            end)
+        end)
     end
   end
   pfn canal_piece(east : Bool, u : Int, y : Int, v : Int, length : Int, h : Int, breadth : Int, material : Int) : Ur.Architecture.Piece do
     if east do A.piece(u, y, v, length, h, breadth, material)
     else A.piece(v, y, u, breadth, h, length, material) end
-  end
-  pfn coast_lock_gate(c : Ur.Sim.City, lot : Int, side : Int) : List(Ur.Architecture.Piece) do
-    if side >= 4 do Nil else if !(S.canal_outlet(c, lot, side) || S.canal_port_side(c, lot, side)) do coast_lock_gate(c, lot, side + 1) else
-      let inland = S.neighbour(lot, S.opposite(side))
-      let upper = S.canal_level(c, inland)
-      if upper <= 0 do Nil else
-        let at = if side % 2 == 0 do 30 else 0 end
-        let east = side < 2
-        [canal_piece(east, at, 0, 8, 2, upper + 1, 16, 13),
-          canal_piece(east, at, upper + 1, 8, 2, 1, 16, 7)]
-      end
-    end end
   end
   pfn dry_quay(c : Ur.Sim.City, lot : Int, bank : Int, colour : Int) : List(Ur.Architecture.Piece) do
     let banks = List.filter([0, 1, 2, 3], fn side -> !S.canal_arm(c, lot, side))
@@ -1504,10 +1533,20 @@ mod Ur.Landscape do
         List.flat_map(steps, fn at -> footbridge_tread(c, i, east, at, 1)))
     end
   end
-  -- A lock's stone chamber: walls from the bed to three voxels above the upper level, thinner in the bays at each end where the gate leaves swing back, with a signal post at each end. The lamps are posed bodies drawn separately.
+  doc "True when a lock's chamber runs along x (its approaches west and east), false when it runs along z."
+  fn lock_along_x(c : Ur.Sim.City, lot : Int) : Bool do
+    match S.canal_lock_sides(c, lot) do
+      (low, _) -> low < 2
+    end
+  end
+  doc "The top of a lock's chamber walls: three voxels above its upper level, or the bank top where the lock lies in a deeper cutting. Its wall caps sit on this voxel and its signal posts stand on them."
+  fn lock_wall_top(c : Ur.Sim.City, lot : Int) : Int do
+    Math.max_int(S.canal_lock_upper(c, lot) + 3, S.canal_bank_height(c, lot))
+  end
+  -- A lock's stone chamber: walls from the bed to the wall top, thinner in the bays at each end where the gate leaves swing back, with a signal post at each end. The gate leaves, chamber water and lamps are posed bodies (Ur.Scene.canal_locks).
   pfn lock_chamber(c : Ur.Sim.City, i : Int, east : Bool) : List(Ur.Architecture.Piece) do
     let bed = Math.max_int(0, S.canal_level(c, i) - S.canal_depth())
-    let top = S.canal_lock_upper(c, i) + 3
+    let top = lock_wall_top(c, i)
     let tall = top - bed
     [canal_piece(east, 9, bed, 8, 14, tall, 2, 13),
       canal_piece(east, 9, bed, 22, 14, tall, 2, 13),
@@ -1530,7 +1569,7 @@ mod Ur.Landscape do
     let kind = S.get(c.canals, i)
     let dock = S.get(c.canal_docks, i)
     let works = if S.automatic_canal_gate(c, i) do automatic_gate_works(c, i, bank, water)
-      else if kind == 2 do List.append(coast_lock_gate(c, i, 0), lock_chamber(c, i, east))
+      else if kind == 2 do lock_chamber(c, i, lock_along_x(c, i))
       else if kind >= 3 do [
       canal_piece(east, 15, bank, 7, 2, 9, 3, 13),
       canal_piece(east, 15, bank, 22, 2, 9, 3, 13),

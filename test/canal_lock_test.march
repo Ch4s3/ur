@@ -299,6 +299,25 @@ mod CanalLockTest do
     Test.assert_true(tall_time > 5.9 && tall_time < 6.2, "A lock across 16 fills in 6 s")
   end
 
+  -- The UR_DEMO=30 scenario: a cutting through a ridge, a lock between two levels and a water taxi through it.
+  pfn lock_demo() : Unit do
+    let c = Ur.Scenario.canal_lock_demo()
+    let lock = Ur.Scenario.canal_lock_demo_lock()
+    let ridge = Ur.Scenario.canal_lock_demo_ridge()
+    let (a, b) = Ur.Scenario.canal_lock_demo_taxi()
+    Test.assert_true(S.get(c.canals, lock) == 2 && S.canal_lock_lower(c, lock) == 8 && S.canal_lock_upper(c, lock) == 16,
+      "The demo has a lock between levels 8 and 16")
+    Test.assert_true(S.canal_water(c, ridge) && S.natural_canal_level(c, ridge) - S.canal_level(c, ridge) >= 8,
+      "The demo's canal cuts at least a level below the ridge's natural level")
+    Test.assert_true(S.canal_taxi_peer(c, a) == b, "The demo has a water taxi pair")
+    let crosses = List.any(Ur.Lift.routes(c, Nil), fn boat ->
+      boat.source == a && List.any(boat.windows, fn w -> w.lock && w.portal == lock))
+    Test.assert_true(crosses, "The demo's taxi route crosses the lock")
+    let stone = fn lot -> List.any(Ur.Landscape.structures(c, lot, 0), fn piece -> piece.material == 2)
+    Test.assert_true(stone(ridge), "The cutting through the ridge is lined with stone")
+    Test.assert_true(!stone(S.index(30, 13)), "A canal at its natural level keeps its earth banks")
+  end
+
   fn main(_cap : Cap(IO)) : Unit do
     lock_only_route()
     one_boat_cycle()
@@ -309,6 +328,7 @@ mod CanalLockTest do
     undo_clears()
     no_show()
     sea_lock_cycles()
+    lock_demo()
     Authority.must(println("Canal lock checks passed"))
   end
 end
