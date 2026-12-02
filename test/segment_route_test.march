@@ -1,0 +1,57 @@
+-- Chain segment routes: a straight segment snaps to the 8 grid directions, a freeform one leaves on the last heading, and canals route like roads.
+mod SegmentRouteTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+  alias Ur.Build as Build
+
+  pfn draft(mode : Int, pins : List(Int), target : Int) : Ur.Build.Draft do
+    let d = Build.new_draft()
+    { d with mode: mode, points: List.map(pins, fn lot -> Build.point(lot, false)), target: target }
+  end
+  pfn edge_joined(tiles : List(Int)) : Bool do
+    match tiles do
+      Cons(a, Cons(b, rest)) -> if S.span_distance(a, b) == 1 do edge_joined(Cons(b, rest)) else false end
+      _ -> true
+    end
+  end
+  pfn clear(c : Ur.Sim.City, x0 : Int, z0 : Int, x1 : Int, z1 : Int) : Ur.Sim.City do
+    List.fold_left(List.range(z0, z1 + 1), c, fn (c, z) -> List.fold_left(List.range(x0, x1 + 1), c, fn (c, x) ->
+      let i = S.index(x, z)
+      { c with heights: NativeArray.set_int(c.heights, i, 20), roads: NativeArray.set_int(c.roads, i, 0), zones: NativeArray.set_int(c.zones, i, 0),
+        buildings: NativeArray.set_int(c.buildings, i, 0), plants: NativeArray.set_int(c.plants, i, 0) }))
+  end
+
+  fn main(_cap : Cap(IO)) : Unit do
+    Test.assert_eq_int(Build.snapped_mode(), 9, "the snapped straight mode is 9")
+    Test.assert_eq_int(Build.tangent_mode(), 10, "the freeform chain mode is 10")
+    Test.assert_eq_int(Build.snap_straight(S.index(10, 10), S.index(17, 12)), S.index(17, 10), "a shallow drag snaps along the row")
+    Test.assert_eq_int(Build.snap_straight(S.index(10, 10), S.index(11, 16)), S.index(10, 16), "a steep drag snaps along the column")
+    Test.assert_eq_int(Build.snap_straight(S.index(10, 10), S.index(15, 14)), S.index(15, 15), "a near-diagonal drag snaps to 45 degrees")
+    Test.assert_eq_int(Build.snap_straight(S.index(57, 41), S.index(59, 43)), S.index(59, 43), "a diagonal stops at the map corner")
+    let edge = Build.snap_straight(S.index(57, 10), S.index(66, 18))
+    Test.assert_true(S.valid(edge) && edge % S.width() <= 59, "a snap never leaves the map")
+    let handle = Build.freeform_handle(S.index(8, 10), S.index(10, 10), S.index(14, 14))
+    Test.assert_true(handle / S.width() == 10 && handle % S.width() > 10, "a freeform segment leaves on the last heading")
+    Test.assert_eq_int(Build.freeform_handle(-1, S.index(10, 10), S.index(14, 14)), S.index(12, 12), "with no heading it bends through the middle")
+
+    let c = clear({ (S.new()) with cash: 1000000 }, 18, 24, 30, 34)
+    let a = S.index(19, 25)
+    let snapped = Build.planned(c, 1, draft(9, [a], S.index(24, 29)), false)
+    let diagonal = Build.planned(c, 1, draft(6, [a], S.index(24, 30)), false)
+    Test.assert_true(snapped.valid && snapped.tiles == diagonal.tiles, "a snapped street to a near-diagonal target is the 45 degree street: " ++ snapped.reason)
+    let along = Build.planned(c, 1, draft(9, [a], S.index(27, 26)), false)
+    Test.assert_true(along.valid && along.tiles == (Build.planned(c, 1, draft(5, [a], S.index(27, 25)), false)).tiles, "and to a shallow target, the straight street along the row")
+
+    let canal = Build.planned(c, 127, draft(9, [a], S.index(25, 25)), false)
+    Test.assert_true(canal.valid && canal.changed, "a canal segment digs: " ++ canal.reason)
+    Test.assert_true(List.all(canal.tiles, fn i -> S.canal_level(canal.city, i) == 16), "holding one level")
+    let slant = Build.planned(c, 127, draft(9, [a], S.index(24, 30)), false)
+    Test.assert_true(slant.valid && edge_joined(slant.tiles), "a diagonal canal steps through parcels that share edges: " ++ slant.reason)
+
+    let road = (Build.planned(c, 1, draft(5, [S.index(19, 27)], S.index(25, 27)), true)).city
+    let joined = Build.planned(road, 1, draft(9, [S.index(22, 27)], S.index(22, 32)), false)
+    Test.assert_true(joined.valid && joined.changed, "a segment starting on an existing street joins it: " ++ joined.reason)
+    Authority.must(println("Segment route checks passed"))
+  end
+end

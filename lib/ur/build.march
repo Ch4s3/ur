@@ -8,11 +8,49 @@ mod Ur.Build do
       length: 0, rise: 0, upkeep: 0, frontage: Nil, attachments: Nil, impacts: "" }
   end
   fn street(tool : Int) : Bool do S.road_tool(tool) || tool == 33 end
-  fn guided(tool : Int, mode : Int) : Bool do S.grade_tool(tool) || (street(tool) && mode > 0) end
+  fn guided(tool : Int, mode : Int) : Bool do S.grade_tool(tool) || (street(tool) && mode > 0) || (tool == 127 && mode >= straight_mode()) end
   fn straight_mode() : Int do 5 end
   fn diagonal_mode() : Int do 6 end
   fn curve_mode() : Int do 7 end
   fn freeform_mode() : Int do 8 end
+  doc "A chain's straight segment: the target snaps to the nearest of the 8 grid directions from the start (`snap_straight`)."
+  fn snapped_mode() : Int do 9 end
+  doc "A chain's freeform segment: pins [before, start] and the target; it curves away from the start on the heading before -> start (`freeform_handle`)."
+  fn tangent_mode() : Int do 10 end
+  pfn sign(n : Int) : Int do if n > 0 do 1 else if n < 0 do -1 else 0 end end end
+  doc "The parcel on the nearest straight or 45 degree line from [from] toward [to]: along the row or column when one axis is at least twice the other, else on the diagonal at the larger distance, stopped at the map's edge."
+  fn snap_straight(from : Int, to : Int) : Int do
+    if !S.valid(from) || !S.valid(to) do to else
+      let x = from % S.width()
+      let z = from / S.width()
+      let dx = to % S.width() - x
+      let dz = to / S.width() - z
+      if int_abs(dx) >= 2 * int_abs(dz) do S.index(x + dx, z)
+      else if int_abs(dz) >= 2 * int_abs(dx) do S.index(x, z + dz)
+      else
+        let sx = sign(dx)
+        let sz = sign(dz)
+        let room_x = if sx > 0 do S.width() - 1 - x else x end
+        let room_z = if sz > 0 do S.depth() - 1 - z else z end
+        let d = Math.min_int(Math.max_int(int_abs(dx), int_abs(dz)), Math.min_int(room_x, room_z))
+        S.index(x + sx * d, z + sz * d)
+      end end
+    end
+  end
+  doc "The bend point of a freeform chain segment from [a] to [b]: [a] pushed on along [before] -> [a] by half the a -> b distance, kept on the map; with no [before], the middle of a -> b."
+  fn freeform_handle(before : Int, a : Int, b : Int) : Int do
+    let ax = a % S.width()
+    let az = a / S.width()
+    let bx = b % S.width()
+    let bz = b / S.width()
+    if !S.valid(before) || before == a do S.index((ax + bx) / 2, (az + bz) / 2) else
+      let dx = ax - before % S.width()
+      let dz = az - before / S.width()
+      let reach = Math.max_int(1, Math.max_int(int_abs(bx - ax), int_abs(bz - az)) / 2)
+      let big = Math.max_int(int_abs(dx), int_abs(dz))
+      S.index(S.clamp(ax + dx * reach / big, 0, S.width() - 1), S.clamp(az + dz * reach / big, 0, S.depth() - 1))
+    end
+  end
   fn shaped_mode(mode : Int) : Bool do mode >= diagonal_mode() && mode <= freeform_mode() end
   fn confirm_points(tool : Int, mode : Int) : Int do
     if S.grade_tool(tool) || mode == straight_mode() || mode == diagonal_mode() || mode == freeform_mode() do 2
@@ -295,6 +333,7 @@ mod Ur.Build do
     unique(reachable, NativeArray.make_int(S.count(), 0), Nil)
   end
   fn road_preview(c : Ur.Sim.City, tool : Int, tiles : List(Int), layout : Bool) : Preview do
+    if tool == 127 do canal_route(c, tiles) else
     let parcels = unique(tiles, NativeArray.make_int(S.count(), 0), Nil)
     let draft = { empty_preview(c, parcels) with length: List.length(parcels) * 8 }
     if Ur.Council.building_block(c, tool, parcels) do
@@ -306,7 +345,7 @@ mod Ur.Build do
         List.fold_left(parcels, draft, fn (p, i) -> if p.valid do apply(c, tool, [i], p, -1) else p end)
       else apply(c, tool, tiles, draft, -1) end end
       if layout && p.valid && S.road_tool(tool) do { p with frontage: frontage(c, parcels, mask) } else p end
-    end
+    end end
   end
   fn crossing_with_rise(c : Ur.Sim.City, tool : Int, a : Int, b : Int, rise : Int) : Preview do
     let quote = S.crossing_quote_with_rise(c, a, b, tool, rise)
@@ -423,6 +462,7 @@ mod Ur.Build do
     end
   end
   fn planned(c : Ur.Sim.City, tool : Int, d : Draft, pinned : Bool) : Preview do
+    if d.mode == snapped_mode() || d.mode == tangent_mode() do chain_segment(c, tool, d, pinned) else
     let a = start_point(d)
     let b = if d.target >= 0 && !pinned do d.target else end_point(d) end
     if !S.valid(a) do empty_preview(c, Nil)
@@ -446,7 +486,50 @@ mod Ur.Build do
       let b = if S.valid(b) do b else end_point(d) end
       let points = if b != end_point(d) do List.append(d.points, [point(b, d.flip)]) else d.points end
       road_preview(c, tool, Cons(a, route_legs(a, List.drop(points, 1))), false)
-    end end end end end end
+    end end end end end end end
+  end
+  -- A chain segment (modes 9 and 10) as the plain straight, diagonal or curve draft it stands for.
+  pfn chain_segment(c : Ur.Sim.City, tool : Int, d : Draft, pinned : Bool) : Preview do
+    let lots = List.map(d.points, fn p -> p.lot)
+    let (pins, b) = if pinned || d.target < 0 do (List.take(lots, List.length(lots) - 1), match List.reverse(lots) do Cons(last, _) -> last | Nil -> -1 end)
+      else (lots, d.target) end
+    if d.mode == snapped_mode() do
+      let a = match pins do Cons(first, _) -> first | Nil -> -1 end
+      let t = snap_straight(a, b)
+      let along = S.valid(a) && S.valid(t) && (a / S.width() == t / S.width() || a % S.width() == t % S.width())
+      planned(c, tool, { d with mode: if along do straight_mode() else diagonal_mode() end, points: [point(a, false)], target: t }, false)
+    else
+      let (before, a) = match pins do
+        Cons(first, Cons(second, _)) -> (first, second)
+        Cons(first, Nil) -> (-1, first)
+        Nil -> (-1, -1)
+      end
+      planned(c, tool, { d with mode: curve_mode(), points: [point(a, false), point(freeform_handle(before, a, b), false)], target: b }, false)
+    end
+  end
+  -- A canal route: parcels joined through their edges (a corner between diagonal steps), dug as one stroke holding one level;
+  -- [rise] is the most earth moved on one parcel, cut or fill, in voxels.
+  pfn canal_route(c : Ur.Sim.City, tiles : List(Int)) : Preview do
+    let path = List.reverse(skip_open_sea(c, List.reverse(skip_open_sea(c, edge_path(tiles, Nil)))))
+    let p = apply(c, 127, path, { empty_preview(c, path) with length: List.length(path) * 8 }, -1)
+    if !p.valid do p else
+      let rise = List.fold_left(path, 0, fn (most, i) ->
+        if !S.canal_water(p.city, i) || S.canal_water(c, i) do most else
+          let level = S.canal_level(p.city, i)
+          Math.max_int(most, Math.max_int(S.natural_canal_level(c, i) - level, S.canal_fill(c, i, level)))
+        end)
+      { p with rise: rise }
+    end
+  end
+  pfn edge_path(tiles : List(Int), out : List(Int)) : List(Int) do
+    match tiles do
+      Cons(a, Cons(b, rest)) ->
+        let corner = S.index(b % S.width(), a / S.width())
+        let diagonal = int_abs(a % S.width() - b % S.width()) == 1 && int_abs(a / S.width() - b / S.width()) == 1
+        edge_path(Cons(b, rest), if diagonal do Cons(corner, Cons(a, out)) else Cons(a, out) end)
+      Cons(a, Nil) -> List.reverse(Cons(a, out))
+      Nil -> List.reverse(out)
+    end
   end
   pfn skip_open_sea(c : Ur.Sim.City, tiles : List(Int)) : List(Int) do
     match tiles do
