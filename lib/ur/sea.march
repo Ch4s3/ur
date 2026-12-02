@@ -74,15 +74,15 @@ mod Ur.Sea do
     let e = Math.sqrt(fetched /. 5000.0)
     if e < 0.15 do 0.15 else if e > 1.0 do 1.0 else e end end
   end
-  pfn fill(mask : NativeIntArr, heading : Float, a : NativeF32Arr, cell : Int) : NativeF32Arr do
-    if cell >= O.ring_cells() do a else
+  pfn fill(mask : NativeIntArr, heading : Float, a : NativeF32Arr, cell : Int, stop : Int) : NativeF32Arr do
+    if cell >= stop do a else
       let value = if NativeArray.get_int(mask, cell) == 0 do 0.0 else
         let x = int_to_float(cell % O.padded_width()) +. 0.5
         let z = int_to_float(cell / O.padded_width()) +. 0.5
         let ray = fn (h : Float) -> exposed(fetch(mask, x, z, Math.cos(h), Math.sin(h), 0))
         (ray(heading -. 0.19634954) +. ray(heading) +. ray(heading +. 0.19634954)) /. 3.0
       end
-      fill(mask, heading, NativeArray.set_f32(a, cell, value), cell + 1)
+      fill(mask, heading, NativeArray.set_f32(a, cell, value), cell + 1, stop)
     end
   end
   doc "How exposed each padded parcel's water is to a wind blowing toward [sector], 0..1, row-major over the map and its ring (Ur.Ocean.padded_cell): the square root of the open water upwind over 5 km, at least 0.15, averaged across the sector; land is 0."
@@ -91,7 +91,7 @@ mod Ur.Sea do
     exposure_from(mask, sector)
   end
   pfn exposure_from(water : NativeIntArr, sector : Int) : NativeF32Arr do
-    fill(water, sector_heading(sector), NativeArray.make_f32(O.ring_cells(), 0.0), 0)
+    fill(water, sector_heading(sector), NativeArray.make_f32(O.ring_cells(), 0.0), 0, O.ring_cells())
   end
 
   doc "The swell's deep-water wavelength in metres for a sea [height] metres high: Pierson-Moskowitz, as Strata's sea state works it out (Vk.set_sea), kept to 6..60 m."
@@ -147,10 +147,14 @@ mod Ur.Sea do
     swell_from(swell_depths(f, walls), heading, wavelength)
   end
   pfn swell_from(depths : NativeF32Arr, heading : Float, wavelength : Float) : Strata.Waves.Swell do
+    Strata.Waves.finish_solve(begin_swell(depths, heading, wavelength))
+  end
+  -- The same refraction as swell_from, to run a share at a time (Strata.Waves.step_solve).
+  pfn begin_swell(depths : NativeF32Arr, heading : Float, wavelength : Float) : Strata.Waves.SolveWork do
     let w = O.padded_width() * 4
     let h = O.padded_depth() * 4
     let corner = int_to_float(0 - O.ring()) *. 8.0
-    Strata.Waves.solve(depths, w, h, corner, corner, 2.0, Math.cos(heading), Math.sin(heading), wavelength)
+    Strata.Waves.begin_solve_sea(depths, w, h, corner, corner, 2.0, Math.cos(heading), Math.sin(heading), wavelength, wavelength /. 29.9)
   end
 
   fn coast(field : Ur.Ocean.Field, walls : NativeIntArr) : Coast do
@@ -184,13 +188,44 @@ mod Ur.Sea do
     end
   end
   fn sample_coast(coast : Coast, forecast : Forecast, previous : List(LocalWaves)) : LocalWaves do
-    let swell = swell_from(coast.depths, sector_heading(forecast.sector), forecast.wavelength)
-    let exposure = match List.find(previous, fn waves -> waves.sector == forecast.sector) do
-      Some(waves) -> waves.exposure
-      None -> exposure_from(coast.water, forecast.sector)
+    finish_sample(begin_sample_coast(coast, forecast, previous))
+  end
+
+  -- Sampling a coast a share at a time, for a caller with a frame to keep:
+  -- the wind's exposure (unless an earlier sample has it), then the swell.
+  type SampleWork = Exposing(Coast, Forecast, NativeF32Arr, Int) | Swelling(Forecast, NativeF32Arr, Strata.Waves.SolveWork)
+  type SampleStep = SamplePending(SampleWork) | SampleDone(LocalWaves)
+  pfn swelling(coast : Coast, forecast : Forecast, exposure : NativeF32Arr) : SampleWork do
+    Swelling(forecast, exposure, begin_swell(coast.depths, sector_heading(forecast.sector), forecast.wavelength))
+  end
+  doc "Start sampling [coast] under [forecast] as `sample_coast` does, to run with `step_sample_coast`."
+  fn begin_sample_coast(coast : Coast, forecast : Forecast, previous : List(LocalWaves)) : SampleWork do
+    match List.find(previous, fn waves -> waves.sector == forecast.sector) do
+      Some(waves) -> swelling(coast, forecast, waves.exposure)
+      None -> Exposing(coast, forecast, NativeArray.make_f32(O.ring_cells(), 0.0), 0)
     end
-    { sector: forecast.sector, wavelength: forecast.wavelength, exposure: exposure,
-      amplitudes: samples_go(swell, NativeArray.make_f32(S.count(), 0.0), 0) }
+  end
+  doc "Run about [budget] cells' worth of a coast sample (an exposure cell counts 400, a swell cell as Strata.Waves.step_solve counts it): the sample so far, or its waves once done. Any budget gives the waves `sample_coast` gives."
+  fn step_sample_coast(work : SampleWork, budget : Int) : SampleStep do
+    match work do
+      Exposing(coast, forecast, exposure, cell) ->
+        let stop = Math.min_int(O.ring_cells(), cell + Math.max_int(1, budget / 400))
+        let exposure = fill(coast.water, sector_heading(forecast.sector), exposure, cell, stop)
+        if stop < O.ring_cells() do SamplePending(Exposing(coast, forecast, exposure, stop))
+        else SamplePending(swelling(coast, forecast, exposure)) end
+      Swelling(forecast, exposure, solve) ->
+        match Strata.Waves.step_solve(solve, budget) do
+          SolvePending(next) -> SamplePending(Swelling(forecast, exposure, next))
+          SolveDone(swell) -> SampleDone({ sector: forecast.sector, wavelength: forecast.wavelength, exposure: exposure,
+            amplitudes: samples_go(swell, NativeArray.make_f32(S.count(), 0.0), 0) })
+        end
+    end
+  end
+  pfn finish_sample(work : SampleWork) : LocalWaves do
+    match step_sample_coast(work, 1073741824) do
+      SamplePending(next) -> finish_sample(next)
+      SampleDone(waves) -> waves
+    end
   end
   fn matches_forecast(waves : LocalWaves, forecast : Forecast) : Bool do
     waves.sector == forecast.sector && waves.wavelength == forecast.wavelength
