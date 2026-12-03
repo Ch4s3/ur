@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { bindCommands, bindSaves, dayProgress, instantiateUr } from './core.mjs';
 import { cameraProjection, drawingSize, parcelRay, resolutionGovernor, trafficCamera } from './camera.mjs';
-import { drawVisibleSceneRanges, halfSize, indexSceneBatches, pickScene, uploadSceneBatches } from './desktop-render.mjs';
+import { drawVisibleSceneRanges, halfSize, poseCount, indexSceneBatches, pickScene, uploadSceneBatches } from './desktop-render.mjs';
 import { buildDrawbridgeDemo, buildDrawbridgeRow, buildLockDemo, drawbridgeRowLeaves, drawbridgeTaxiSlot } from './lock-demo.mjs';
 
 // Apply upload ranges to a local buffer to check both their contents and offsets.
@@ -79,6 +79,8 @@ assert.equal(governor.scale, 1, 'a fast GPU returns to full resolution');
 assert.deepEqual(halfSize(1801, 1240), [901, 620]);
 
 const path = process.argv[2] ?? '.march/browser-preview/build/core.wasm';
+// The renderer sizes its pose buffer from this; app.mjs refuses a core that poses more.
+assert.equal((await instantiateUr(readFileSync(path))).ur_scene_pose_count(), poseCount, 'the renderer holds as many poses as the core');
 const core = await instantiateUr(readFileSync(path));
 assert.equal(core.ur_step(-3, 0), 1);
 
