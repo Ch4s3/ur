@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bindSaves, instantiateUr } from './core.mjs';
+import { bindCommands, bindSaves, dayProgress, instantiateUr } from './core.mjs';
 import { cameraProjection, drawingSize, parcelRay, resolutionGovernor, trafficCamera } from './camera.mjs';
 import { drawVisibleSceneRanges, halfSize, indexSceneBatches, pickScene, uploadSceneBatches } from './desktop-render.mjs';
 import { buildDrawbridgeDemo, buildDrawbridgeRow, buildLockDemo, drawbridgeRowLeaves, drawbridgeTaxiSlot } from './lock-demo.mjs';
@@ -474,6 +474,52 @@ for (let round = 0; round < 400; round++) {
   }
 }
 assert.equal(pausedLeafFrames, 2000, 'the leaves stay drawn through zoomed-in pause and resume');
+
+// An automatic flood gate's two leaves are bodies at 17640 and 17641. Closed
+// they hold still; when the gate reopens on a calm day they swing apart over
+// a few frames in opposite senses, then hold at the open pose.
+const gated = await instantiateUr(readFileSync(path));
+const gatedCommands = bindCommands(gated), gatedSaves = bindSaves(gated);
+assert.equal(gatedCommands.start(0), 1);
+assert.equal(gatedCommands.found(462), 1);
+assert.equal(gated.ur_set_sea_storms(0), 1);
+const gatedSave = JSON.parse(new TextDecoder().decode(gatedSaves.save({ cx: 0, cz: 0, zoom: 30, yaw: 0 })));
+gatedSave.game.city.canals ??= Array(2640).fill(0);
+gatedSave.game.city.canals[464] = 6;
+gatedSaves.load(new TextEncoder().encode(JSON.stringify(gatedSave)));
+const gatePose = slot => Array.from(new Float32Array(gated.memory.buffer, gated.ur_scene_poses() + (slot + 1) * 32, 8));
+const gateFrame = f => {
+  const count = gated.ur_scene_frame(f * 0.05, 0.05, 1.0, 0, 0.05);
+  const words = new Uint32Array(gated.memory.buffer, gated.ur_scene_ptr(), count * 8);
+  const seen = new Set();
+  for (let i = 7; i < words.length; i += 8) if (words[i] - 1 === 17640 || words[i] - 1 === 17641) seen.add(words[i] - 1);
+  return seen.size;
+};
+const closedPoses = new Set();
+for (let f = 0; f < 60; f++) {
+  assert.equal(gateFrame(f), 2, `both gate leaves are drawn closed (frame ${f})`);
+  closedPoses.add(gatePose(17640).join());
+}
+assert.equal(closedPoses.size, 1, 'a closed gate holds still');
+const closedYaw = [gatePose(17640)[5], gatePose(17641)[5]];
+assert.equal(gatedCommands.beginDay(), 1);
+let gatedProgress;
+for (let phase = 0; phase < 10000; phase++) {
+  gatedProgress = gatedCommands.stepDay();
+  if (gatedProgress !== dayProgress.pending) break;
+}
+assert.equal(gatedProgress, dayProgress.settled);
+const swing = [new Set(), new Set()];
+for (let f = 60; f < 100; f++) {
+  assert.equal(gateFrame(f), 2, `both gate leaves are drawn while opening (frame ${f})`);
+  for (let k = 0; k < 2; k++) swing[k].add(gatePose(17640 + k)[5].toFixed(4));
+}
+for (let k = 0; k < 2; k++) assert.ok(swing[k].size > 5, `gate leaf ${k} swung through ${swing[k].size} angles`);
+const openYaw = [gatePose(17640)[5], gatePose(17641)[5]];
+assert.ok(Math.sign(openYaw[0] - closedYaw[0]) !== Math.sign(openYaw[1] - closedYaw[1]), 'the two leaves turn in opposite directions');
+const held = new Set();
+for (let f = 100; f < 120; f++) { gateFrame(f); held.add(gatePose(17640).join()); }
+assert.equal(held.size, 1, 'an opened gate holds still');
 
 // Past the 40 leaf bodies (20 drawbridges), the rest of the leaves draw as
 // still decks with the city, so no drawbridge loses its deck.

@@ -21,7 +21,7 @@ mod UrBrowser do
   type Motion = { stats : Ur.Sim.Stats, citizens : Ur.Citizens.Roster, walk : Ur.Citizens.WalkMap, fleet : List(Ur.Fleet.Run),
     routes : List(Ur.Food.Trip), food : List(Ur.Food.Trip), sky : DrawnSky,
     eruption : Ur.Session.Eruption, shade_hour : Int, lifts : List(Ur.Lift.Vessel), lift : LiftState,
-    locks : List(Ur.BrowserScene.LockBody), leaves : List(Int), service : Ur.Lift.ServiceRoads, wildlife : Ur.Wildlife.Sightings,
+    locks : List(Ur.BrowserScene.LockBody), gates : List(Ur.BrowserScene.FloodGate), leaves : List(Int), service : Ur.Lift.ServiceRoads, wildlife : Ur.Wildlife.Sightings,
     lake : Option(Ur.CalderaLake.LavaLake), volcano_tick : Int }
   type CoastWork = SurveyCoast(Ur.Ocean.FieldWork) | MeasureCoast(Ur.Ocean.Field)
 
@@ -260,6 +260,9 @@ mod UrBrowser do
       end, locks: match kept do
         Some(m) -> m.locks
         None -> Nil
+      end, gates: match kept do
+        Some(m) -> m.gates
+        None -> Nil
       end, leaves: Scene.drawbridge_leaves(c), service: match kept do
         Some(m) -> m.service
         None -> Ur.Lift.empty_service_frame()
@@ -370,6 +373,7 @@ mod UrBrowser do
       let _ = Scene.vehicles(lifted, lifted, NativeArray.make_f32(CitySim.count(), 0.0), time, clock, time, true, 0)
       Scene.water_buses(lifted, m.lifts, Nil, true)
       let m = { m with locks: Scene.canal_locks(lifted, m.locks, true) }
+      let m = { m with gates: Scene.flood_gate_frame(lifted, m.gates, time) }
       -- Drawbridge leaves rise for waiting boats and lower after them.
       Scene.drawbridges(lifted, m.leaves, 0)
       -- Ferries heave and pitch on the swell the water shader draws; canal
