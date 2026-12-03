@@ -12,9 +12,17 @@ highlighted shoreline parcel to found a harbour. The desktop toolbar provides
 Roads, Zoning, Transit, Utilities, Civic, Terrain, and Layers. Use the tool
 preview to see costs and placement rules. Drag for quick building or use pins
 and **Build** for planned routes and crossings. Choose **Pause**, **1x**,
-**2x**, or **3x** in the top bar. At 1x, a day takes 24 seconds. Days and
-months settle automatically as the clock advances. With the map focused,
-Space toggles pause.
+**2x**, **3x**, or **4x** in the top bar. At 1x, a day takes 1.8 seconds.
+Days and months settle automatically as the clock advances. Space toggles
+pause from anywhere on the page.
+
+Keys, as on the desktop: with the map focused, W A S D or the arrow keys pan,
+Q and E orbit, and Tab cycles the speed (Tab resumes at the current speed when
+paused, and moves focus as usual anywhere but the map). `[` and `]` lower and
+raise income tax, `;` and `'` lower and raise the energy price, and Z undoes.
+With the map focused, F5 saves a PNG of the 3D view instead of reloading the
+page. Reload from the browser's own controls. Safari limits the frame rate to
+60 fps unless the user raises it in its settings.
 The city overview uses Ur's shared startup guide and shows residents, jobs
 filled, and development demand. Use the × on the starter guide to hide tips
 for the current play session.

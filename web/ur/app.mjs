@@ -369,6 +369,40 @@ try {
     }
   }
 
+  // The desktop's bracket and semicolon keys: income tax and the energy price, a step each.
+  const policyKeys = { '[': [-1, 0], ']': [1, 0], ';': [0, -1], "'": [0, 1] };
+  function changePolicy(taxDelta, energyDelta) {
+    if (failed || settling || saving || loading) return;
+    try {
+      if (!commands.policy(taxDelta, energyDelta)) return;
+      const notice = readString(core, core.ur_details_message());
+      refreshToolbar();
+      rebuildScene(false, false, true);
+      if (notice) status.textContent = notice;
+      draw(hovered);
+    } catch (error) {
+      stopSimulation(error);
+    }
+  }
+
+  let screenshotPending = false;
+  // Called right after a frame is drawn: a WebGPU or WebGL canvas can only be read in the task that drew it.
+  function saveScreenshot() {
+    screenshotPending = false;
+    const stamp = new Date().toISOString();
+    canvas.toBlob(blob => {
+      if (!blob) {
+        status.textContent = 'The screenshot could not be saved.';
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `ur-${stamp.slice(0, 10)}-${stamp.slice(11, 16).replace(':', '')}.png`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }, 'image/png');
+  }
+
   function setSpeed(value) {
     if (failed || settling || saving || loading || !core.ur_set_game_speed(value)) return;
     lastFrame = undefined;
@@ -603,6 +637,7 @@ try {
       updateEruptionMap();
       render(parcels, stats[0], hovered, landing, camera,
         { preview, layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
+      if (screenshotPending) saveScreenshot();
     } catch (error) {
       animationFailed = true;
       status.textContent = error.message;
@@ -1880,6 +1915,7 @@ try {
   });
   const cameraKeys = {
     ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
+    w: 'up', a: 'left', s: 'down', d: 'right',
     q: 'orbit-left', e: 'orbit-right', Home: 'reset', '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out',
   };
   const panDirections = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
@@ -1957,6 +1993,23 @@ try {
     if (key === ' ' && event.target.tagName !== 'BUTTON') {
       event.preventDefault();
       if (!event.repeat) setSpeed(activeSpeed() ? 0 : core.ur_game_speed());
+      return;
+    }
+    if (founded && !event.repeat && Object.hasOwn(policyKeys, event.key)) {
+      event.preventDefault();
+      changePolicy(...policyKeys[event.key]);
+      return;
+    }
+    // Tab cycles the speed only on the map; anywhere else it keeps moving focus.
+    if (event.key === 'Tab' && !event.shiftKey && founded && document.activeElement === canvas) {
+      event.preventDefault();
+      setSpeed(core.ur_game_paused() ? core.ur_game_speed() : core.ur_game_speed() % 4 + 1);
+      return;
+    }
+    // F5 saves a picture of the map while it has focus; the page still reloads from the browser's own controls.
+    if (event.key === 'F5' && !event.shiftKey && document.activeElement === canvas) {
+      event.preventDefault();
+      screenshotPending = true;
       return;
     }
     if (key === 'n' && !planSnap.hidden) {
@@ -2038,7 +2091,9 @@ try {
       return;
     }
     if (document.activeElement !== canvas) return;
-    const action = Object.hasOwn(cameraKeys, event.key) ? cameraKeys[event.key] : null;
+    const lower = event.key.toLowerCase();
+    const action = Object.hasOwn(cameraKeys, event.key) ? cameraKeys[event.key]
+      : Object.hasOwn(cameraKeys, lower) ? cameraKeys[lower] : null;
     if (!action) return;
     event.preventDefault();
     moveCamera(action);
