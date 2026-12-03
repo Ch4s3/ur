@@ -48,6 +48,7 @@ mod UrBrowser do
     fn plan_draft_city() : Ur.Sim.City = "ur_plan_draft_city"
     fn new_region_seed() : Int = "ur_new_region_seed"
     fn new_scenario() : Int = "ur_new_scenario"
+    fn demo_number() : Int = "ur_demo_number"
     fn region_option(index : Int) : Int = "ur_region_option"
     fn hold_region(city : Ur.Sim.City) : Unit = "ur_hold_region"
     fn next_sea_storms() : Int = "ur_next_sea_storms"
@@ -250,6 +251,12 @@ mod UrBrowser do
       Some(trips) -> Citizens.restore_with(c, trips, st.routes, st.people, st.job_matches)
       None -> Citizens.refresh_with(c, previous, st.routes, st.people, st.job_matches)
     end
+    -- The sanitation demo starts with its depot crew at work, as the desktop's does.
+    let citizens = if demo_number() == 16 && Option.is_none(kept) && Option.is_none(saved) do
+      List.map(citizens, fn person -> if person.work_position > 0 && CitySim.get(c.plants, person.work) == 16 do
+        { person with location: person.work, target: person.work, activity: 1 }
+      else person end)
+    else citizens end
     publish_eruption(c, eruption)
     let food = Ur.Food.producer_traffic(c, st)
     let lifts = Ur.Lift.routes(c, food)
@@ -298,12 +305,42 @@ mod UrBrowser do
     publish_city(c)
   end
 
+  -- The desktop's demo cities (lib/ur.march, UR_DEMO), by their number. Number 28
+  -- (the metropolitan benchmark) outgrows the wasm memory cap and 29 is a test fixture.
+  pfn demo_city(demo : Int) : Ur.Sim.City do
+    if demo == 2 do Ur.Clock.advance(Ur.Scenario.transit_region(), 600)
+    else if demo == 3 do Ur.Scenario.food_town()
+    else if demo == 4 do Ur.Scenario.first_expansion()
+    else if demo == 5 do Ur.Scenario.civic_town()
+    else if demo == 6 do Ur.Scenario.street_district()
+    else if demo == 7 do Ur.Scenario.parks_and_crossings()
+    else if demo == 8 do Ur.Scenario.green_district()
+    else if demo == 9 do Ur.Scenario.emergency_district()
+    else if demo == 10 do Ur.Scenario.fire_recovery_district()
+    else if demo == 11 do Ur.Scenario.traffic_district()
+    else if demo == 12 do Ur.Scenario.council_district()
+    else if demo == 13 do Ur.Scenario.election_district()
+    else if demo == 14 do Ur.Scenario.wind_district()
+    else if demo == 15 do Ur.Scenario.parking_district()
+    else if demo == 16 do Ur.Scenario.sanitation_district()
+    else if demo == 17 do Ur.Scenario.diagnosis_district()
+    else if demo == 18 do Ur.Scenario.employment_corridor()
+    else if demo == 19 do Ur.Scenario.feeder_demo()
+    else if demo == 20 do Ur.Scenario.advance_freight_days(Ur.Scenario.freight_demo(), 7)
+    else if demo == 21 do Ur.Scenario.council_outcome_demo()
+    else if demo == 22 do Ur.Scenario.advance_freight_days(Ur.Scenario.storm_site(), 1)
+    else if demo == 27 do Ur.Scenario.religious_city()
+    else if demo == 30 do Ur.Scenario.canal_lock_demo()
+    else Ur.Session.new() end end end end end end end end end end end end end end end end end end end end end end end
+  end
+
   pfn start(tool : Int) : Unit do
     Scene.palette()
     Scene.textures(0)
-    let c = if tool == -4 do Ur.Scenario.connected_region()
+    let c = if tool <= -100 do demo_city(-100 - tool)
+      else if tool == -4 do Ur.Scenario.connected_region()
       else if tool == -3 do Ur.BrowserFixture.city()
-      else if tool == -2 do CitySim.new() else Ur.Session.new() end end end
+      else if tool == -2 do CitySim.new() else Ur.Session.new() end end end end
     publish_start(c)
   end
 
@@ -392,6 +429,7 @@ mod UrBrowser do
       let (moment, service) = Scene.sanitation_traffic(c, moment, shift.driver, roads)
       let m = { m with service: service }
       Scene.sanitation_truck(c, moment, shift.driver, hour >= 18 || hour < 6, cutaway)
+      Scene.publish_sanitation(c, moment, shift.driver, cutaway)
       Scene.citizen_vehicles(c, m.walk, Citizens.visible_actors(m.citizens), Nil, hour >= 18 || hour < 6, false, cutaway)
       Scene.scheduled_walkers(c, m.walk, m.citizens)
       let tick = volcano(c, m, cutaway)

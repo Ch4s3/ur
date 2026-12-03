@@ -82,3 +82,14 @@ export function parcelRay({ cx, cz, zoom, yaw }, u, v, aspect = defaultAspect) {
   return [(cx + horizontal * c - distance * s) / 8, (cz - horizontal * s - distance * c) / 8,
     eyeOffset * s / slope, eyeOffset * c / slope];
 }
+
+// The desktop's framing for each demo city (lib/ur.march, UR_DEMO), as [cx, cz, zoom].
+export const demoCameras = Object.freeze({
+  3: [72, 173, 42], 4: [350, 180, 178], 5: [255, 180, 49], 6: [222, 190, 52], 7: [222, 200, 52], 8: [230, 219, 37],
+  9: [250, 177, 43], 10: [249, 178, 37], 11: [107, 150, 71], 12: [78, 151, 52], 13: [78, 151, 52], 14: [102, 174, 72],
+  15: [105, 154, 62], 16: [76, 155, 35], 17: [105, 154, 62], 18: [135, 148, 110], 19: [100, 140, 72], 20: [151, 139, 125],
+  21: [78, 151, 52], 22: [78, 151, 52], 27: [78, 151, 52], 30: [228, 108, 34],
+});
+export const supportedDemos = Object.freeze([2, ...Object.keys(demoCameras).map(Number)]);
+// The demos the desktop starts paused.
+export const pausedDemos = Object.freeze([13, 18, 19, 20, 21, 22, 27]);

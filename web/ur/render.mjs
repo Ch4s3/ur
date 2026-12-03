@@ -1,6 +1,6 @@
 import { depthFormat, desktopRenderer } from './desktop-render.mjs?v=23';
 import { webglRenderer } from './webgl-render.mjs?v=10';
-import { cameraProjection, fitCanvas, resolutionGovernor } from './camera.mjs?v=5';
+import { cameraProjection, fitCanvas, resolutionGovernor } from './camera.mjs?v=6';
 import { configureWebGPUCanvas, requestWebGPUDevice, withDeadline } from '../host.mjs';
 
 export async function makeRenderer(canvas, width, depth, rasterSun, atlasLayers) {

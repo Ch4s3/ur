@@ -125,6 +125,8 @@ void ur_crossing_built(int64_t built) { crossing_built = built != 0; }
 void *ur_load(void) { return city; }
 int64_t ur_new_region_seed(void) { return new_region_seed; }
 int64_t ur_new_scenario(void) { return new_scenario; }
+static int demo_number;
+int64_t ur_demo_number(void) { return demo_number; }
 int64_t ur_region_option(int64_t index) { return region_options[index]; }
 void ur_hold_region(void *next) { city = next; }
 int64_t ur_next_sea_storms(void) { return next_sea_storms; }
@@ -253,7 +255,8 @@ static int step_settlement(int mode) {
 }
 
 EXPORT(ur_step) int ur_step(int action, int parcel) {
-    if (settling || (!city && (action < -4 || action >= 0)) || (city && action < 0) || action > 3 ||
+    int demo = action <= -100 && action > -200;
+    if (settling || (!city && ((action < -4 && !demo) || action >= 0)) || (city && action < 0) || action > 3 ||
         (action > 0 && (parcel < 0 || parcel >= 2640))) return 0;
     if (action == 0) {
         if (!begin_settlement(SETTLE_MONTH)) return 0;
@@ -266,6 +269,12 @@ EXPORT(ur_step) int ur_step(int action, int parcel) {
     run_command(action);
     if (founding) street_clock = initial_clock / 1000.0;
     return 1;
+}
+/* Starts the desktop's demo city number demo (see demo_city in ur_browser.march) on a new session. */
+EXPORT(ur_start_demo) int ur_start_demo(int demo) {
+    if (city || demo < 2 || demo > 30 || demo == 28 || demo == 29 || (demo > 22 && demo < 27)) return 0;
+    demo_number = demo;
+    return ur_step(-100 - demo, 0);
 }
 EXPORT(ur_overpass) int ur_overpass(int start, int end) {
     if (!has_idle_city() || info[0] < 0 || start < 0 || start >= 2640 || end < 0 || end >= 2640) return 0;
@@ -1675,6 +1684,46 @@ static void camera_axes(float *right, float *upward, float *forward) {
     upward[0] = -slope * s / length; upward[1] = offset / length; upward[2] = -slope * c / length;
     forward[0] = -offset * s / length; forward[1] = -slope / length; forward[2] = -offset * c / length;
 }
+/* The trash truck on its round, published each frame by Ur.BrowserScene.publish_sanitation
+ * for the popup: where it is, who drives, and the planned route's legs (world voxels). */
+enum { TRUCK_LEGS = 256 };
+static struct { int visible, driver, load, stage, pickup, kind; double x, y, z; char text[3][96]; } truck;
+static int32_t truck_leg_words[1 + TRUCK_LEGS * 7];
+void ur_scene_truck(int64_t visible, double x, double y, double z, int64_t driver, int64_t load, int64_t stage,
+                    int64_t pickup, int64_t kind, void *name, void *status, void *destination) {
+    truck.visible = (int)visible; truck.x = x; truck.y = y; truck.z = z;
+    truck.driver = (int)driver; truck.load = (int)load; truck.stage = (int)stage; truck.pickup = (int)pickup; truck.kind = (int)kind;
+    copy_text(truck.text[0], sizeof truck.text[0], name);
+    copy_text(truck.text[1], sizeof truck.text[1], status);
+    copy_text(truck.text[2], sizeof truck.text[2], destination);
+    truck_leg_words[0] = 0;
+}
+void ur_scene_truck_leg(int64_t ax, int64_t ay, int64_t az, int64_t bx, int64_t by, int64_t bz, int64_t colour) {
+    if (truck_leg_words[0] >= TRUCK_LEGS) return;
+    int32_t *leg = truck_leg_words + 1 + truck_leg_words[0]++ * 7;
+    leg[0] = (int32_t)ax; leg[1] = (int32_t)ay; leg[2] = (int32_t)az;
+    leg[3] = (int32_t)bx; leg[4] = (int32_t)by; leg[5] = (int32_t)bz; leg[6] = (int32_t)colour;
+}
+static double truck_values[8];
+static uint32_t truck_text[3];
+/* [visible, sx, sy, driver, load, stage, pickup, kind] for a w x h view (Ur.Scene.world_point). */
+EXPORT(ur_truck_info) uintptr_t ur_truck_info(double w, double h, double cx, double cz, double zoom, double yaw) {
+    double s = march_math_sin(yaw), c = march_math_cos(yaw), scale = w / (2 * zoom);
+    double x = truck.x * 0.25 - cx, y = truck.y * 0.25 - 3.0, z = truck.z * 0.25 - cz;
+    truck_values[0] = truck.visible && truck.driver >= 0;
+    truck_values[1] = w * 0.5 + (x * c - z * s) * scale;
+    truck_values[2] = h * 0.5 - (y * 0.795 - (x * s + z * c) * 0.607) * scale;
+    truck_values[3] = truck.driver; truck_values[4] = truck.load; truck_values[5] = truck.stage;
+    truck_values[6] = truck.pickup; truck_values[7] = truck.kind;
+    return (uintptr_t)truck_values;
+}
+/* Pointers to the driver, status and destination text of the last ur_truck_info. */
+EXPORT(ur_truck_text) uintptr_t ur_truck_text(void) {
+    for (int i = 0; i < 3; i++) truck_text[i] = (uint32_t)(uintptr_t)truck.text[i];
+    return (uintptr_t)truck_text;
+}
+/* [count, then ax, ay, az, bx, by, bz, colour per leg], in world voxels. */
+EXPORT(ur_truck_route) uintptr_t ur_truck_route(void) { return (uintptr_t)truck_leg_words; }
 static void draw_spray(void) {
     float right[3], upward[3], forward[3];
     camera_axes(right, upward, forward);

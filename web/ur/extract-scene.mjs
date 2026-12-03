@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 const [input, output] = process.argv.slice(2);
 const scene = readFileSync(input, 'utf8');
+const hud = readFileSync(new URL('hud.march', pathToFileURL(input)), 'utf8');
 const reef = readFileSync(new URL('reef_render.march', pathToFileURL(input)), 'utf8');
 function definition(name, kind = 'p?fn', from = scene) {
   const source = from.match(new RegExp(`^  ${kind} ${name}\\b[\\s\\S]*?(?=^  (?:p?fn |type |doc |--)|^end$)`, 'm'));
@@ -212,6 +213,8 @@ ${['Lighting', 'CarPose', 'RaisedDeck', 'Projection', 'FloodProbe', 'Peak', 'Puf
     fn browser_footprint(slot : Int, x : Float, y : Float, z : Float, dx : Float, dz : Float, length : Float, width : Float) : Unit = "ur_scene_footprint"
     fn browser_night() : Int = "ur_scene_night"
     fn browser_failed() : Unit = "ur_scene_failed"
+    fn browser_truck(visible : Int, x : Float, y : Float, z : Float, driver : Int, load : Int, stage : Int, pickup : Int, kind : Int, name : String, status : String, destination : String) : Unit = "ur_scene_truck"
+    fn browser_truck_leg(ax : Int, ay : Int, az : Int, bx : Int, by : Int, bz : Int, colour : Int) : Unit = "ur_scene_truck_leg"
     fn browser_network(x : Int, y : Int, z : Int, words : NativeI32Arr, count : Int) : Unit = "ur_network_quads"
   end
   fn browser_chunk_begin(slot : Int, x : Int, y : Int, z : Int, level : Int) : Bool do
@@ -367,6 +370,49 @@ ${browserPieces()}
       Map.insert(out, gate_key(gate.lot, gate.side), { gate with slot: -2 }, Map.int_cmp))
     List.map(refresh_gates(c, sites, by_site, time, 0), fn gate ->
       if gate.moving do { gate with moving: time -. gate.since < gate_time() } else gate end)
+  end
+
+${definition('depot_worker_name', 'p?fn', hud)}
+
+  -- The trash truck popup's route, a leg at a time in world voxels, coloured as
+  -- Ur.Hud.trash_route does: 0 to the pickup, 1 to disposal, 2 back to the depot.
+  pfn publish_truck_legs(c : Ur.Sim.City, route : List(Int), run : Ur.Sim.WasteRun, leg : Int, returning : Bool) : Unit do
+    match route do
+      Cons(a, Cons(b, rest)) ->
+        let returning = returning || a == run.site
+        let direction = S.direction(a, b)
+        let ox = if direction == 2 do 5 else if direction == 3 do -5 else 0 end end
+        let oz = if direction == 1 do 5 else if direction == 0 do -5 else 0 end end
+        let colour = if returning do 2 else if leg < run.pickup_leg do 0 else 1 end end
+        browser_truck_leg(a % S.width() * 32 + 16 + ox, S.get(c.heights, a) + 3, a / S.width() * 32 + 16 + oz,
+          b % S.width() * 32 + 16 + ox, S.get(c.heights, b) + 3, b / S.width() * 32 + 16 + oz, colour)
+        publish_truck_legs(c, Cons(b, rest), run, leg + 1, returning)
+      _ -> ()
+    end
+  end
+
+  -- What the browser's truck popup shows, as Ur.Hud.truck_popup words it.
+  fn publish_sanitation(c : Ur.Sim.City, moment : Option(SanitationMoment), driver : Int, section : Bool) : Unit do
+    match moment do
+      Some(m) ->
+        let p = sanitation_vehicle(c, m, section)
+        if driver < 0 || !p.visible do browser_truck(0, 0.0, 0.0, 0.0, -1, 0, 0, -1, 0, "", "", "") else
+          let pickup = m.run.pickup
+          let destination = if m.stage < 2 do "Collection · " ++ int_to_string(pickup % S.width()) ++ ", " ++ int_to_string(pickup / S.width())
+            else if m.stage < 4 do S.facility_name(m.run.kind) else "Trash collection depot" end end
+          let status = match m.stage do
+            0 -> "Heading to pickup"
+            1 -> "Collecting trash"
+            2 -> "Hauling to disposal"
+            3 -> "Unloading"
+            _ -> "Returning to depot"
+          end
+          browser_truck(1, p.x, p.y +. 3.0, p.z, driver, m.load, m.stage, pickup, m.run.kind,
+            depot_worker_name(driver) ++ "  #" ++ int_to_string(driver), status, destination)
+          publish_truck_legs(c, m.run.route, m.run, 0, false)
+        end
+      None -> browser_truck(0, 0.0, 0.0, 0.0, -1, 0, 0, -1, 0, "", "", "")
+    end
   end
 
   -- A drawbridge leaf's body: past the locks, below POSE_LIMIT (40 leaves, 20 bridges).
