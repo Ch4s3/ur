@@ -1449,8 +1449,13 @@ mod Ur.Sim do
     let other = neighbour(lot, side)
     canal_water(c, other) && get(c.canals, other) == 2 && canal_face_level(c, other, opposite(side)) < 0
   end
+  doc "The most a canal raises the ground to hold its level, in voxels."
+  fn canal_fill_limit() : Int do 16 end
+  doc "The voxels a canal at [level] raises parcel [lot] by to hold it: enough that its natural level reaches the level."
+  fn canal_fill(c : City, lot : Int, level : Int) : Int do Math.max_int(0, level + 2 - get(c.heights, lot)) end
   pfn canal_ground_level(c : City, lot : Int, level : Int) : Result(Int, String) do
-    if natural_canal_level(c, lot) < level do Err("The land falls away here. Build a navigation lock to step the canal down.")
+    if natural_canal_level(c, lot) < level && (lot == c.harbour_basin || canal_fill(c, lot, level) > canal_fill_limit()) do
+      Err("End the canal at the last blue parcel and add a lock there.")
     else if get(c.heights, lot) - level > 26 do Err("Too deep to cut. Step the canal up with a navigation lock.")
     else Ok(level) end end
   end
@@ -1469,7 +1474,8 @@ mod Ur.Sim do
   -- A canal's price: the flat price plus a share for each voxel the water sits below the parcel's natural level, tripling at 24 voxels.
   pfn canal_dig_price(c : City, lot : Int) : Int do
     match stroke_canal_level(c, lot) do
-      Ok(level) -> 140 * (24 + 2 * Math.max_int(0, natural_canal_level(c, lot) - level)) / 24
+      Ok(level) -> 140 * (24 + 2 * Math.max_int(0, natural_canal_level(c, lot) - level)) / 24 +
+        (canal_fill(c, lot, level) + 7) / 8 * cost(c, lot, 6)
       Err(_) -> 140
     end
   end
@@ -7210,8 +7216,11 @@ mod Ur.Sim do
           Err(reason) -> { c with message: reason }
           Ok(level) ->
             if c.cash < price do { c with message: "Not enough funds to dig the canal." }
-            else { c with canals: NativeArray.set_int(c.canals, lot, 1), canal_levels: NativeArray.set_int(c.canal_levels, lot, level),
-              cash: c.cash - price, message: "Canal dug." } end
+            else
+              let fill = canal_fill(c, lot, level)
+              { c with canals: NativeArray.set_int(c.canals, lot, 1), canal_levels: NativeArray.set_int(c.canal_levels, lot, level),
+                heights: if fill > 0 do NativeArray.set_int(c.heights, lot, level + 2) else c.heights end,
+                cash: c.cash - price, message: "Canal dug." } end
         end
       end end end end
     else if tool == 128 && works == 0 do lock_on_land(c, lot, price)

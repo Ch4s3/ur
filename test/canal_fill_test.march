@@ -1,0 +1,36 @@
+-- Canal fill: a dug canal holds its level over low ground by raising it, up to 16 voxels, at a Raise land step per 8.
+mod CanalFillTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+
+  pfn strip(low : Int) : Ur.Sim.City do
+    let base = S.new()
+    let heights = List.fold_left([(25, 20), (26, 20), (27, low)], base.heights, fn (hs, step) ->
+      match step do (x, h) -> NativeArray.set_int(hs, S.index(x, 13), h) end)
+    { base with heights: heights, cash: base.cash + 100000 }
+  end
+  pfn dig(c : Ur.Sim.City) : Ur.Build.Preview do Ur.Build.preview(c, 127, S.index(25, 13), S.index(27, 13)) end
+
+  fn main(_cap : Cap(IO)) : Unit do
+    let low = S.index(27, 13)
+    let flat = dig(strip(20))
+    Test.assert_true(flat.valid && flat.changed, "a canal digs along level ground: " ++ flat.reason)
+    let filled = dig(strip(12))
+    Test.assert_true(filled.valid && filled.changed, "a canal carries on over lower ground: " ++ filled.reason)
+    Test.assert_eq_int(S.get(filled.city.canal_levels, low), 16, "holding the level it started at")
+    Test.assert_eq_int(S.get(filled.city.heights, low), 18, "on ground raised just enough to hold it")
+    Test.assert_eq_int(filled.cost, flat.cost + 180, "for one Raise land step on top of the digging")
+    let deepest = dig(strip(2))
+    Test.assert_true(deepest.valid, "16 voxels of fill is allowed: " ++ deepest.reason)
+    Test.assert_eq_int(deepest.cost, flat.cost + 360, "charged two steps")
+    let too_low = dig(strip(1))
+    Test.assert_true(!too_low.valid, "17 voxels of fill is refused")
+    Test.assert_eq_int(too_low.blocked, low, "at the parcel that is too low")
+    Test.assert_true(too_low.reason == "End the canal at the last blue parcel and add a lock there.", "asking for a lock: " ++ too_low.reason)
+    let c = strip(12)
+    let built = { c with buildings: NativeArray.set_int(c.buildings, low, 1), zones: NativeArray.set_int(c.zones, low, 1) }
+    Test.assert_true(!(dig(built)).valid, "a building on the low parcel stops the canal")
+    Authority.must(println("Canal fill checks passed"))
+  end
+end

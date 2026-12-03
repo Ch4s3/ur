@@ -70,10 +70,13 @@ mod CanalTest do
   pfn falls_away() : Unit do
     let a = S.index(5, 10)
     let b = S.index(6, 10)
-    let slope = set_heights(fixture(), 10, 5, [20, 4])
+    -- a drop the canal can fill (up to 16 voxels) is graded; one past it needs a lock
+    let filled = Ur.Build.preview(set_heights(fixture(), 10, 5, [20, 4]), 127, a, b)
+    Test.assert_true(filled.valid && S.canal_level(filled.city, b) == 16, "A stroke fills ground that falls away a little")
+    let slope = set_heights(fixture(), 10, 5, [20, 1])
     let dug = Ur.Build.preview(slope, 127, a, b)
     Test.assert_true(!dug.valid && dug.blocked == b, "The low parcel blocks the stroke")
-    Test.assert_true(String.contains(dug.reason, "falls away"), "Falling ground names a lock")
+    Test.assert_true(String.contains(dug.reason, "add a lock"), "Falling ground names a lock")
     Test.assert_true(S.get(dug.city.canals, a) == 0, "A refused stroke digs nothing")
   end
 
