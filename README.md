@@ -128,7 +128,7 @@ and a positive monthly budget.
 | Q / E | Orbit the city |
 | Scroll wheel or + / − | Zoom in / out |
 | Space | Pause / resume |
-| Tab | Cycle 1x / 2x / 3x speed |
+| Tab | Cycle 1x / 2x / 3x / 4x speed (resumes at the current speed when paused) |
 | Left / right bracket | Lower / raise tax |
 | Semicolon / apostrophe | Lower / raise energy price |
 | F5 | Screenshot (`STRATA_SHOT`, default `strata_shot.ppm`) |
@@ -138,8 +138,8 @@ and a positive monthly budget.
 | Enter / Backspace | Build a utility waypoint draft or remove its last point |
 | Escape | Cancel an active draft or open/close the game menu |
 
-Hover a parcel for a development explanation. Each simulation month takes one
-second at 1x speed. Roads permit at most 3 m of elevation change between parcels.
+Hover a parcel for a development explanation. A simulation day takes 1.8
+seconds at 1x speed, so a month of 30 days takes 54. Roads permit at most 3 m of elevation change between parcels.
 The founding map is 480 x 352 m, with 8 m planning parcels and 0.25 m voxel geometry. Terrain contours are sampled on a 1 m grid with
 quarter-metre elevation steps. Buildings use quarter-metre detail throughout.
 

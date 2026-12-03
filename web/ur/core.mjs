@@ -88,7 +88,7 @@ export async function instantiateUr(source) {
 const abiVersion = 1;
 const opcode = Object.freeze({
   start: 1, found: 2, advanceMonth: 3, plan: 4, facility: 5, undo: 6, beginMonth: 7, stepMonth: 8,
-  beginDay: 9, stepDay: 10,
+  beginDay: 9, stepDay: 10, policy: 11,
 });
 const settlementProgress = Object.freeze({ pending: 1, settled: 2 });
 export { settlementProgress as dayProgress, settlementProgress as monthProgress };
@@ -129,6 +129,7 @@ export function bindCommands(core) {
         points.length, ...points.flatMap(point => [point.lot, Number(point.flip)])),
     facility: (lot, action) => send(opcode.facility, lot, action),
     undo: () => send(opcode.undo),
+    policy: (taxDelta, energyDelta) => send(opcode.policy, taxDelta, energyDelta),
   };
 }
 

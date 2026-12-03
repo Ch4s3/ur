@@ -89,6 +89,14 @@ mod Ur.BrowserDetails do
     end
   end
 
+  -- A step of income tax and energy price from the keyboard, with the council's veto of a tax increase.
+  fn set_policy(city : Ur.Sim.City, tax_delta : Int, energy_delta : Int) : Ur.Sim.City do
+    let next = S.policy(city, tax_delta, energy_delta)
+    if Council.policy_block(next, city) do
+      { next with tax: city.tax, message: Council.member(next, Council.sponsor(next)) ++ " blocked the tax increase. See Details / Council." }
+    else next end
+  end
+
   pfn adjust_policy(result : ClickResult, mx : Float, my : Float, w : Float, h : Float) : ClickResult do
     let city = result.city
     let (row, delta) = Hud.policy_at(mx, my, w, h, S.valid(city.harbour), result.details.tab)

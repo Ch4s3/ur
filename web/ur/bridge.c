@@ -352,7 +352,9 @@ void ur_details_report(int64_t committed, int64_t lot, int64_t map_layer, int64_
     memcpy(details_result, values, sizeof values);
 }
 
+static unsigned details_commits;
 void ur_details_commit(void *next, int64_t undo, void *message) {
+    ++details_commits;
     if (undo < 0) undo_count = 0;
     else if (undo > 0) remember_city();
     city = next;
@@ -686,7 +688,7 @@ EXPORT(ur_undo) int ur_undo(void) {
 
 enum { UR_ABI_VERSION = 1, COMMAND_HEADER_WORDS = 2, PLAN_WORDS = 10 };
 enum { START_CITY = 1, FOUND_HARBOUR, ADVANCE_MONTH, PLAN_BUILD, EDIT_FACILITY, UNDO_EDIT,
-       BEGIN_MONTH, STEP_MONTH, BEGIN_DAY, STEP_DAY };
+       BEGIN_MONTH, STEP_MONTH, BEGIN_DAY, STEP_DAY, SET_POLICY };
 static int32_t command_buffer[COMMAND_HEADER_WORDS + PLAN_WORDS + PIN_LIMIT * 2];
 
 EXPORT(ur_abi_version) unsigned ur_abi_version(void) { return UR_ABI_VERSION; }
@@ -716,6 +718,24 @@ static int apply_plan_command(const int32_t *args, unsigned words) {
     return ur_plan(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]);
 }
 
+/* Income tax and energy price, one step each way, as the desktop's bracket and semicolon keys change them.
+ * The result is 1 when the city changed or the council blocked a tax increase (its message is in
+ * ur_details_message), 0 when nothing happened: a clamped step or no founded city. */
+enum { POLICY_COMMAND = 30 };
+static int policy_tax_delta, policy_energy_delta;
+int64_t ur_policy_tax_delta(void) { return policy_tax_delta; }
+int64_t ur_policy_energy_delta(void) { return policy_energy_delta; }
+EXPORT(ur_policy) int ur_policy(int tax_delta, int energy_delta) {
+    if (!has_idle_city() || info[0] < 0 || tax_delta < -1 || tax_delta > 1 || energy_delta < -1 || energy_delta > 1 ||
+        (tax_delta == 0 && energy_delta == 0)) return 0;
+    unsigned before = details_commits;
+    details_message[0] = '\0';
+    policy_tax_delta = tax_delta;
+    policy_energy_delta = energy_delta;
+    run_command(POLICY_COMMAND);
+    return details_commits != before;
+}
+
 EXPORT(ur_apply_command) int ur_apply_command(unsigned words) {
     if (words < COMMAND_HEADER_WORDS || words > ur_command_capacity() || command_buffer[0] != UR_ABI_VERSION) return 0;
     const int32_t *args = command_buffer + COMMAND_HEADER_WORDS;
@@ -733,6 +753,7 @@ EXPORT(ur_apply_command) int ur_apply_command(unsigned words) {
       case STEP_MONTH: return length == 0 ? step_settlement(SETTLE_MONTH) : 0;
       case BEGIN_DAY: return length == 0 && begin_settlement(SETTLE_DAY);
       case STEP_DAY: return length == 0 ? step_settlement(SETTLE_DAY) : 0;
+      case SET_POLICY: return length == 2 && ur_policy(args[0], args[1]);
       default: return 0;
     }
 }

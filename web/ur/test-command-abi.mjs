@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bindCommands, bindSaves, bindSnapshot, dayProgress, instantiateUr, readCalendar, readOverview } from './core.mjs';
+import { bindCommands, bindSaves, bindSnapshot, dayProgress, instantiateUr, readCalendar, readOverview, readString } from './core.mjs';
 
 const path = process.argv[2] ?? '.march/browser-preview/build/core.wasm';
 const core = await instantiateUr(readFileSync(path));
@@ -152,4 +152,40 @@ assert.equal(openGate.canals[464], 5, 'the automatic gate reopens on a calm day'
 assert.equal(openGate.flood_active, false);
 assert.equal(gate.ur_day_scene_changed(), 1, 'a reopened gate must refresh the scene');
 
-console.log('Versioned browser commands passed validation, construction, settlement and undo.');
+// Policy keys: one step of income tax and energy price, clamped, with the council's veto.
+const policy = await instantiateUr(readFileSync(path));
+const policyCommands = bindCommands(policy);
+const policySaves = bindSaves(policy);
+const policyCity = () => JSON.parse(new TextDecoder().decode(policySaves.save(camera))).game.city;
+const policyMessage = () => readString(policy, policy.ur_details_message());
+assert.equal(policyCommands.start(0), 1);
+assert.equal(policyCommands.policy(1, 0), 0, 'policy needs a founded city');
+assert.equal(policyCommands.found(462), 1);
+const startTax = policyCity().tax, startEnergy = policyCity().energy, startUndo = policy.ur_undo_count();
+assert.equal(policyCommands.policy(0, 0), 0, 'a policy step moves something');
+assert.equal(policyCommands.policy(2, 0), 0, 'a policy step is one unit');
+assert.equal(policyCommands.policy(1, 0), 1);
+assert.equal(policyCity().tax, startTax + 1);
+assert.equal(policyCity().energy, startEnergy);
+assert.equal(policyCommands.policy(0, -1), 1);
+assert.equal(policyCity().energy, startEnergy - 1);
+assert.equal(policy.ur_undo_count(), startUndo, 'policy changes are not undoable');
+for (let i = 0; i < 40; i++) policyCommands.policy(1, 0);
+assert.equal(policyCity().tax, 25, 'income tax stops at 25');
+assert.equal(policyCommands.policy(1, 0), 0, 'a clamped step changes nothing');
+for (let i = 0; i < 40; i++) policyCommands.policy(-1, 0);
+assert.equal(policyCity().tax, 0, 'income tax stops at 0');
+for (let i = 0; i < 40; i++) policyCommands.policy(0, 1);
+assert.equal(policyCity().energy, 12, 'the energy price stops at 12');
+for (let i = 0; i < 40; i++) policyCommands.policy(0, -1);
+assert.equal(policyCity().energy, 1, 'the energy price stops at 1');
+const held = JSON.parse(new TextDecoder().decode(policySaves.save(camera)));
+held.game.city.council[0] = 2;
+policySaves.load(new TextEncoder().encode(JSON.stringify(held)));
+const heldTax = policyCity().tax;
+assert.equal(policyCommands.policy(1, 0), 1, 'a blocked raise still reports its message');
+assert.equal(policyCity().tax, heldTax, 'the council blocks a tax increase');
+assert.match(policyMessage(), /blocked the tax increase/);
+assert.equal(policyCommands.policy(-1, 0), heldTax > 0 ? 1 : 0, 'a cut is never blocked');
+
+console.log('Versioned browser commands passed validation, construction, settlement, policy and undo.');

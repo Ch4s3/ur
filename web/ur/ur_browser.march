@@ -69,6 +69,8 @@ mod UrBrowser do
     fn street_clock() : Float = "ur_street_clock"
     fn overlay_layer() : Int = "ur_overlay_layer"
     fn facility_action() : Int = "ur_facility_action_code"
+    fn policy_tax_delta() : Int = "ur_policy_tax_delta"
+    fn policy_energy_delta() : Int = "ur_policy_energy_delta"
     fn inspection_hour() : Int = "ur_inspection_hour"
     fn overlay_count() : Int = "ur_overlay_count"
     fn browser_save_failed(message : String) : Unit = "ur_browser_save_error"
@@ -671,6 +673,16 @@ mod UrBrowser do
     else write_details(Ur.BrowserDetails.map_pick(c, view, details_argument(), details_layer())) end end end
   end
 
+  -- Command 30: a step of income tax and energy price from the keyboard (ur_policy).
+  pfn set_policy(c : Ur.Sim.City) : Unit do
+    let next = Ur.BrowserDetails.set_policy(c, policy_tax_delta(), policy_energy_delta())
+    if next.tax != c.tax || next.energy != c.energy || next.message != c.message do
+      let _ = details_commit(next, 0, if next.message == c.message do "" else next.message end)
+      let _ = update_activity(c, next)
+      publish_edit(next, load_motion(), street_phase(street_clock()))
+    else () end
+  end
+
   fn main() : Unit needs IO.Foreign, IO.Console, IO.Process, Window do
     let tool = command()
     if tool == 0 do advance_day_step()
@@ -704,6 +716,7 @@ mod UrBrowser do
       Ur.BrowserInspector.inspect(load(), motion.stats, parcel(), inspection_hour())
     else if tool == 17 do Ur.BrowserInspector.edit_facility(load(), parcel(), facility_action())
     else if tool == 18 do step_emergencies(load(), load_motion())
+    else if tool == 30 do set_policy(load())
     else if tool == 19 do start_region()
     else if tool == 20 do survey_region(load())
     else if tool == 21 do
@@ -780,6 +793,6 @@ mod UrBrowser do
       else CitySim.act(city, parcel(), tool) end
       let clock = if city.harbour < 0 do Ur.Session.clock_seconds(next) else street_clock() end
       publish_edit(next, previous, clock)
-    end end end end end end end end end end end end end end end end end end end end end end end end end end end
+    end end end end end end end end end end end end end end end end end end end end end end end end end end end end
   end
 end
