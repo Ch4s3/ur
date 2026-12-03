@@ -460,6 +460,21 @@ assert.ok(loweredAfter > 0, 'the leaves lower after the taxi has passed');
 assert.ok(roadUsers > 0, 'road traffic crosses the drawbridge');
 assert.equal(onRaisedLeaf, 0, `no road user is on a raised leaf (${onRaisedLeaf} of ${roadUsers} sightings)`);
 
+// Fully zoomed in over the drawbridge, alternate paused frames (dt 0) with
+// running ones for as long as the taxi keeps raising and lowering the leaves.
+// A paused frame once trapped in ur_scene_frame while the leaves were moving.
+drawbridge.ur_set_view(76, 100, 18, 1.6, 0);
+let pausedLeafFrames = 0;
+for (let round = 0; round < 400; round++) {
+  for (let k = 0; k < 5; k++) drawbridge.ur_scene_frame(round * 0.25 + 200, 0, 0.5, 0, 0.05);
+  for (let k = 0; k < 5; k++) {
+    const count = drawbridge.ur_scene_frame(round * 0.25 + 200 + k * 0.05, 0.05, 0.5, 0, 0.05);
+    const words = new Uint32Array(drawbridge.memory.buffer, drawbridge.ur_scene_ptr(), count * 8);
+    for (let i = 7; i < words.length; i += 8) if (words[i] - 1 === 17600) { pausedLeafFrames++; break; }
+  }
+}
+assert.equal(pausedLeafFrames, 2000, 'the leaves stay drawn through zoomed-in pause and resume');
+
 // Past the 40 leaf bodies (20 drawbridges), the rest of the leaves draw as
 // still decks with the city, so no drawbridge loses its deck.
 const row = buildDrawbridgeRow(await instantiateUr(readFileSync(path)));
