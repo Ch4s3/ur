@@ -64,6 +64,8 @@ mod UrBrowser do
     fn road_snap_value(index : Int) : Float = "ur_road_snap_value"
     fn road_snap_straight() : Int = "ur_road_snap_straight"
     fn road_snap_result(lot : Int) : Unit = "ur_road_snap_result"
+    fn publish_citizen_pick(id : Int) : Unit = "ur_citizen_pick_result"
+    fn citizen_inspect_id() : Int = "ur_citizen_inspect_id"
     fn prior_scene_tick() : Int = "ur_prior_scene_tick"
     fn prior_phase() : Float = "ur_prior_phase"
     fn phase() : Float = "ur_phase"
@@ -725,6 +727,20 @@ mod UrBrowser do
     else () end
   end
 
+  -- Commands past 30: picks and inspections of things in the frame (citizens, utilities).
+  pfn extra_command(tool : Int) : Unit do
+    if tool == 31 do
+      let m = load_motion()
+      let view = { w: road_snap_value(0), h: road_snap_value(1), cx: road_snap_value(2), cz: road_snap_value(3),
+        zoom: road_snap_value(4), yaw: road_snap_value(5) }
+      publish_citizen_pick(Scene.citizen_pick(load(), m.walk, view, Citizens.visible_people(m.citizens),
+        road_snap_value(6), road_snap_value(7)))
+    else if tool == 32 do
+      let m = load_motion()
+      Ur.BrowserInspector.citizen(load(), m.stats, m.citizens, citizen_inspect_id())
+    else () end end
+  end
+
   fn main() : Unit needs IO.Foreign, IO.Console, IO.Process, Window do
     let tool = command()
     if tool == 0 do advance_day_step()
@@ -823,6 +839,7 @@ mod UrBrowser do
         publish_edit(c, previous, street_clock())
         crossing_built(1)
       else () end
+    else if tool >= 31 do extra_command(tool)
     else if tool < 0 do start(tool)
     else
       let city = load()
@@ -835,6 +852,6 @@ mod UrBrowser do
       else CitySim.act(city, parcel(), tool) end
       let clock = if city.harbour < 0 do Ur.Session.clock_seconds(next) else street_clock() end
       publish_edit(next, previous, clock)
-    end end end end end end end end end end end end end end end end end end end end end end end end end end end end
+    end end end end end end end end end end end end end end end end end end end end end end end end end end end end end
   end
 end

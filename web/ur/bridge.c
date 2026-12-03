@@ -295,7 +295,8 @@ EXPORT(ur_landings) uintptr_t ur_landings(void) { return (uintptr_t)landings; }
 enum { TOOLBAR_COMMAND = 9, BUILD_COMMAND = 10, LAYER_COMMAND = 11, REFRESH_COMMAND = 12,
        SAVE_COMMAND = 13, LOAD_COMMAND = 14, RESTORE_COMMAND = 15, INSPECT_COMMAND = 16, FACILITY_EDIT_COMMAND = 17,
        EMERGENCY_COMMAND = 18, NEW_REGION_COMMAND = 19, SURVEY_REGION_COMMAND = 20, SET_SEA_STORMS_COMMAND = 21,
-       ROAD_SNAP_COMMAND = 22, DETAILS_COMMAND = 23, CITY_NAME_COMMAND = 24 };
+       ROAD_SNAP_COMMAND = 22, DETAILS_COMMAND = 23, CITY_NAME_COMMAND = 24,
+       CITIZEN_PICK_COMMAND = 31, CITIZEN_INSPECT_COMMAND = 32 };
 
 EXPORT(ur_sea_storms) int ur_sea_storms(void) { return sea_storms; }
 EXPORT(ur_region_seed) double ur_region_seed(void) { return (double)region_seed; }
@@ -506,6 +507,17 @@ EXPORT(ur_inspect) unsigned ur_inspect(int lot, int hour) {
     selected = lot;
     inspector_hour = hour;
     run_command(INSPECT_COMMAND);
+    return inspector_count;
+}
+
+static int citizen_inspect_id;
+/* The citizen panel's rows for citizen id, in the inspector's row buffer; 0 if they have gone. */
+EXPORT(ur_citizen_inspect) unsigned ur_citizen_inspect(int id) {
+    inspector_count = inspector_text_used = 0;
+    memset(inspector_controls, 0, sizeof inspector_controls);
+    if (!has_idle_city() || info[0] < 0 || id < 0) return 0;
+    citizen_inspect_id = id;
+    run_command(CITIZEN_INSPECT_COMMAND);
     return inspector_count;
 }
 
@@ -1435,6 +1447,20 @@ static int road_snap_straight, road_snap_result;
 double ur_road_snap_value(int64_t index) { return road_snap_values[index]; }
 int64_t ur_road_snap_straight(void) { return road_snap_straight; }
 void ur_road_snap_result(int64_t result) { road_snap_result = (int)result; }
+
+/* The citizen under a click (Ur.Scene.citizen_pick over the last frame's walkers), or -1. */
+static int citizen_pick_result = -1;
+void ur_citizen_pick_result(int64_t id) { citizen_pick_result = (int)id; }
+int64_t ur_citizen_inspect_id(void) { return citizen_inspect_id; }
+EXPORT(ur_citizen_pick) int ur_citizen_pick(double w, double h, double cx, double cz, double zoom, double yaw, double mx, double my) {
+    if (!has_idle_city() || info[0] < 0 || w <= 0 || h <= 0 || zoom <= 0) return -1;
+    const double values[] = { w, h, cx, cz, zoom, yaw, mx, my };
+    for (unsigned i = 0; i < sizeof values / sizeof *values; i++) if (!__builtin_isfinite(values[i])) return -1;
+    memcpy(road_snap_values, values, sizeof values);
+    citizen_pick_result = -1;
+    run_command(CITIZEN_PICK_COMMAND);
+    return citizen_pick_result;
+}
 
 EXPORT(ur_scene_road_snap) int ur_scene_road_snap(int base, int from, double w, double h, double cx, double cz,
                                                  double zoom, double yaw, double mx, double my, int straight) {

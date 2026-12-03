@@ -12,6 +12,7 @@ import { facilityAction, readFacilityControls, readInspector } from './inspector
 import { archVertices, archRecordWords, joinWords, spriteVertices, windSector } from './water.mjs';
 import { weatherFloats } from './weather.mjs';
 import { createChain } from './road-chain.mjs';
+import { createCitizenPanel } from './citizen.mjs';
 import { createTruckPopup } from './truck.mjs';
 
 const canvas = document.querySelector('#world');
@@ -467,6 +468,7 @@ try {
   }
 
   const truckPopup = createTruckPopup({ core, canvas, host: inspector.parentElement, camera: () => camera });
+  const citizenPanel = createCitizenPanel({ core, canvas, host: inspector.parentElement, camera: () => camera });
 
   function closeInspection() {
     inspectedLot = -1;
@@ -648,6 +650,7 @@ try {
       render(parcels, stats[0], hovered, landing, camera,
         { preview, layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
       truckPopup.update();
+      citizenPanel.update(now);
       if (screenshotPending) saveScreenshot();
     } catch (error) {
       animationFailed = true;
@@ -748,6 +751,7 @@ try {
 
   function resetCity(cityCamera, message, name) {
     truckPopup.close();
+    citizenPanel.close();
     const [harbour] = snapshot().stats;
     cityName = name;
     clock = core.ur_initial_clock() / 1000;
@@ -860,6 +864,7 @@ try {
       if (chaining() && chain.segments > 0) chain.undo();
       tappedLot = -1;
       truckPopup.close();
+      citizenPanel.close();
       const [harbour, month] = snapshot().stats;
       clock = core.ur_initial_clock() / 1000;
       motionTime = 0;
@@ -1730,14 +1735,20 @@ try {
     if (!buildingTool()) {
       if (lot === active.start) {
         try {
-          if (!details.isOpen() && !pickingDetails && truckPopup.hit(event.clientX, event.clientY)) {
+          const free = !details.isOpen() && !pickingDetails;
+          if (free && citizenPanel.pick(event.clientX, event.clientY)) {
             closeInspection();
+            truckPopup.close();
+          } else if (free && truckPopup.hit(event.clientX, event.clientY)) {
+            closeInspection();
+            citizenPanel.close();
             truckPopup.show();
           } else if (details.isOpen() || pickingDetails) {
             if (core.ur_details_pick(lot, activeLayer()) && pickingDetails) showDetails();
             details.refresh();
           } else {
             truckPopup.close();
+            citizenPanel.close();
             refreshInspection(lot);
           }
           draw(lot);

@@ -55,7 +55,7 @@ for (const name of ['colour', 'pixels', 'material_count', 'heights', 'surface', 
   'section_heights', 'section_tunnel', 'road_snap', 'empty_flood', 'flood_probe', 'parcel_water',
   'seabed_heights', 'any_water', 'seabed_kinds', 'seabed', 'sea_surface', 'dry_sand',
   'cloud_bodies', 'cloud_puffs', 'cloud_grid', 'cloud_mesh', 'type_thin', 'type_dark', 'place_clouds',
-  'rain_cells_for', 'mountains', 'layer_floor', 'utility_mesh', 'canal_locks', 'gate_sites', 'refresh_gates', 'gate_time']) include(name);
+  'rain_cells_for', 'mountains', 'layer_floor', 'utility_mesh', 'canal_locks', 'gate_sites', 'refresh_gates', 'gate_time', 'citizen_pick']) include(name);
 // The sea's meshers append straight to the browser's buffers. A reef has
 // thousands of faces in a parcel, too many to size a March mesh for.
 const seaFaces = new Set(['seabed_rows', 'top_runs', 'z_runs', 'x_walls', 'sea_wall', 'dry_sand']);
