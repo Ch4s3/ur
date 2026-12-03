@@ -31,9 +31,12 @@ const local = {
   // slots taken: rotors and ferries from 10600, water buses from 13240,
   // incidents and sanitation 14000-14100, kept poses 14200-15224, cranes
   // 15300-15859, food from 15880, fleet from 15940, citizens from 16120 to
-  // 17000, locks 17000-17599, drawbridge leaves 17600-17639 (drawbridge_slot).
+  // 17000, locks 17000-17599, drawbridge leaves 17600-17639 (drawbridge_slot), flood gates 17640-17703.
   lock_slot: '  pfn lock_slot(i : Int, part : Int) : Int do 17000 + i * 10 + part end',
   lock_capacity: '  pfn lock_capacity() : Int do 60 end',
+  // An automatic flood gate's two leaves, past the drawbridge leaves and below
+  // POSE_LIMIT: 32 gates, 17640-17703.
+  flood_gate_slot: '  pfn flood_gate_slot(i : Int) : Int do 17640 + i end',
 };
 const functions = new Set();
 function include(name) {
@@ -51,7 +54,7 @@ for (const name of ['colour', 'pixels', 'material_count', 'heights', 'surface', 
   'section_heights', 'section_tunnel', 'road_snap', 'empty_flood', 'flood_probe', 'parcel_water',
   'seabed_heights', 'any_water', 'seabed_kinds', 'seabed', 'sea_surface', 'dry_sand',
   'cloud_bodies', 'cloud_puffs', 'cloud_grid', 'cloud_mesh', 'type_thin', 'type_dark', 'place_clouds',
-  'rain_cells_for', 'mountains', 'layer_floor', 'utility_mesh', 'canal_locks']) include(name);
+  'rain_cells_for', 'mountains', 'layer_floor', 'utility_mesh', 'canal_locks', 'gate_sites', 'refresh_gates', 'gate_time']) include(name);
 // The sea's meshers append straight to the browser's buffers. A reef has
 // thousands of faces in a parcel, too many to size a March mesh for.
 const seaFaces = new Set(['seabed_rows', 'top_runs', 'z_runs', 'x_walls', 'sea_wall', 'dry_sand']);
@@ -167,7 +170,7 @@ writeFileSync(output, `mod Ur.BrowserScene do
   alias Ur.Landscape as L
   alias Ur.Architecture as A
   import Ur.SceneMesh.{empty, vehicle_body}
-${['Lighting', 'CarPose', 'RaisedDeck', 'Projection', 'FloodProbe', 'Peak', 'Puff', 'SanitationShift', 'SanitationMoment', 'LockBody'].map(name => definition(name, 'type')).join('\n')}
+${['Lighting', 'CarPose', 'RaisedDeck', 'Projection', 'FloodProbe', 'Peak', 'Puff', 'SanitationShift', 'SanitationMoment', 'LockBody', 'FloodGate'].map(name => definition(name, 'type')).join('\n')}
   extern "browser_scene" : Cap(IO.Foreign) do
     fn browser_mesh_face(words : NativeI32Arr, quad : Int, word0 : Int, word1 : Int) : Unit = "ur_mesh_face"
     fn browser_mesh(x : Int, y : Int, z : Int, words : NativeI32Arr, count : Int) : Unit = "ur_scene_mesh"
@@ -353,6 +356,17 @@ ${browserPieces()}
         browser_pose(slot, deck.x *. 0.25, y *. 0.25, deck.z *. 0.25, qx, qy, qz, qw)
     end
     end
+  end
+
+  -- Ur.Scene.flood_gates for the browser's one-frame bodies: every gate is
+  -- meshed and posed each frame (slot -2 on the kept gate makes refresh_gates
+  -- upload it again), up to 32 gates, and the opening eases over gate_time().
+  fn flood_gate_frame(c : Ur.Sim.City, previous : List(FloodGate), time : Float) : List(FloodGate) do
+    let sites = List.take(gate_sites(c, S.count() - 1, Nil), 32)
+    let by_site = List.fold_left(previous, Map.empty(), fn (out, gate) ->
+      Map.insert(out, gate_key(gate.lot, gate.side), { gate with slot: -2 }, Map.int_cmp))
+    List.map(refresh_gates(c, sites, by_site, time, 0), fn gate ->
+      if gate.moving do { gate with moving: time -. gate.since < gate_time() } else gate end)
   end
 
   -- A drawbridge leaf's body: past the locks, below POSE_LIMIT (40 leaves, 20 bridges).
