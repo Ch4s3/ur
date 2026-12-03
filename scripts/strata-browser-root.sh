@@ -4,8 +4,8 @@ set -euo pipefail
 ur_root="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ -n "${STRATA_WEB_ROOT:-}" ]]; then
     strata="$(cd "$STRATA_WEB_ROOT" && pwd)"
-    if [[ ! -f "$strata/browser/ur/web.json" ]]; then
-        echo 'STRATA_WEB_ROOT must point to a Strata checkout with the web build.' >&2
+    if [[ ! -f "$strata/browser/web.mjs" || ! -f "$strata/browser/host.mjs" ]]; then
+        echo 'STRATA_WEB_ROOT must point to a Strata checkout with the browser runtime.' >&2
         exit 1
     fi
     printf '%s\n' "$strata"
