@@ -11,7 +11,7 @@ logs="$PWD/.march/browser-verification"
 mkdir -p "$logs"
 ur_root="$PWD"
 strata_root="$(scripts/strata-browser-root.sh)"
-tests="$strata_root/browser/ur"
+tests="$ur_root/web/ur"
 
 run() {
     local name=$1
@@ -25,7 +25,7 @@ run() {
     fi
 }
 
-run wasm-build env STRATA_UR_HOME="$ur_root" STRATA_UR_BROWSER_OUT="$logs/wasm" "$tests/build.sh"
+run wasm-build env STRATA_UR_BROWSER_OUT="$logs/wasm" "$tests/build.sh"
 
 # Use the desktop compiler pin for native checks when one is supplied.
 native_home="${UR_NATIVE_MARCH_HOME:-${STRATA_MARCH_HOME:-${STRATA_UR_MARCH_HOME:-}}}"

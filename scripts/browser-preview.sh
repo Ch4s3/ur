@@ -14,8 +14,8 @@ if [[ "$build" != /* ]]; then
     build="$PWD/$build"
 fi
 
-STRATA_UR_HOME="$PWD" STRATA_UR_BROWSER_OUT="$build" "$strata/browser/ur/build.sh"
-node "$strata/browser/web.mjs" "$strata/browser/ur/web.json" "$build" "$site"
+STRATA_UR_BROWSER_OUT="$build" web/ur/build.sh
+node "$strata/browser/web.mjs" web/ur/web.json "$build" "$site"
 if [[ "${1:-}" != --build-only ]]; then
     port="${UR_BROWSER_PORT:-8765}"
     echo "Ur browser preview: http://127.0.0.1:$port/"

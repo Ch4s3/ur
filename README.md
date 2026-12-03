@@ -33,7 +33,9 @@ Run `./scripts/browser-preview.sh` and open
 Found a harbour on a highlighted shoreline parcel to open the construction
 toolbar. Add `?traffic` to start with an overpass and commuters.
 
-The launcher builds this checkout and fetches the pinned Strata source.
+The browser game's page, scripts, shaders and wasm bridge are in `web/ur`
+(see its [README](web/ur/README.md)). The launcher builds this checkout and
+fetches the pinned Strata source for the shared browser runtime.
 Install Node.js, Python 3, Git, LLVM Clang with `wasm-ld`, and March with
 browser C FFI linking and `--wasm-tracing-heap`. Put March on PATH or
 set `STRATA_UR_MARCH_HOME` to a built checkout. Use `MARCH_WASM_CLANG`
