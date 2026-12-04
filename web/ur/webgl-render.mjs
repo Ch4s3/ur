@@ -1,7 +1,7 @@
 import { cameraProjection, fitCanvas } from './camera.mjs?v=6';
 import { archVertexWords } from './water.mjs';
 import { farToNear, rains, weatherFloats } from './weather.mjs';
-import { drawVisibleSceneRanges, indexSceneBatches, makeParcelOverlay, pickScene, poseCount, uploadSceneBatches, seaRing, wordsPerQuad } from './desktop-render.mjs?v=23';
+import { drawVisibleSceneRanges, indexSceneBatches, makeParcelOverlay, pickScene, poseCount, seaUniform, uploadSceneBatches, seaRing, wordsPerQuad } from './desktop-render.mjs?v=23';
 
 const poseWidth = 256;
 const poseRows = Math.ceil(poseCount * 2 / poseWidth);
@@ -9,7 +9,7 @@ const atlasSide = 16;
 const skyNight = [0.01, 0.015, 0.03];
 const skyDay = [0.24, 0.38, 0.57];
 // The vertex and fragment shaders' draws.
-const draws = Object.freeze({ solid: 0, farSea: 1, water: 2, model: 3, cloud: 4, rain: 5 });
+const draws = Object.freeze({ solid: 0, farSea: 1, water: 2, model: 3, cloud: 4, rain: 5, sprite: 6 });
 
 const vertexSource = `#version 300 es
 precision highp float;
@@ -61,7 +61,7 @@ void main() {
     gl_Position = vec4(clip, 0, 1);
     return;
   }
-  if (draw == ${draws.model}) {
+  if (draw == ${draws.model} || draw == ${draws.sprite}) {
     world = modelPosition;
     uv = modelUv;
     normal = modelNormal;
@@ -140,6 +140,9 @@ uniform bool nearSea;
 // The weather block (weather.mjs): sky, fall, cloud, rain, 16 cell and 64 shadow vectors.
 uniform vec4 air[${weatherFloats / 4}];
 uniform vec2 viewport;
+// The sea state (seaUniform: wind, clock, exposure grid, nine waves and their shares) and the wind exposure map.
+uniform vec4 sea[15];
+uniform sampler2D seaExposure;
 out vec4 pixel;
 
 vec3 displayColor(vec3 value) {
@@ -183,6 +186,90 @@ float wetHere(vec2 at) {
     wet = max(wet, 0.9 * cell.w * (1.0 - 0.5 * t) * (1.0 - smoothstep(0.6 * cell.z, cell.z, length(offset - trail * t))));
   }
   return wet;
+}
+
+float wetHash(vec2 c) { return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453); }
+float wetNoise(vec2 p) {
+  vec2 i = floor(p), g = fract(p), f = g * g * (3.0 - 2.0 * g);
+  return mix(mix(wetHash(i), wetHash(i + vec2(1, 0)), f.x), mix(wetHash(i + vec2(0, 1)), wetHash(i + vec2(1, 1)), f.x), f.y);
+}
+// How much of the ground stands under a puddle: low spots fill first.
+float puddleAt(vec2 p, float wet) {
+  float n = 0.65 * wetNoise(p * 0.6) + 0.35 * wetNoise(p * 1.7 + 17.0);
+  float level = 1.0 - smoothstep(0.3, 1.0, wet) * 0.45;
+  return smoothstep(level, level + 0.05, n);
+}
+
+// How exposed open water is to the wind: the sea map's cells, bilinearly.
+float exposureCell(float x, float z) { return texelFetch(seaExposure, ivec2(int(x), int(z)), 0).r; }
+float seaExposureAt(vec2 xz) {
+  if (sea[1].y < 1.0) return 1.0;
+  vec2 top = sea[1].yz - 1.0;
+  vec2 g = (xz - sea[2].xy) / sea[1].w - 0.5;
+  vec2 low = clamp(floor(g), vec2(0), top), high = min(low + 1.0, top);
+  vec2 f = clamp(g - low, vec2(0), vec2(1));
+  return mix(mix(exposureCell(low.x, low.y), exposureCell(high.x, low.y), f.x),
+    mix(exposureCell(low.x, high.y), exposureCell(high.x, high.y), f.x), f.y);
+}
+float oceanHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float oceanNoise(vec2 p) { return wetNoise(p); }
+// A column's height under the nine waves, with sharper crests than troughs (desktop.wgsl seaColumn).
+float seaColumn(vec2 p, float amp, float chop) {
+  float height = 0.0, sharp = 1.0 + 1.5 * chop;
+  for (int i = 0; i < 9; i++) {
+    vec4 wave = sea[3 + i];
+    float s = sin(dot(p, wave.xy) - wave.w * sea[1].x + float(i) * 2.399);
+    height += sea[12 + (i >> 2)][i & 3] * (2.0 * pow(clamp(0.5 * s + 0.5, 0.0, 1.0), sharp) - 1.0);
+  }
+  return amp * height;
+}
+vec3 seaShade(int i) {
+  vec3 shades[5] = vec3[5](vec3(0.006, 0.040, 0.140), vec3(0.008, 0.054, 0.172), vec3(0.011, 0.070, 0.205),
+    vec3(0.017, 0.090, 0.236), vec3(0.032, 0.118, 0.270));
+  return shades[i];
+}
+vec3 seaGradient(float t) {
+  float x = clamp(t, 0.0, 1.0) * 4.0;
+  int i = min(int(x), 3);
+  return mix(seaShade(i), seaShade(i + 1), x - float(i));
+}
+vec3 oceanColour(float d);
+
+// The open sea's stepped voxel columns: colour and, in w, crest foam. [openSea] says how far from shore it is.
+vec4 openSeaWaves(vec3 at, float d, float px, out float openSea) {
+  openSea = 0.0;
+  if (sea[0].z <= 0.0) return vec4(0);
+  float swellPatch = oceanNoise(at.xz * 0.004 + vec2(3.1, 7.7));
+  float amp = 0.5 * sea[0].z * mix(0.3, 1.0, seaExposureAt(at.xz)) * mix(0.35, 1.3, swellPatch);
+  float chop = clamp(sea[0].w, 0.0, 1.0);
+  float voxel = 0.25;
+  float grow = exp2(max(ceil(log2(2.5 * px / (voxel * 2.0))), 0.0));
+  float cs = voxel * 2.0 * grow, rise = voxel * grow;
+  vec2 cell = floor(at.xz / cs), middle = (cell + 0.5) * cs;
+  float level = floor(seaColumn(middle, amp, chop) / rise);
+  float t = clamp(level * rise / (2.2 * max(amp, 0.05)) + 0.5 + 0.18 * (oceanNoise(at.xz * 0.0067 + 1.3) - 0.5), 0.0, 1.0);
+  float near = 1.0 - smoothstep(4.0, 14.0, d);
+  float patchy = smoothstep(0.35, 0.75, oceanNoise(at.xz * 0.02 + vec2(5.3, 1.9)));
+  t = 0.5 + (t - 0.5) * mix(0.3 + 0.45 * patchy, 1.35, near);
+  float smoothSea = smoothstep(1.5, 4.0, grow), zoomFade = smoothstep(0.12, 0.42, px);
+  t = 0.5 + (t - 0.5) * mix(1.3, 1.0, smoothstep(0.05, 0.12, px)) * mix(1.0, 0.1, zoomFade);
+  vec3 colour = mix(seaShade(int(floor(clamp(t, 0.0, 0.999) * 5.0))), seaGradient(t), smoothSea) *
+    (0.93 + 0.14 * oceanHash(cell) * (1.0 - smoothSea));
+  colour = mix(colour, oceanColour(d) * (0.55 + 0.75 * t), 0.75 * near);
+  float detail = (1.0 - smoothSea) * (1.0 - zoomFade), foam = 0.0;
+  if (detail > 0.0) {
+    float lx = floor(seaColumn(middle + vec2(cs, 0), amp, chop) / rise);
+    float lz = floor(seaColumn(middle + vec2(0, cs), amp, chop) / rise);
+    vec2 g = fract(at.xz / cs);
+    // The riser up to a higher neighbour stands in shadow.
+    float shade = (lx > level ? smoothstep(0.55, 1.0, g.x) : 0.0) + (lz > level ? smoothstep(0.55, 1.0, g.y) : 0.0);
+    colour *= 1.0 - 0.55 * detail * min(shade, 1.0);
+    float steep = (abs(lx - level) + abs(lz - level)) * rise / cs;
+    float clump = step(mix(0.35, 0.15, near), oceanHash(floor(at.xz / (cs * 3.0)) + 3.7));
+    foam = detail * step(mix(0.9, 0.45, chop) * mix(1.0, 0.65, near), steep) * step(0.55, t) * clump * mix(0.6 * patchy, 1.0, near);
+  }
+  openSea = smoothstep(0.6, 3.5, d);
+  return vec4(colour, foam);
 }
 
 // The ground under this pixel's ray at height [y].
@@ -260,8 +347,13 @@ vec4 water(vec3 at, vec3 lit) {
   vec3 color = mix(oceanColour(d), vec3(0.011, 0.070, 0.205), smoothstep(0.6, 3.5, d));
   vec3 daylight = clamp(lit, 0.06, 1.2);
   float foam = 1.0 - smoothstep(0.15, 0.6, d);
-  return vec4(mix(color * daylight, vec3(0.80, 0.85, 0.86) * daylight, foam),
-    mix(mix(0.6, 0.97, 1.0 - exp(-0.35 * d)), 0.9, foam));
+  float alpha = mix(0.6, 0.97, 1.0 - exp(-0.35 * d));
+  float openSea;
+  vec4 waves = openSeaWaves(at, d, max(length(fwidth(at.xz)), 1e-5), openSea);
+  color = mix(color, waves.rgb, openSea);
+  foam = max(foam, waves.w * openSea);
+  alpha = mix(alpha, 1.0, openSea * mix(0.8, 1.0, smoothstep(8.0, 15.0, d)));
+  return vec4(mix(color * daylight, vec3(0.80, 0.85, 0.86) * daylight, foam), mix(alpha, 0.9, foam));
 }
 
 void main() {
@@ -271,6 +363,13 @@ void main() {
   float overcast = air[0].x;
   if (draw == ${draws.rain}) {
     pixel = rainOver(daylight);
+    return;
+  }
+  if (draw == ${draws.sprite}) {
+    // Ash, steam and spray: translucent, lit by the sun and a flat share of the sky (desktop.wgsl spriteFragment).
+    vec4 texel = texture(atlas, vec3(uv, float(material)));
+    vec3 lit = sunlight * (0.45 + 0.55 * max(sun.y, 0.0)) + vec3(0.17, 0.20, 0.26) * daylight * 1.9;
+    pixel = vec4(displayColor(texel.rgb * lit), texel.a * normal.x);
     return;
   }
   if (draw == ${draws.cloud}) {
@@ -311,7 +410,8 @@ void main() {
   float soft = 0.65 * air[2].z;
   vec3 direct = sunlight * (max(dot(n, sun.xyz), 0.0) * (1.0 - soft) + soft * (0.45 + 0.55 * max(n.y, 0.0))) * cloudShadow(at);
   vec3 radiance = texelFetch(emission, ivec2(int(material), 0), 0).rgb * 5.0;
-  vec3 color = texture(atlas, vec3(uv, float(material))).rgb * (ambient + direct + radiance);
+  vec3 albedo = texture(atlas, vec3(uv, float(material))).rgb;
+  vec3 color = albedo * (ambient + direct + radiance);
   float alpha = 1.0;
   if (wet) {
     vec4 surface = water(at, ambient + direct);
@@ -328,6 +428,14 @@ void main() {
     float upward = smoothstep(0.55, 0.95, n.y);
     color *= 1.0 - soaked * (0.30 * upward + 0.16 * (1.0 - upward));
     color = mix(color, horizon, 0.10 * soaked * upward);
+    // Low spots hold puddles that mirror the sky (not on grass).
+    float green = clamp((albedo.g - max(albedo.r, albedo.b)) * 6.0, 0.0, 1.0);
+    float puddle = upward * (1.0 - green) * puddleAt(at.xz, soaked);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(n, normalize(eye - at)), 0.0, 1.0), 5.0);
+    vec3 zenith = mix(vec3(0.004, 0.006, 0.02), vec3(0.10, 0.24, 0.62), day);
+    vec3 seen = mix(horizon, zenith, clamp(reflect(-normalize(eye - at), n).y, 0.0, 1.0));
+    color *= 1.0 - 0.25 * puddle;
+    color = mix(color, seen, max(upward * soaked * (1.0 - green) * (0.08 + 0.40 * fresnel), puddle * (0.30 + 0.60 * fresnel)));
   }
   color = displayColor(mix(color, horizon, haze * haze));
   if ((parcelTop == 1u || wet) && inside) {
@@ -364,7 +472,7 @@ export function webglRenderer(canvas, width, depth, atlasLayers) {
   const uniform = name => gl.getUniformLocation(pipeline, name);
   const cameraMatrix = uniform('camera[0]'), eye = uniform('eye'), draw = uniform('draw'), nearSea = uniform('nearSea');
   const air = uniform('air[0]'), viewport = uniform('viewport'), cloudPose = uniform('cloudPose[0]');
-  const sun = uniform('sun'), sunlight = uniform('sunlight'), fog = uniform('fog');
+  const sun = uniform('sun'), sunlight = uniform('sunlight'), fog = uniform('fog'), seaLocation = uniform('sea[0]');
 
   function texture(name, unit, target, filter = gl.NEAREST) {
     const value = gl.createTexture();
@@ -389,7 +497,18 @@ export function webglRenderer(canvas, width, depth, atlasLayers) {
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, depth);
   const bindEmission = texture('emission', 4, gl.TEXTURE_2D);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, atlasLayers, 1);
+  // How exposed each sea cell is to the wind: 1 until the core sends a map.
+  const seaWidth = width + 2 * seaRing, seaDepth = depth + 2 * seaRing;
+  const bindExposure = texture('seaExposure', 5, gl.TEXTURE_2D);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, seaWidth, seaDepth);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  bindExposure();
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, seaWidth, seaDepth, gl.RED, gl.FLOAT, new Float32Array(seaWidth * seaDepth).fill(1));
+  let seaState = [1, 0, 0, 0], seaSeconds = 0, nearReady = false;
+  function writeSea() {
+    gl.uniform4fv(seaLocation, seaUniform(seaState, seaSeconds, width, depth, nearReady).subarray(0, 60));
+  }
+  writeSea();
 
   const overlay = makeParcelOverlay(width, depth, marks => {
     bindMarks();
@@ -467,6 +586,15 @@ export function webglRenderer(canvas, width, depth, atlasLayers) {
     gl.enableVertexAttribArray(location);
     gl.vertexAttribPointer(location, length, gl.FLOAT, false, archVertexWords * 4, offset);
   }
+  // Translucent sprites (steam, ash, spray) sorted far to near by the core, in the arches' vertex layout.
+  const spriteArray = gl.createVertexArray(), spriteBuffer = gl.createBuffer();
+  let spriteCount = 0;
+  gl.bindVertexArray(spriteArray);
+  gl.bindBuffer(gl.ARRAY_BUFFER, spriteBuffer);
+  for (const [location, length, offset] of [[2, 3, 0], [3, 3, 12], [4, 2, 24], [5, 1, 32]]) {
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, length, gl.FLOAT, false, archVertexWords * 4, offset);
+  }
   const empty = gl.createVertexArray();
   gl.vertexAttribI4ui(0, 0, 0, 0, 0);
   gl.vertexAttribI4i(1, 0, 0, 0, 0);
@@ -510,6 +638,8 @@ export function webglRenderer(canvas, width, depth, atlasLayers) {
       floorBatches = solid;
       surfaceBatches = surface;
       gl.uniform1i(nearSea, 1);
+      nearReady = true;
+      writeSea();
     },
     arches(batches) {
       const length = batches.reduce((total, vertices) => total + vertices.length, 0);
@@ -536,10 +666,23 @@ export function webglRenderer(canvas, width, depth, atlasLayers) {
       raining = rains(values);
       overcast = values[0];
     },
-    // This sea has no waves to drive.
-    sea() {},
-    exposure() {},
+    sea(state, seconds) {
+      seaState = Array.from(state);
+      seaSeconds = seconds;
+      writeSea();
+    },
+    exposure(values) {
+      bindExposure();
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, seaWidth, seaDepth, gl.RED, gl.FLOAT, values);
+    },
+    // The refracted swell is a WebGPU effect: this sea's waves are the plain spectrum.
     swell() {},
+    sprites(vertices) {
+      spriteCount = vertices.length / archVertexWords;
+      if (!spriteCount) return;
+      gl.bindBuffer(gl.ARRAY_BUFFER, spriteBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
+    },
     textures(bytes, palette) {
       bindAtlas();
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, atlasSide, atlasSide, atlasLayers,
@@ -613,6 +756,11 @@ export function webglRenderer(canvas, width, depth, atlasLayers) {
       cloudBodies[i]?.draw();
     }
     gl.disable(gl.CULL_FACE);
+    if (spriteCount) {
+      gl.uniform1i(draw, draws.sprite);
+      gl.bindVertexArray(spriteArray);
+      gl.drawArrays(gl.TRIANGLES, 0, spriteCount);
+    }
     if (raining) {
       gl.uniform1i(draw, draws.rain);
       gl.uniform2f(viewport, canvas.width, canvas.height);
