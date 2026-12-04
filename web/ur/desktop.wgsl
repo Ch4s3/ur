@@ -25,6 +25,8 @@ struct Sea {
   corner: vec4f, // exposure grid low corner x, z; 1 once the near sea is meshed
   waves: array<vec4f, 9>,
   amps: array<vec4f, 3>,
+  field: vec4f,      // swell field low corner x, z, cell metres, angular frequency
+  fieldGrid: vec4f,  // swell field width and height in cells, deep-water direction x, z (width 0: no field)
 }
 struct Lighting {
   skyRays: u32, reflections: u32, streetShadows: u32, carShadows: u32,
@@ -55,6 +57,7 @@ struct Lighting {
 @group(0) @binding(20) var selectedLayer: texture_2d<f32>;
 @group(0) @binding(21) var<uniform> sea: Sea;
 @group(0) @binding(22) var seaExposure: texture_2d<f32>;
+@group(0) @binding(26) var seaField: texture_2d<f32>;
 @group(0) @binding(23) var<uniform> weather: Weather;
 
 const normals = array(vec3f(0, 1, 0), vec3f(0, -1, 0), vec3f(1, 0, 0),
@@ -843,11 +846,45 @@ fn oceanNormal(world: vec3f, d: f32) -> vec3f {
   return normalize(vec3f(-g.x * amp, 1, -g.y * amp));
 }
 
+// The swell refracted by the coast (Ur.Sea through Strata.Waves), for unit
+// amplitude: the field's phase and amplitude bilinearly, fading over its outer
+// eight cells into the straight swell the field's upwind edges began from.
+fn seaSwell(p: vec2f, chop: f32) -> f32 {
+  let omega = sea.field.w;
+  let k0 = omega * omega / 9.81;
+  let plane = dot(p, sea.fieldGrid.zw) * k0;
+  let last = vec2f(sea.fieldGrid.x - 1, sea.fieldGrid.y - 1);
+  let g = (p - sea.field.xy) / sea.field.z - 0.5;
+  let lo = clamp(floor(g), vec2f(0), last);
+  let hi = min(lo + 1, last);
+  let f = clamp(g - lo, vec2f(0), vec2f(1));
+  let a = textureLoad(seaField, vec2i(lo), 0).xy;
+  let b = textureLoad(seaField, vec2i(i32(hi.x), i32(lo.y)), 0).xy;
+  let c = textureLoad(seaField, vec2i(i32(lo.x), i32(hi.y)), 0).xy;
+  let d = textureLoad(seaField, vec2i(hi), 0).xy;
+  let v = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  let inside = min(min(g.x, last.x - g.x), min(g.y, last.y - g.y));
+  let inField = smoothstep(0.0, 8.0, inside);
+  let q = 1 + 1.5 * chop;
+  let tide = omega * sea.clock.x;
+  let sf = cos(v.x - tide);
+  let sp = cos(plane - tide);
+  let hf = v.y * (2 * pow(clamp(0.5 * sf + 0.5, 0.0, 1.0), q) - 1);
+  let hp = 2 * pow(clamp(0.5 * sp + 0.5, 0.0, 1.0), q) - 1;
+  return (sea.amps[0].x + sea.amps[0].y + sea.amps[0].z) * mix(hp, hf, inField);
+}
+
 // A column's height under the nine waves, with sharper crests than troughs.
+// With a swell field the first three are the refracted swell instead.
 fn seaColumn(p: vec2f, amp: f32, chop: f32) -> f32 {
   var height = 0.0;
   let sharp = 1 + 1.5 * chop;
-  for (var i = 0; i < 9; i++) {
+  var first = 0;
+  if sea.fieldGrid.x > 0.5 {
+    height = seaSwell(p, chop);
+    first = 3;
+  }
+  for (var i = first; i < 9; i++) {
     let wave = sea.waves[i];
     let s = sin(dot(p, wave.xy) - wave.w * sea.clock.x + f32(i) * 2.399);
     height += sea.amps[i >> 2u][i & 3] * (2 * pow(clamp(0.5 * s + 0.5, 0.0, 1.0), sharp) - 1);

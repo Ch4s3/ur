@@ -81,10 +81,11 @@ function downsampleAtlas(bytes, side, atlasLayers) {
 
 // The sea covers the map and a 13-parcel ring (Ur.Ocean), 8 m to a parcel.
 export const seaRing = 13;
-export const seaUniformFloats = 60;
+export const seaUniformFloats = 68;
 
 // The sea state as the shaders read it: wind, clock, exposure grid and waves.
-export function seaUniform(state, seconds, width, depth, nearReady) {
+// [field] is the refracted swell's grid [w, h, x0, z0, cell, omega, dx, dz], or none.
+export function seaUniform(state, seconds, width, depth, nearReady, field) {
   const [windX, windZ, height, whitecaps] = state;
   const values = new Float32Array(seaUniformFloats);
   const { waves, amplitudes } = seaWaves(windX, windZ, height);
@@ -93,6 +94,7 @@ export function seaUniform(state, seconds, width, depth, nearReady) {
     corner, corner, Number(nearReady), 0]);
   values.set(waves, 12);
   values.set(amplitudes, 48);
+  if (field) values.set([field[2], field[3], field[4], field[5], field[0], field[1], field[6], field[7]], 60);
   return values;
 }
 
@@ -428,6 +430,12 @@ export async function desktopRenderer(device, format, waterFormat, viewBuffer, w
   const exposure = device.createTexture({
     size: [seaWidth, seaDepth], format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   });
+  // The refracted swell: interleaved (phase, amplitude) over its grid; 1x1 until the core publishes one.
+  const swellWidth = 344, swellHeight = 280;
+  const swellTexture = device.createTexture({
+    size: [swellWidth, swellHeight], format: 'rg32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  let swellGrid = null;
   const weatherBuffer = makeBuffer(weatherFloats * 4, GPUBufferUsage.UNIFORM);
   const parcelBindings = [{ binding: 16, resource: planning.createView() }, { binding: 20, resource: layer.createView() }];
   const bufferAt = (binding, buffer) => ({ binding, resource: { buffer } });
@@ -454,7 +462,8 @@ export async function desktopRenderer(device, format, waterFormat, viewBuffer, w
         bind(pipeline, [bufferAt(0, quads), ...colorEntries(index)])),
     };
   }
-  const seaEntries = [bufferAt(21, seaBuffer), { binding: 22, resource: exposure.createView() }];
+  const seaEntries = [bufferAt(21, seaBuffer), { binding: 22, resource: exposure.createView() },
+    { binding: 26, resource: swellTexture.createView() }];
   function waterBindings(quads) {
     const entries = [bufferAt(0, quads), bufferAt(1, viewBuffer), bufferAt(4, poses), bufferAt(5, light),
       ...tiles, ...parcelBindings, bufferAt(17, lightingBuffer), ...seaEntries, air];
@@ -527,7 +536,7 @@ export async function desktopRenderer(device, format, waterFormat, viewBuffer, w
   let raining = false;
   let nearSeaReady = false, seaState = [1, 0, 0, 0], seaSeconds = 0;
   function writeSea() {
-    device.queue.writeBuffer(seaBuffer, 0, seaUniform(seaState, seaSeconds, width, depth, nearSeaReady));
+    device.queue.writeBuffer(seaBuffer, 0, seaUniform(seaState, seaSeconds, width, depth, nearSeaReady, swellGrid));
   }
   function writeExposure(values) {
     device.queue.writeTexture({ texture: exposure }, values, { bytesPerRow: seaWidth * 4 }, [seaWidth, seaDepth]);
@@ -763,6 +772,18 @@ export async function desktopRenderer(device, format, waterFormat, viewBuffer, w
       writeSea();
     },
     exposure: writeExposure,
+    // The coast-refracted swell (ur_sea_field_*): [values] interleaves phase and amplitude per cell of [grid].
+    swell(values, grid) {
+      const [w, h] = grid;
+      if (w < 1) {
+        swellGrid = null;
+        writeSea();
+        return;
+      }
+      device.queue.writeTexture({ texture: swellTexture }, values, { bytesPerRow: w * 8 }, [w, h]);
+      swellGrid = Array.from(grid);
+      writeSea();
+    },
     textures(bytes, palette) {
       for (let level = 0, side = atlasSide; level < mipLevels; level++, side /= 2) {
         device.queue.writeTexture({ texture: atlas, mipLevel: level }, bytes,

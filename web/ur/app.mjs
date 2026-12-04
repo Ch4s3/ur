@@ -182,7 +182,7 @@ try {
   const oceanFloor = new Array(oceanBlocks).fill(new Uint32Array());
   const oceanSurface = oceanFloor.slice();
   const oceanDirty = new Set();
-  let oceanPending = false, oceanDrawn = false, exposureSector = -1, waterSeconds = 0;
+  let oceanPending = false, oceanDrawn = false, exposureSector = -1, waterSeconds = 0, swellVersion = 0;
   function syncOcean() {
     const count = core.ur_ocean_sync();
     if (!count) return;
@@ -617,6 +617,14 @@ try {
         render.desktop.exposure(new Float32Array(core.memory.buffer, pointer, oceanCells));
         exposureSector = sector;
       }
+    }
+    // A new coast-refracted swell (the core solves one a share per day step).
+    const swell = core.ur_sea_field_version?.() ?? 0;
+    if (swell !== swellVersion) {
+      swellVersion = swell;
+      document.documentElement.dataset.seaSwell = String(swell);
+      const grid = new Float32Array(core.memory.buffer, core.ur_sea_field_grid(), 8).slice();
+      render.desktop.swell?.(grid[0] < 1 ? new Float32Array(0) : new Float32Array(core.memory.buffer, core.ur_sea_field_ptr(), grid[0] * grid[1] * 2).slice(), grid);
     }
     render.desktop.weather(new Float32Array(core.memory.buffer, core.ur_weather(), weatherFloats));
     render.desktop.clouds(new Float32Array(core.memory.buffer, core.ur_cloud_poses(), core.ur_cloud_count() * 8));
