@@ -296,7 +296,8 @@ enum { TOOLBAR_COMMAND = 9, BUILD_COMMAND = 10, LAYER_COMMAND = 11, REFRESH_COMM
        SAVE_COMMAND = 13, LOAD_COMMAND = 14, RESTORE_COMMAND = 15, INSPECT_COMMAND = 16, FACILITY_EDIT_COMMAND = 17,
        EMERGENCY_COMMAND = 18, NEW_REGION_COMMAND = 19, SURVEY_REGION_COMMAND = 20, SET_SEA_STORMS_COMMAND = 21,
        ROAD_SNAP_COMMAND = 22, DETAILS_COMMAND = 23, CITY_NAME_COMMAND = 24,
-       CITIZEN_PICK_COMMAND = 31, CITIZEN_INSPECT_COMMAND = 32, UTILITY_INSPECT_COMMAND = 33, UTILITY_ALERTS_COMMAND = 34 };
+       CITIZEN_PICK_COMMAND = 31, CITIZEN_INSPECT_COMMAND = 32, UTILITY_INSPECT_COMMAND = 33, UTILITY_ALERTS_COMMAND = 34,
+       UTILITY_DETAILS_COMMAND = 35, UTILITY_BADGE_COMMAND = 36 };
 
 EXPORT(ur_sea_storms) int ur_sea_storms(void) { return sea_storms; }
 EXPORT(ur_region_seed) double ur_region_seed(void) { return (double)region_seed; }
@@ -1505,6 +1506,44 @@ EXPORT(ur_citizen_pick) int ur_citizen_pick(double w, double h, double cx, doubl
     return citizen_pick_result;
 }
 
+/* The utility layer's 3D marks (Ur.BrowserScene.utility_details): lot outlines, source and
+ * forecast badges, roof status badges and cluster counts, as quads for the page to draw over the city. */
+enum { DETAIL_LIMIT = 98304 };
+static uint32_t detail_words[DETAIL_LIMIT][8];
+static unsigned detail_count;
+static int utility_far_value;
+static int utility_badge_result = -1;
+int64_t ur_utility_far(void) { return utility_far_value; }
+void ur_detail_quads(int64_t x, int64_t y, int64_t z, const void *array, int64_t count) {
+    const uint32_t *words = (const uint32_t *)((const char *)array + 32);
+    for (int64_t i = 0; i < count && detail_count < DETAIL_LIMIT; i++)
+        write_quad(detail_words[detail_count++], (uint32_t)x, (uint32_t)y, (uint32_t)z, words[2 * i], words[2 * i + 1]);
+}
+/* Quads for utility layer layer with lot pinned (-1 for none); far is the zoomed-out view's cluster counts. */
+EXPORT(ur_utility_details) unsigned ur_utility_details(int layer, int lot, int far) {
+    detail_count = 0;
+    if (!has_idle_city() || info[0] < 0 || layer < 0 || layer > 60 || lot < -1 || lot >= 2640) return 0;
+    selected = lot;
+    utility_layer_value = layer;
+    utility_far_value = far != 0;
+    run_command(UTILITY_DETAILS_COMMAND);
+    return detail_count;
+}
+EXPORT(ur_detail_ptr) uintptr_t ur_detail_ptr(void) { return (uintptr_t)detail_words; }
+void ur_utility_badge_result(int64_t lot) { utility_badge_result = (int)lot; }
+/* The lot whose 3D badge is under the pointer, or -1 (Ur.Scene.utility_badge_pick). */
+EXPORT(ur_utility_badge_pick) int ur_utility_badge_pick(double w, double h, double cx, double cz, double zoom, double yaw,
+                                                       double mx, double my, int layer, int far) {
+    if (!has_idle_city() || info[0] < 0 || w <= 0 || h <= 0 || zoom <= 0 || layer < 0 || layer > 60) return -1;
+    const double values[] = { w, h, cx, cz, zoom, yaw, mx, my };
+    for (unsigned i = 0; i < sizeof values / sizeof *values; i++) if (!__builtin_isfinite(values[i])) return -1;
+    memcpy(road_snap_values, values, sizeof values);
+    utility_layer_value = layer;
+    utility_far_value = far != 0;
+    utility_badge_result = -1;
+    run_command(UTILITY_BADGE_COMMAND);
+    return utility_badge_result;
+}
 EXPORT(ur_scene_road_snap) int ur_scene_road_snap(int base, int from, double w, double h, double cx, double cz,
                                                  double zoom, double yaw, double mx, double my, int straight) {
     if (!has_idle_city() || base < 0 || base >= 2640 || w <= 0 || h <= 0 || zoom <= 0) return -1;

@@ -36,6 +36,30 @@ assert.equal(core.ur_utility_inspect(site, 9999), 0);
 assert.deepEqual(info(), before.info);
 assert.equal(core.ur_undo_count(), before.undo);
 
+// The 3D marks: a pinned lot's outline and the sources' badges, then the zoomed-out cluster counts.
+const marks = (layer, lot, far) => core.ur_utility_details(layer, lot, far);
+const idle = marks(power, -1, 0);
+assert.ok(idle > 0, 'power sources and status badges draw without a pin');
+const pinned = marks(power, site, 0);
+assert.ok(pinned > idle, 'a pinned lot adds its outline and network members');
+assert.equal(marks(power, site, 0), pinned, 'the marks are the same on the second read');
+assert.ok(marks(power, -1, 1) > 0, 'zoomed out the layer draws cluster counts');
+assert.equal(marks(9999, 0, 0), 0);
+const words = new Uint32Array(core.memory.buffer, core.ur_detail_ptr(), pinned * 8);
+assert.ok(words.some(word => word !== 0), 'the quads hold data');
+const size = { w: 900, h: 660 }, camera = { cx: 100, cz: 140, zoom: 72, yaw: 0.55 };
+const badges = new Set();
+for (let y = 0; y < size.h; y += 10) {
+  for (let x = 0; x < size.w; x += 10) {
+    const lot = core.ur_utility_badge_pick(size.w, size.h, camera.cx, camera.cz, camera.zoom, camera.yaw, x, y, power, 0);
+    if (lot >= 0) badges.add(lot);
+  }
+}
+assert.ok(badges.size > 0 && [...badges].every(lot => lot < 2640), `badges can be picked (found ${badges.size})`);
+assert.equal(core.ur_utility_badge_pick(size.w, size.h, camera.cx, camera.cz, camera.zoom, camera.yaw, 5, 5, power, 0), -1, 'the sky is not a badge');
+assert.equal(core.ur_utility_badge_pick(size.w, size.h, camera.cx, camera.cz, camera.zoom, camera.yaw, 450, 330, 0, 0), -1, 'no badges off the utility layers');
+assert.deepEqual(info(), before.info, 'marks change nothing');
+
 // Commit the repair the inspector drafted; a month later the network has two samples.
 assert.equal(core.ur_plan(stuck.repair.tool, stuck.repair.start, stuck.repair.target, 0, 4, 6, 0, 0, 1), 1);
 assert.equal(core.ur_step(0, 0), 1);

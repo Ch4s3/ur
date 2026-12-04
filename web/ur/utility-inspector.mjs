@@ -37,7 +37,7 @@ function sparkline(canvas, points) {
   draw.fillText(utilityTime(points.at(-1).stamp).split(' · ')[0], width - 6, height - 3);
 }
 
-export function createUtilityInspector({ core, host, layer, onJump, onRepair, onAlert }) {
+export function createUtilityInspector({ core, host, layer, onJump, onRepair, onAlert, onChange }) {
   const panel = document.createElement('aside');
   panel.id = 'utility-inspector';
   panel.setAttribute('aria-label', 'Utility inspector');
@@ -61,6 +61,7 @@ export function createUtilityInspector({ core, host, layer, onJump, onRepair, on
     lot = -1;
     current = null;
     panel.hidden = true;
+    onChange?.();
   }
 
   function fill() {
@@ -121,13 +122,16 @@ export function createUtilityInspector({ core, host, layer, onJump, onRepair, on
     // Inspect parcel `next` on the shown layer; false when the layer has nothing to say about it.
     open(next) {
       lot = next;
-      return fill();
+      const shown = fill();
+      onChange?.();
+      return shown;
     },
     // After an edit, a day, an undo or a layer change.
     refresh() {
       if (lot >= 0 && ![1, 2, 31].includes(layer())) close();
       else if (lot >= 0) fill();
       renderAlerts();
+      onChange?.();
     },
     orderedAlerts: layerId => orderedUtilityAlerts(layerId, readUtilityAlerts(core)),
   };

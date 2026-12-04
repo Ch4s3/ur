@@ -38,6 +38,10 @@ const local = {
   // An automatic flood gate's two leaves, past the drawbridge leaves and below
   // POSE_LIMIT: 32 gates, 17640-17703.
   flood_gate_slot: '  pfn flood_gate_slot(i : Int) : Int do 17640 + i end',
+  // The utility layer's marks go to the page's detail buffer, not chunk slots.
+  utility_chunk: `  pfn utility_chunk(slot : Int, lot : Int, y : Int, m : Ur.SceneMesh.Mesh) : Unit do
+    browser_detail(lot % S.width() * 32, y, lot / S.width() * 32, m.words, m.quads)
+  end`,
 };
 const functions = new Set();
 function include(name) {
@@ -55,7 +59,7 @@ for (const name of ['colour', 'pixels', 'material_count', 'heights', 'surface', 
   'section_heights', 'section_tunnel', 'road_snap', 'empty_flood', 'flood_probe', 'parcel_water',
   'seabed_heights', 'any_water', 'seabed_kinds', 'seabed', 'sea_surface', 'dry_sand',
   'cloud_bodies', 'cloud_puffs', 'cloud_grid', 'cloud_mesh', 'type_thin', 'type_dark', 'place_clouds',
-  'rain_cells_for', 'mountains', 'layer_floor', 'utility_mesh', 'canal_locks', 'gate_sites', 'refresh_gates', 'gate_time', 'citizen_pick']) include(name);
+  'rain_cells_for', 'mountains', 'layer_floor', 'utility_mesh', 'canal_locks', 'gate_sites', 'refresh_gates', 'gate_time', 'citizen_pick', 'utility_details', 'utility_status_markers', 'utility_badge_pick']) include(name);
 // The sea's meshers append straight to the browser's buffers. A reef has
 // thousands of faces in a parcel, too many to size a March mesh for.
 const seaFaces = new Set(['seabed_rows', 'top_runs', 'z_runs', 'x_walls', 'sea_wall', 'dry_sand']);
@@ -170,6 +174,7 @@ writeFileSync(output, `mod Ur.BrowserScene do
   alias Ur.Sim as S
   alias Ur.Landscape as L
   alias Ur.Architecture as A
+  alias Ur.UtilitiesNetwork as Net
   import Ur.SceneMesh.{empty, vehicle_body}
 ${['Lighting', 'CarPose', 'RaisedDeck', 'Projection', 'FloodProbe', 'Peak', 'Puff', 'SanitationShift', 'SanitationMoment', 'LockBody', 'FloodGate'].map(name => definition(name, 'type')).join('\n')}
   extern "browser_scene" : Cap(IO.Foreign) do
@@ -215,6 +220,7 @@ ${['Lighting', 'CarPose', 'RaisedDeck', 'Projection', 'FloodProbe', 'Peak', 'Puf
     fn browser_failed() : Unit = "ur_scene_failed"
     fn browser_truck(visible : Int, x : Float, y : Float, z : Float, driver : Int, load : Int, stage : Int, pickup : Int, kind : Int, name : String, status : String, destination : String) : Unit = "ur_scene_truck"
     fn browser_truck_leg(ax : Int, ay : Int, az : Int, bx : Int, by : Int, bz : Int, colour : Int) : Unit = "ur_scene_truck_leg"
+    fn browser_detail(x : Int, y : Int, z : Int, words : NativeI32Arr, count : Int) : Unit = "ur_detail_quads"
     fn browser_network(x : Int, y : Int, z : Int, words : NativeI32Arr, count : Int) : Unit = "ur_network_quads"
   end
   fn browser_chunk_begin(slot : Int, x : Int, y : Int, z : Int, level : Int) : Bool do
@@ -269,6 +275,11 @@ ${browserMesher()}
       else () end end
       utility_network(c, st, layer, lot + 1, last)
     end
+  end
+
+  -- The utility layer's status badges and zoomed-out cluster counts (private in Ur.Scene).
+  fn utility_status(c : Ur.Sim.City, st : Ur.Sim.Stats, layer : Int, far : Bool) : Unit do
+    utility_status_markers(c, st, layer, far, 0)
   end
 
   fn scheduled_walkers(c : Ur.Sim.City, map : Ur.Citizens.WalkMap, roster : Ur.Citizens.Roster) : Unit do

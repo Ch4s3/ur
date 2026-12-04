@@ -68,6 +68,8 @@ mod UrBrowser do
     fn publish_citizen_pick(id : Int) : Unit = "ur_citizen_pick_result"
     fn citizen_inspect_id() : Int = "ur_citizen_inspect_id"
     fn utility_layer() : Int = "ur_utility_layer"
+    fn utility_far() : Int = "ur_utility_far"
+    fn publish_utility_badge(lot : Int) : Unit = "ur_utility_badge_result"
     fn prior_scene_tick() : Int = "ur_prior_scene_tick"
     fn prior_phase() : Float = "ur_prior_phase"
     fn phase() : Float = "ur_phase"
@@ -754,7 +756,26 @@ mod UrBrowser do
     else if tool == 34 do
       let m = load_motion()
       Ur.BrowserInspector.utility_alerts(m.utility_alerts)
-    else () end end end end
+    else if tool == 35 do
+      let m = load_motion()
+      let c = load()
+      let layer = utility_layer()
+      let lot = parcel()
+      let far = utility_far() != 0
+      let inspection = if lot >= 0 && Ur.UtilityView.inspectable(c, m.stats, layer, lot) do Ur.UtilityView.inspect(c, m.stats, layer, lot)
+        else
+          let blank = NativeArray.make_int(Ur.Sim.count(), 0)
+          { lot: -1, tap: -1, limit: -1, reason: "", members: blank, parcels: blank, demand: 0, delivered: 0, spare: 0 }
+        end
+      Scene.utility_details(c, m.stats, layer, inspection, None, far)
+      Scene.utility_status(c, m.stats, layer, far)
+    else if tool == 36 do
+      let m = load_motion()
+      let view = { w: road_snap_value(0), h: road_snap_value(1), cx: road_snap_value(2), cz: road_snap_value(3),
+        zoom: road_snap_value(4), yaw: road_snap_value(5) }
+      publish_utility_badge(Scene.utility_badge_pick(load(), m.stats, utility_layer(), view,
+        road_snap_value(6), road_snap_value(7), utility_far() != 0))
+    else () end end end end end end
   end
 
   fn main() : Unit needs IO.Foreign, IO.Console, IO.Process, Window do

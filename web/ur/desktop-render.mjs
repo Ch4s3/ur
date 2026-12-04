@@ -471,6 +471,8 @@ export async function desktopRenderer(device, format, waterFormat, viewBuffer, w
   const bed = growing(), lotWater = growing(), oceanWater = growing();
   // The utility network drawn over a utility map layer.
   const network = growing();
+  // The utility layer's outlines and badges (ur_utility_details).
+  const details = growing();
   // The ghost of a planned road or canal (quads with the ghost slot, see desktop.wgsl).
   const ghost = growing();
   let archBuffer = null, archCount = 0;
@@ -503,7 +505,7 @@ export async function desktopRenderer(device, format, waterFormat, viewBuffer, w
     skyGroups = null;
     bound = {
       stationary: bindings(buffer), moving: bindings(movingBuffer), bed: bindings(bed.buffer),
-      network: bindings(network.buffer), ghost: bindings(ghost.buffer),
+      network: bindings(network.buffer), details: bindings(details.buffer), ghost: bindings(ghost.buffer),
       arches: (rasterSun ? [null] : history).map((_, index) => bind(modelPipeline, colorEntries(index))),
       lotWater: waterBindings(lotWater.buffer), oceanWater: waterBindings(oceanWater.buffer),
     };
@@ -679,6 +681,11 @@ export async function desktopRenderer(device, format, waterFormat, viewBuffer, w
       replaceQuads(network, words.length ? [words] : []);
       historyValid = false;
     },
+    details(words) {
+      if (!words.length && !details.count) return;
+      replaceQuads(details, words.length ? [words] : []);
+      historyValid = false;
+    },
     ghost(words, lots) {
       overlay.ghost(words.length ? lots : null);
       if (!words.length && !ghost.count) return;
@@ -841,6 +848,10 @@ export async function desktopRenderer(device, format, waterFormat, viewBuffer, w
       if (network.count) {
         pass.setBindGroup(0, bound.network.color[historyIndex]);
         pass.draw(6, network.count);
+      }
+      if (details.count) {
+        pass.setBindGroup(0, bound.details.color[historyIndex]);
+        pass.draw(6, details.count);
       }
       if (ghost.count) {
         pass.setBindGroup(0, bound.ghost.color[historyIndex]);
