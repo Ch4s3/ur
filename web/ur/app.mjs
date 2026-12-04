@@ -449,7 +449,20 @@ try {
 
   const detailsSelection = () => details.isOpen() ? core.ur_details_parcel() : inspectedLot;
 
+  // The utility layer's outlines and badges (Ur.Scene.utility_details), redrawn
+  // when the pin, the layer or the zoomed-out cluster view changes.
+  const farUtilities = () => camera.zoom >= 150;
+  let marksFar = false;
+  function updateUtilityMarks() {
+    marksFar = farUtilities();
+    const layerId = utilityLayer();
+    if (!layerId || !core.ur_utility_details) return render.desktop.details?.(new Uint32Array(0));
+    const count = core.ur_utility_details(layerId, utilityInspector.lot, marksFar ? 1 : 0);
+    render.desktop.details?.(new Uint32Array(core.memory.buffer, core.ur_detail_ptr(), count * 8).slice());
+  }
+
   function draw(hover = -1) {
+    if (farUtilities() !== marksFar && utilityLayer()) updateUtilityMarks();
     const { stats, parcels } = snapshot();
     const [harbour, month] = stats;
     updateCaption(month);
@@ -473,6 +486,7 @@ try {
   const utilityLayer = () => selected?.kind === 6 && [1, 2, 31].includes(selected.tool) ? selected.tool : 0;
   const utilityInspector = createUtilityInspector({
     core, host: inspector.parentElement, layer: utilityLayer,
+    onChange: () => updateUtilityMarks(),
     onJump(lot) {
       focusDetailsLot(lot);
       utilityInspector.open(lot);
@@ -1770,7 +1784,10 @@ try {
             truckPopup.close();
             citizenPanel.close();
             closeInspection();
-            utilityInspector.open(lot);
+            const rect = canvas.getBoundingClientRect();
+            const badge = core.ur_utility_badge_pick(rect.width, rect.height, camera.cx, camera.cz, camera.zoom, camera.yaw,
+              event.clientX - rect.left, event.clientY - rect.top, utilityLayer(), farUtilities() ? 1 : 0);
+            utilityInspector.open(badge >= 0 ? badge : lot);
           } else if (free && truckPopup.hit(event.clientX, event.clientY)) {
             closeInspection();
             citizenPanel.close();
