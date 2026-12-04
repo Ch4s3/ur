@@ -1,4 +1,4 @@
-import { cameraProjection, fitCanvas } from './camera.mjs?v=5';
+import { cameraProjection, fitCanvas } from './camera.mjs?v=6';
 import { archVertexWords } from './water.mjs';
 import { farToNear, rains, weatherFloats } from './weather.mjs';
 import { drawVisibleSceneRanges, indexSceneBatches, makeParcelOverlay, pickScene, poseCount, uploadSceneBatches, seaRing, wordsPerQuad } from './desktop-render.mjs?v=23';

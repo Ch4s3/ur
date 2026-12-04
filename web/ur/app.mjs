@@ -1,6 +1,6 @@
 import { makeRenderer } from './render.mjs?v=28';
 import { poseCount as rendererPoses } from './desktop-render.mjs?v=23';
-import { parcelRay, regionCamera, trafficCamera } from './camera.mjs?v=5';
+import { demoCameras, parcelRay, pausedDemos, regionCamera, supportedDemos, trafficCamera } from './camera.mjs?v=6';
 import { loadToolArt, makeToolbar, readCatalog, readString } from './toolbar.mjs?v=5';
 import { makeDetails } from './details.mjs?v=1';
 import { makeGameMenu } from './game-menu.mjs?v=6';
@@ -12,6 +12,7 @@ import { facilityAction, readFacilityControls, readInspector } from './inspector
 import { archVertices, archRecordWords, joinWords, spriteVertices, windSector } from './water.mjs';
 import { weatherFloats } from './weather.mjs';
 import { createChain } from './road-chain.mjs';
+import { createTruckPopup } from './truck.mjs';
 
 const canvas = document.querySelector('#world');
 const status = document.querySelector('#status');
@@ -103,12 +104,17 @@ try {
   const saves = bindSaves(core);
   const { width, depth, read: snapshot, landings: readLandings } = bindSnapshot(core);
   const rasterSun = params.get('sun') === 'raster';
+  // ?demo=N starts the desktop's demo city N (supportedDemos); 2 is the transit region, 600 months in.
+  const demoNumber = Number(params.get('demo'));
+  const scenario = supportedDemos.includes(demoNumber) ? demoNumber : 0;
   const demo = comparison || params.has('traffic') ? 'traffic' :
-    params.has('showcase') ? 'starter' : null;
+    params.has('showcase') ? 'starter' : scenario ? 'scenario' : null;
   for (const button of [loadButton, exportButton]) button.hidden = Boolean(demo);
   const preset = { traffic: 2, starter: 1 }[demo] ?? 0;
-  if (!commands.start(preset)) throw new Error('Ur could not start.');
-  if (demo === 'traffic' && !comparison) core.ur_set_game_speed(1);
+  if (demo === 'scenario') {
+    if (!core.ur_start_demo(scenario)) throw new Error('Ur could not start the demo city.');
+  } else if (!commands.start(preset)) throw new Error('Ur could not start.');
+  if ((demo === 'traffic' && !comparison) || (demo === 'scenario' && !pausedDemos.includes(scenario))) core.ur_set_game_speed(1);
   let calendar = readCalendar(core);
   let foundingLots = readLandings();
   const landing = lot => foundingLots[lot] !== 0;
@@ -345,7 +351,9 @@ try {
     });
   }
   if (demo) {
-    initialCamera = demo === 'traffic' ? trafficCamera : { ...regionCamera, cx: 76, cz: 156, zoom: 42 };
+    const [cx, cz, zoom] = demoCameras[scenario] ?? [76, 156, 42];
+    initialCamera = demo === 'traffic' ? trafficCamera : demo === 'scenario' ? { ...regionCamera, cx, cz, zoom }
+      : { ...regionCamera, cx: 76, cz: 156, zoom: 42 };
     Object.assign(camera, initialCamera);
   }
 
@@ -457,6 +465,8 @@ try {
       ? new Uint8Array(core.memory.buffer, core.ur_eruption_lots(), width * depth).slice()
       : undefined;
   }
+
+  const truckPopup = createTruckPopup({ core, canvas, host: inspector.parentElement, camera: () => camera });
 
   function closeInspection() {
     inspectedLot = -1;
@@ -637,6 +647,7 @@ try {
       updateEruptionMap();
       render(parcels, stats[0], hovered, landing, camera,
         { preview, layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
+      truckPopup.update();
       if (screenshotPending) saveScreenshot();
     } catch (error) {
       animationFailed = true;
@@ -736,6 +747,7 @@ try {
   }
 
   function resetCity(cityCamera, message, name) {
+    truckPopup.close();
     const [harbour] = snapshot().stats;
     cityName = name;
     clock = core.ur_initial_clock() / 1000;
@@ -847,6 +859,7 @@ try {
       // Undo took back the chain's last segment: it carries on from the end before it.
       if (chaining() && chain.segments > 0) chain.undo();
       tappedLot = -1;
+      truckPopup.close();
       const [harbour, month] = snapshot().stats;
       clock = core.ur_initial_clock() / 1000;
       motionTime = 0;
@@ -1717,10 +1730,14 @@ try {
     if (!buildingTool()) {
       if (lot === active.start) {
         try {
-          if (details.isOpen() || pickingDetails) {
+          if (!details.isOpen() && !pickingDetails && truckPopup.hit(event.clientX, event.clientY)) {
+            closeInspection();
+            truckPopup.show();
+          } else if (details.isOpen() || pickingDetails) {
             if (core.ur_details_pick(lot, activeLayer()) && pickingDetails) showDetails();
             details.refresh();
           } else {
+            truckPopup.close();
             refreshInspection(lot);
           }
           draw(lot);
