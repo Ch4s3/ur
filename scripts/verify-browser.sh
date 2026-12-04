@@ -63,6 +63,7 @@ run save-preview node "$tests/test-save-preview.mjs"
 run command-abi node "$tests/test-command-abi.mjs" "$wasm"
 run inspector node "$tests/test-inspector.mjs" "$wasm" "$logs/native-commands.log"
 run truck node "$tests/test-truck.mjs" "$wasm"
+run citizen node "$tests/test-citizen.mjs" "$wasm"
 run emergencies node "$tests/test-emergencies.mjs" "$wasm" "$fixtures"
 for check in build details session scene water weather memory road-chain; do
     run "$check" node "$tests/test-$check.mjs" "$wasm"

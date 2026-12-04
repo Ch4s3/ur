@@ -36,6 +36,46 @@ mod Ur.BrowserInspector do
     emit_facility_controls(action, target, capacity)
   end
 
+  -- Ur.Hud.citizen_panel's text for one citizen, as rows: Title, Status, Home, Household,
+  -- Happiness, Budget, Faith and a Concern row for each of their top concerns.
+  pfn citizen_status(c : Ur.Sim.City, person : Ur.Citizens.Citizen) : String do
+    if Ur.Citizens.sheltered(person) do "Staying in an emergency shelter"
+    else if Ur.Citizens.shelter_commute(person) do
+      if person.target == person.shelter do "Returning to emergency shelter"
+      else if person.location == person.work do Ur.Resident.role(c, person) ++ " · Sheltered"
+      else if person.study >= 0 do "Commuting from shelter to school" else "Commuting from shelter to work" end end end
+    else if Ur.Citizens.evacuating(person) do "Walking to shelter"
+    else if Ur.Citizens.returning_home(person) do "Returning home after repairs"
+    else if Ur.Citizens.waiting_for_shelter(person) do "Waiting for a safe route or a shelter"
+    else Ur.Resident.role(c, person) end end end end end
+  end
+
+  pfn emit_concerns(concerns : List(Ur.Resident.Concern)) : Unit do
+    match concerns do
+      Nil -> ()
+      Cons(reason, rest) ->
+        let _ = emit_inspection_row("Concern", reason.title)
+        emit_concerns(rest)
+    end
+  end
+
+  fn citizen(city : Ur.Sim.City, stats : Ur.Sim.Stats, roster : Ur.Citizens.Roster, id : Int) : Unit do
+    match Ur.Citizens.find(roster, id) do
+      None -> ()
+      Some(person) ->
+        let family = Ur.Resident.family_members(person)
+        let mood = Ur.Resident.happiness(city, stats, person)
+        let _ = emit_inspection_row("Title", Ur.Resident.name(person))
+        let _ = emit_inspection_row("Status", citizen_status(city, person))
+        let _ = emit_inspection_row("Home", if Ur.Sim.valid(person.home) do "Home · " ++ Ur.ParcelDetails.parcel_location(person.home) else "No permanent home" end)
+        let _ = emit_inspection_row("Household", if List.is_empty(family) do "Lives alone" else String.join(family, " · ") end)
+        let _ = emit_inspection_row("Happiness", "Happiness · " ++ int_to_string(mood.score) ++ " / 100")
+        let _ = emit_inspection_row("Budget", "$" ++ int_to_string(mood.money))
+        let _ = emit_inspection_row("Faith", Ur.Resident.religion_detail(city, stats, person.home))
+        emit_concerns(mood.concerns)
+    end
+  end
+
   fn inspect(city : Ur.Sim.City, stats : Ur.Sim.Stats, lot : Int, hour : Int) : Unit do
     let city = { city with hour: hour }
     let title = Ur.ParcelDetails.parcel_title(city, lot)
