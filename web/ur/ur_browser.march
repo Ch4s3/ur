@@ -109,6 +109,13 @@ mod UrBrowser do
     fn has_wave_work() : Int = "ur_has_wave_work"
     fn load_wave_work() : Ur.Session.WaveSurvey = "ur_load_wave_work"
     fn save_wave_work(work : Ur.Session.WaveSurvey) : Unit = "ur_save_wave_work"
+    fn has_field_work() : Int = "ur_has_field_work"
+    fn load_field_work() : Strata.Waves.SolveWork = "ur_load_field_work"
+    fn save_field_work(work : Strata.Waves.SolveWork) : Unit = "ur_save_field_work"
+    fn clear_field_work() : Unit = "ur_clear_field_work"
+    fn publish_sea_field(phase : NativeF32Arr, amp : NativeF32Arr, w : Int, h : Int, x0 : Float, z0 : Float, cell : Float,
+      omega : Float, dx : Float, dz : Float, sector : Int, wavelength : Float) : Unit = "ur_publish_sea_field"
+    fn sea_field_matches(sector : Int, wavelength : Float) : Int = "ur_sea_field_matches"
     fn day_work() : Ur.Session.SessionDayWork = "ur_day_work"
     fn track_day_scene() : Int = "ur_track_day_scene"
     fn prior_day_city() : Ur.Sim.City = "ur_prior_day_city"
@@ -638,15 +645,34 @@ mod UrBrowser do
   -- A new forecast's swell takes some 250 ms to refract: a share per day step
   -- keeps the frame (the page runs steps in an 8 ms budget).
   pfn wave_budget() : Int do 48000 end
+  pfn draw_swell(swell : Strata.Waves.Swell, forecast : Ur.Sea.Forecast) : Unit do
+    publish_sea_field(swell.phase, swell.amp, swell.w, swell.h, swell.x0, swell.z0, swell.cell, swell.omega, swell.dx, swell.dz,
+      forecast.sector, forecast.wavelength)
+  end
   pfn survey_wave_step() : Unit do
     match Ur.Session.step_wave_survey(load_wave_work(), wave_budget()) do
       SurveyingWaves(next) -> save_wave_work(next)
-      SurveyedWaves(coast) -> save_coast(coast, List.length(coast.waves))
+      SurveyedWaves(coast, swell) ->
+        save_coast(coast, List.length(coast.waves))
+        match coast.waves do
+          Cons(waves, _) -> draw_swell(swell, { sector: waves.sector, wavelength: waves.wavelength, height: 0.0 })
+          Nil -> ()
+        end
+    end
+  end
+  -- A cached forecast has its parcels but not its field: refract it again a share per step.
+  pfn field_step(forecast : Ur.Sea.Forecast) : Unit do
+    match Strata.Waves.step_solve(load_field_work(), wave_budget()) do
+      SolvePending(next) -> save_field_work(next)
+      SolveDone(swell) ->
+        clear_field_work()
+        draw_swell(swell, forecast)
     end
   end
 
   pfn advance_day_step() : Unit do
     if day_pending() == 0 && has_wave_work() != 0 do survey_wave_step()
+    else if day_pending() == 0 && has_field_work() != 0 do field_step(Ur.Sea.forecast(load()))
     else if day_pending() == 0 do
       let city = load()
       let m = load_motion()
@@ -659,7 +685,10 @@ mod UrBrowser do
         match Ur.Session.prepare_coastal_day(city, coast) do
           NeedCoastSurvey -> survey_coast(city)
           NeedCoastalWaves(forecast) -> save_wave_work(Ur.Session.begin_wave_survey(coast, forecast))
-          BeginCoastalDay(work) -> store_day_work(work)
+          BeginCoastalDay(work) ->
+            let forecast = Ur.Sea.forecast(city)
+            if sea_field_matches(forecast.sector, forecast.wavelength) != 0 do store_day_work(work)
+            else save_field_work(Ur.Sea.begin_field(coast.sea, forecast)) end
         end
       end
     else
@@ -675,7 +704,7 @@ mod UrBrowser do
           else () end
           publish_day(city, city.month)
       end
-    end end
+    end end end
   end
 
   pfn recent_activity() : List(Ur.Activity.NeighborhoodEvent) do

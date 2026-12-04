@@ -539,6 +539,7 @@ export function webglRenderer(canvas, width, depth, atlasLayers) {
     // This sea has no waves to drive.
     sea() {},
     exposure() {},
+    swell() {},
     textures(bytes, palette) {
       bindAtlas();
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, atlasSide, atlasSide, atlasLayers,

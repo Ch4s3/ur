@@ -157,6 +157,11 @@ mod Ur.Sea do
     Strata.Waves.begin_solve_sea(depths, w, h, corner, corner, 2.0, Math.cos(heading), Math.sin(heading), wavelength, wavelength /. 29.9)
   end
 
+  doc "Start refracting [forecast]'s swell round [coast], to run with `Strata.Waves.step_solve`: the swell a sample of it solves, for a caller that has the sample's parcels cached but wants the field."
+  fn begin_field(coast : Coast, forecast : Forecast) : Strata.Waves.SolveWork do
+    begin_swell(coast.depths, sector_heading(forecast.sector), forecast.wavelength)
+  end
+
   fn coast(field : Ur.Ocean.Field, walls : NativeIntArr) : Coast do
     { water: water_mask(field, NativeArray.make_int(O.ring_cells(), 0), 0), depths: swell_depths(field, walls) }
   end
@@ -194,7 +199,7 @@ mod Ur.Sea do
   -- Sampling a coast a share at a time, for a caller with a frame to keep:
   -- the wind's exposure (unless an earlier sample has it), then the swell.
   type SampleWork = Exposing(Coast, Forecast, NativeF32Arr, Int) | Swelling(Forecast, NativeF32Arr, Strata.Waves.SolveWork)
-  type SampleStep = SamplePending(SampleWork) | SampleDone(LocalWaves)
+  type SampleStep = SamplePending(SampleWork) | SampleDone(LocalWaves, Strata.Waves.Swell)
   pfn swelling(coast : Coast, forecast : Forecast, exposure : NativeF32Arr) : SampleWork do
     Swelling(forecast, exposure, begin_swell(coast.depths, sector_heading(forecast.sector), forecast.wavelength))
   end
@@ -217,14 +222,14 @@ mod Ur.Sea do
         match Strata.Waves.step_solve(solve, budget) do
           SolvePending(next) -> SamplePending(Swelling(forecast, exposure, next))
           SolveDone(swell) -> SampleDone({ sector: forecast.sector, wavelength: forecast.wavelength, exposure: exposure,
-            amplitudes: samples_go(swell, NativeArray.make_f32(S.count(), 0.0), 0) })
+            amplitudes: samples_go(swell, NativeArray.make_f32(S.count(), 0.0), 0) }, swell)
         end
     end
   end
   pfn finish_sample(work : SampleWork) : LocalWaves do
     match step_sample_coast(work, 1073741824) do
       SamplePending(next) -> finish_sample(next)
-      SampleDone(waves) -> waves
+      SampleDone(waves, _) -> waves
     end
   end
   fn matches_forecast(waves : LocalWaves, forecast : Forecast) : Bool do

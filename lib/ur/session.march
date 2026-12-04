@@ -137,7 +137,7 @@ mod Ur.Session do
 
   -- The same survey a share at a time, so the browser keeps its frame.
   type WaveSurvey = WaveSurvey(CoastSurvey, Ur.Sea.SampleWork)
-  type WaveProgress = SurveyingWaves(WaveSurvey) | SurveyedWaves(CoastSurvey)
+  type WaveProgress = SurveyingWaves(WaveSurvey) | SurveyedWaves(CoastSurvey, Strata.Waves.Swell)
   fn begin_wave_survey(coast : CoastSurvey, forecast : Ur.Sea.Forecast) : WaveSurvey do
     WaveSurvey(coast, Ur.Sea.begin_sample_coast(coast.sea, forecast, coast.waves))
   end
@@ -147,7 +147,7 @@ mod Ur.Session do
       WaveSurvey(coast, work) ->
         match Ur.Sea.step_sample_coast(work, budget) do
           SamplePending(next) -> SurveyingWaves(WaveSurvey(coast, next))
-          SampleDone(waves) -> SurveyedWaves({ coast with waves: Cons(waves, coast.waves) })
+          SampleDone(waves, swell) -> SurveyedWaves({ coast with waves: Cons(waves, coast.waves) }, swell)
         end
     end
   end

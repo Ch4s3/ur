@@ -214,3 +214,42 @@ console.log({ canalQuads: channel.water.length, floodQuads: flood.water.length, 
   solidQuads, waterQuads, largestBlock: largest, fieldMs: fieldMs.toFixed(0), meshMs: meshMs.toFixed(0),
   wasmMiB: (ocean.memory.buffer.byteLength / 1048576).toFixed(1), regionMiB: regionMiB.toFixed(1),
   regionQuads });
+
+// The swell the coast refracts: solved a share per day step, published once per forecast.
+{
+  const core = await fixture();
+  assert.equal(core.ur_sea_field_version(), 0, 'no swell before the first day');
+  for (let month = 0; month < 6 && core.ur_sea_field_version() === 0; month++) assert.equal(core.ur_step(0, 0), 1);
+  const version = core.ur_sea_field_version();
+  assert.ok(version > 0, 'a day step publishes the swell');
+  const grid = [...new Float32Array(core.memory.buffer, core.ur_sea_field_grid(), 8)];
+  assert.deepEqual(grid.slice(0, 5), [344, 280, -104, -104, 2], 'the field covers the map and its ring in 2 m cells');
+  assert.ok(grid[5] > 0 && Math.abs(Math.hypot(grid[6], grid[7]) - 1) < 1e-4, 'omega and a unit direction');
+  const cells = new Float32Array(core.memory.buffer, core.ur_sea_field_ptr(), grid[0] * grid[1] * 2).slice();
+  let land = 0, refracted = 0;
+  for (let i = 0; i < grid[0] * grid[1]; i++) {
+    const phase = cells[2 * i], amp = cells[2 * i + 1];
+    assert.ok(amp >= 0 && amp <= 2, `amplitude ${amp} lies in [0, 2]`);
+    if (amp === 0) land++;
+    const x = grid[2] + (i % grid[0] + 0.5) * grid[4], z = grid[3] + (Math.floor(i / grid[0]) + 0.5) * grid[4];
+    const k0 = grid[5] * grid[5] / 9.81;
+    const turn = Math.atan2(Math.sin(phase - k0 * (x * grid[6] + z * grid[7])), Math.cos(phase - k0 * (x * grid[6] + z * grid[7])));
+    if (amp > 0 && (Math.abs(amp - 1) > 0.2 || Math.abs(turn) > 0.5)) refracted++;
+  }
+  assert.ok(land > 0, 'land has no swell');
+  assert.ok(refracted > 0, 'the coast bends or focuses the swell somewhere');
+  // The crests start straight on the upwind edges: the corner furthest upwind carries the plane wave's phase.
+  const corners = [[0, 0], [grid[0] - 1, 0], [0, grid[1] - 1], [grid[0] - 1, grid[1] - 1]];
+  const upwind = corners.map(([cx, cz]) => ({ cx, cz, x: grid[2] + (cx + 0.5) * 2, z: grid[3] + (cz + 0.5) * 2 }))
+    .sort((a, b) => (a.x * grid[6] + a.z * grid[7]) - (b.x * grid[6] + b.z * grid[7]))[0];
+  const corner = (upwind.cz * grid[0] + upwind.cx) * 2;
+  const expected = grid[5] * grid[5] / 9.81 * (upwind.x * grid[6] + upwind.z * grid[7]);
+  assert.ok(Math.abs(Math.sin(cells[corner] - expected)) < 0.1 && Math.cos(cells[corner] - expected) > 0, 'the upwind corner has the plane wave\'s phase');
+  let most = 0, least = 2;
+  for (let i = 1; i < cells.length; i += 2) if (cells[i] > 0) { most = Math.max(most, cells[i]); least = Math.min(least, cells[i]); }
+  assert.ok(most > 1.2 && least < 0.8, `the swell focuses (${most}) and is sheltered (${least})`);
+  // A month of days publishes a swell only when the forecast's sector or wavelength changes: at most one a day.
+  const days = core.ur_sea_field_version();
+  assert.equal(core.ur_step(0, 0), 1);
+  assert.ok(core.ur_sea_field_version() - days <= 31, 'a month on publishes at most a swell a day');
+}

@@ -21,7 +21,8 @@ int64_t march_poly_compare(void *left, void *right) {
 }
 
 /* Roots retained between commands. */
-static void *city, *motion, *day_work, *prior_day_city, *coast, *coast_work, *wave_work;
+static int64_t sea_field_sector = -1; /* which swell the page draws; -1 for none */
+static void *city, *motion, *day_work, *prior_day_city, *coast, *coast_work, *wave_work, *field_work;
 /* The city the last plan preview would build, for its ghost; null when the last plan was refused or built. */
 static void *plan_draft;
 static void *restore_trips, *restore_route, *emergency_coast, *details_activity;
@@ -95,10 +96,10 @@ static uint8_t landings[2640];
 static uint32_t snapshot_revision;
 static void reset_details(void);
 static void collect_city(void) {
-    enum { CITY_ROOTS = 15 };
+    enum { CITY_ROOTS = 16 };
     void *roots[CITY_ROOTS + UNDO_LIMIT] = {
         city, motion, day_work, prior_day_city, coast, coast_work, restore_trips, restore_route, emergency_coast,
-        details_activity, ocean_field, ocean_city, ocean_work, wave_work, plan_draft
+        details_activity, ocean_field, ocean_city, ocean_work, wave_work, plan_draft, field_work
     };
     for (unsigned i = 0; i < undo_count; i++) roots[CITY_ROOTS + i] = undo_cities[i];
     march_wasm_heap_collect(roots, CITY_ROOTS + undo_count);
@@ -138,7 +139,7 @@ int64_t ur_has_coast(void) { return coast != NULL; }
 void *ur_load_coast(void) { return coast; }
 void ur_save_coast(void *survey, int64_t samples) {
     coast = survey;
-    coast_work = wave_work = NULL;
+    coast_work = wave_work = field_work = NULL;
     wave_samples = (uint32_t)samples;
 }
 int64_t ur_has_coast_work(void) { return coast_work != NULL; }
@@ -146,9 +147,14 @@ int64_t ur_has_coast_work(void) { return coast_work != NULL; }
 int64_t ur_has_wave_work(void) { return wave_work != NULL; }
 void *ur_load_wave_work(void) { return wave_work; }
 void ur_save_wave_work(void *work) { wave_work = work; }
+/* The drawn sea's refracted swell (Strata.Waves.Swell): a field solve run a share per day step. */
+int64_t ur_has_field_work(void) { return field_work != NULL; }
+void *ur_load_field_work(void) { return field_work; }
+void ur_save_field_work(void *work) { field_work = work; }
+void ur_clear_field_work(void) { field_work = NULL; }
 void *ur_load_coast_work(void) { return coast_work; }
 void ur_save_coast_work(void *work) {
-    coast = wave_work = NULL;
+    coast = wave_work = field_work = NULL;
     wave_samples = 0;
     coast_work = work;
 }
@@ -196,7 +202,7 @@ void ur_publish(void *next, const void *heights, const void *roads, const void *
     if (tool >= 1 && tool <= 3 && city && info[0] < 0 && harbour >= 0) remember_city();
     /* Edits, undo and loaded cities can change the coast. */
     if (tool != REFRESH_SETTLED_CITY) {
-        coast = coast_work = wave_work = NULL;
+        coast = coast_work = wave_work = field_work = NULL;
         wave_samples = 0;
     }
     city = next;
@@ -2072,10 +2078,40 @@ EXPORT(ur_scene_dynamic_first) uint32_t ur_scene_dynamic_first(void) { return DY
 EXPORT(ur_scene_light) uintptr_t ur_scene_light(void) { return (uintptr_t)light; }
 EXPORT(ur_scene_emission_ptr) uintptr_t ur_scene_emission_ptr(void) { return (uintptr_t)emission; }
 EXPORT(ur_initial_clock) int ur_initial_clock(void) { return initial_clock; }
+/* The swell the page draws, as interleaved (phase, amplitude) floats over the grid
+ * [w, h, x0, z0, cell, omega, dx, dz]; the version moves with every publish. */
+enum { SEA_FIELD_W = 344, SEA_FIELD_H = 280 };
+static float sea_field[SEA_FIELD_W * SEA_FIELD_H * 2];
+static float sea_field_grid[8];
+static uint32_t sea_field_version;
+static double sea_field_wavelength;
+void ur_publish_sea_field(const void *phase, const void *amp, int64_t w, int64_t h, double x0, double z0, double cell,
+                          double omega, double dx, double dz, int64_t sector, double wavelength) {
+    if (w < 1 || h < 1 || w > SEA_FIELD_W || h > SEA_FIELD_H) __builtin_trap();
+    const float *p = (const float *)((const char *)phase + 32), *a = (const float *)((const char *)amp + 32);
+    for (int64_t i = 0; i < w * h; i++) { sea_field[2 * i] = p[i]; sea_field[2 * i + 1] = a[i]; }
+    const float grid[8] = { (float)w, (float)h, (float)x0, (float)z0, (float)cell, (float)omega, (float)dx, (float)dz };
+    memcpy(sea_field_grid, grid, sizeof grid);
+    sea_field_sector = sector;
+    sea_field_wavelength = wavelength;
+    sea_field_version++;
+}
+int64_t ur_sea_field_matches(int64_t sector, double wavelength) {
+    return sea_field_version > 0 && sector == sea_field_sector && wavelength == sea_field_wavelength;
+}
+static void forget_sea_field(void) {
+    sea_field_sector = -1;
+    if (sea_field_grid[0] != 0) { sea_field_grid[0] = 0; sea_field_version++; }
+}
+EXPORT(ur_sea_field_ptr) uintptr_t ur_sea_field_ptr(void) { return (uintptr_t)sea_field; }
+EXPORT(ur_sea_field_grid) uintptr_t ur_sea_field_grid(void) { return (uintptr_t)sea_field_grid; }
+EXPORT(ur_sea_field_version) unsigned ur_sea_field_version(void) { return sea_field_version; }
 EXPORT(ur_scene_lamps) uintptr_t ur_scene_lamps(void) { return (uintptr_t)lamps; }
 
+static void forget_sea_field(void);
 static int start_region(void) {
-    city = motion = day_work = coast = coast_work = wave_work = emergency_coast = restore_trips = restore_route = NULL;
+    forget_sea_field();
+    city = motion = day_work = coast = coast_work = wave_work = field_work = emergency_coast = restore_trips = restore_route = NULL;
     reset_details();
     undo_count = wave_samples = 0;
     restoring_save = load_pending = load_ok = 0;
