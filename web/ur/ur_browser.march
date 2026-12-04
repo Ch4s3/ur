@@ -50,6 +50,7 @@ mod UrBrowser do
     fn new_region_seed() : Int = "ur_new_region_seed"
     fn new_scenario() : Int = "ur_new_scenario"
     fn demo_number() : Int = "ur_demo_number"
+    fn forced_weather() : Int = "ur_forced_weather"
     fn region_option(index : Int) : Int = "ur_region_option"
     fn hold_region(city : Ur.Sim.City) : Unit = "ur_hold_region"
     fn next_sea_storms() : Int = "ur_next_sea_storms"
@@ -232,8 +233,13 @@ mod UrBrowser do
     save_motion(m)
   end
 
+  -- ?weather=N shows one weather everywhere (UR_WEATHER on the desktop).
+  pfn weather_kind(c : Ur.Sim.City) : Int do
+    if forced_weather() >= 0 do forced_weather() else CitySim.current_weather(c) end
+  end
+
   pfn new_sky(c : Ur.Sim.City) : DrawnSky do
-    { weather: Scene.new_weather(c, CitySim.current_weather(c)), offset: (0.0, 0.0), peaks: Scene.mountains(c),
+    { weather: Scene.new_weather(c, weather_kind(c)), offset: (0.0, 0.0), peaks: Scene.mountains(c),
       air: c.air, storms: c.storms }
   end
 
@@ -400,7 +406,7 @@ mod UrBrowser do
     let (offset_x, offset_z) = m.sky.offset
     let drift = dt *. int_to_float(CitySim.wind_speed_on_day(CitySim.today(c))) /. 3.6
     let offset = (offset_x +. Math.cos(heading) *. drift, offset_z +. Math.sin(heading) *. drift)
-    let weather = Strata.Weather.step_eased(Strata.Weather.want(m.sky.weather, Scene.sky_for(c, CitySim.current_weather(c))), weather_dt(), dt)
+    let weather = Strata.Weather.step_eased(Strata.Weather.want(m.sky.weather, Scene.sky_for(c, weather_kind(c))), weather_dt(), dt)
     let today = CitySim.today(c)
     let stale = c.air.day != today && m.sky.air.day != today
     let dawn = if c.air.day == today do c else if !stale do { c with air: m.sky.air, storms: m.sky.storms }
@@ -408,7 +414,7 @@ mod UrBrowser do
     report_stale_air(if stale do 1 else 0 end)
     let m = { m with sky: { m.sky with weather: weather, offset: offset, air: dawn.air, storms: dawn.storms } }
     Scene.daylight(clock, weather)
-    Scene.weather_frame(weather, clock, offset, m.sky.peaks, dawn)
+    Scene.weather_frame(weather, clock, offset, m.sky.peaks, dawn, forced_weather() >= 0)
     let sea = Ur.Sea.state_at(c, clock)
     publish_sea(sea.wind_x, sea.wind_z, sea.height, sea.whitecaps)
     if c.harbour < 0 do save_motion(m) else

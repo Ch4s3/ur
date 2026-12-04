@@ -93,6 +93,24 @@ coastal surge. Inspect open water to see its wave height and fish stocks, or
 use the fish layer to see stocks across the coast. When a sustained storm
 passes, the new seabed affects shoals, fishing grounds, and future waves.
 
+## Presets
+
+Query parameters start the desktop's demo cities and frame the view, for
+reproducing a scene or comparing it with the desktop (`UR_DEMO=N ./run.sh`):
+
+| Parameter | Effect |
+| --- | --- |
+| `?demo=N` | The desktop's demo city N, with its camera: 11-22, 27 and 30. Demos 13, 18-22 and 27 start paused. Demos 2-10 (they simulate months to build their city) and the metropolitan benchmark (28) exhaust the wasm memory cap, and 29 is a road benchmark fixture, so they are left out. |
+| `?weather=0..4` | One weather everywhere: 0 clear, 1 cloudy, 2 rain, 3 heavy rain, 4 severe rain (as `UR_WEATHER`). |
+| `?hour=H` | Start the street clock at hour H (0-24). |
+| `?x=&z=&zoom=` | Frame the camera (metres; zoom 18-380). |
+| `?layer=N` | Open map layer N, for example 2 for electricity. |
+| `?inspect=LOT` | Inspect parcel LOT (row times 60 plus column). |
+| `?tab=N` | Open Details tab N. |
+| `?compare=day` / `night`, `?traffic`, `?showcase`, `?sun=raster` | The older comparison, traffic and starter scenes and the raster sun. |
+
+`?seed=` is not supported: new regions take their seed from the New game dialog.
+
 ## Water
 
 The browser meshes the desktop's water: the sea and its seabed and reefs,

@@ -90,6 +90,10 @@ export const demoCameras = Object.freeze({
   15: [105, 154, 62], 16: [76, 155, 35], 17: [105, 154, 62], 18: [135, 148, 110], 19: [100, 140, 72], 20: [151, 139, 125],
   21: [78, 151, 52], 22: [78, 151, 52], 27: [78, 151, 52], 30: [228, 108, 34],
 });
-export const supportedDemos = Object.freeze([2, ...Object.keys(demoCameras).map(Number)]);
+// Demos 3-10 and 2 build their city by simulating many months inside one command, which
+// exhausts the wasm heap (the collector only runs between commands), so they are left
+// out, like 28 and 29. The camera table keeps their framing for when the builders can run in steps.
+const tooLong = new Set([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+export const supportedDemos = Object.freeze(Object.keys(demoCameras).map(Number).filter(demo => !tooLong.has(demo)));
 // The demos the desktop starts paused.
 export const pausedDemos = Object.freeze([13, 18, 19, 20, 21, 22, 27]);

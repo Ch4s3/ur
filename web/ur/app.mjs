@@ -106,13 +106,15 @@ try {
   const saves = bindSaves(core);
   const { width, depth, read: snapshot, landings: readLandings } = bindSnapshot(core);
   const rasterSun = params.get('sun') === 'raster';
-  // ?demo=N starts the desktop's demo city N (supportedDemos); 2 is the transit region, 600 months in.
+  // ?demo=N starts the desktop's demo city N (supportedDemos).
   const demoNumber = Number(params.get('demo'));
   const scenario = supportedDemos.includes(demoNumber) ? demoNumber : 0;
   const demo = comparison || params.has('traffic') ? 'traffic' :
     params.has('showcase') ? 'starter' : scenario ? 'scenario' : null;
   for (const button of [loadButton, exportButton]) button.hidden = Boolean(demo);
   const preset = { traffic: 2, starter: 1 }[demo] ?? 0;
+  // ?weather=0..4 shows one weather everywhere (clear, cloudy, rain, storm...), as UR_WEATHER does on the desktop.
+  if (params.has('weather')) core.ur_force_weather?.(Number(params.get('weather')));
   if (demo === 'scenario') {
     if (!core.ur_start_demo(scenario)) throw new Error('Ur could not start the demo city.');
   } else if (!commands.start(preset)) throw new Error('Ur could not start.');
@@ -173,6 +175,8 @@ try {
   const clockRate = day / 24;
   let clock = comparison && params.get('compare') === 'night' ? 20 * clockRate :
     demo === 'starter' ? 9 * clockRate : core.ur_initial_clock() / 1000;
+  // ?hour=N starts the street clock at hour N (0-24).
+  if (params.has('hour') && Number.isFinite(Number(params.get('hour')))) clock = (Number(params.get('hour')) % 24 + 24) % 24 * clockRate;
   let motionTime = 0;
   let meshPhase = -1, meshTick = 0, meshCutSide = 0, requestedCutSide = 0;
   let meshBatches, lampBatches, waterBatches, archBatches;
@@ -316,6 +320,7 @@ try {
           sceneUpdating = false;
           if (isMapLoading()) updateFrameScene(0);
           draw(hovered);
+          applyPresets();
           finishScene(true);
           if (comparison && render.desktop.usesSunVolumes) {
             let remaining = 63;
@@ -357,6 +362,12 @@ try {
     initialCamera = demo === 'traffic' ? trafficCamera : demo === 'scenario' ? { ...regionCamera, cx, cz, zoom }
       : { ...regionCamera, cx: 76, cz: 156, zoom: 42 };
     Object.assign(camera, initialCamera);
+  }
+  // ?x=&z=&zoom= frame the camera, as a preset's own framing would.
+  const number = name => params.has(name) && params.get(name) !== '' && Number.isFinite(Number(params.get(name))) ? Number(params.get(name)) : null;
+  for (const [key, name] of [['cx', 'x'], ['cz', 'z'], ['zoom', 'zoom']]) {
+    const value = number(name);
+    if (value !== null) camera[key] = key === 'zoom' ? Math.max(18, Math.min(380, value)) : value;
   }
 
   let lastCaption = '';
@@ -826,6 +837,18 @@ try {
       stopSimulation(error);
       return false;
     }
+  }
+
+  // ?layer=N, ?inspect=lot and ?tab=N, once the first scene is up.
+  let presetsApplied = false;
+  function applyPresets() {
+    if (presetsApplied || !founded) return;
+    presetsApplied = true;
+    const layerId = number('layer'), lot = number('inspect'), tab = number('tab');
+    if (layerId) toolbar.activate(layerId, 7);
+    if (lot !== null && lot >= 0 && lot < width * depth) refreshInspection(lot);
+    if (tab !== null) showDetails(tab);
+    draw(hovered);
   }
 
   function startScenario(scenario, briefing, name) {
