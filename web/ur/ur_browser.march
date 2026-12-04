@@ -19,6 +19,7 @@ mod UrBrowser do
   -- has none of it (the desktop keeps it in its city).
   type LiftState = { decks : Map(Int, Float), vessels : Map(Int, Ur.Sim.VesselMotion), locks : Map(Int, Ur.Sim.LockState) }
   type Motion = { stats : Ur.Sim.Stats, citizens : Ur.Citizens.Roster, walk : Ur.Citizens.WalkMap, fleet : List(Ur.Fleet.Run),
+    utility_history : List(Ur.UtilityView.Sample), utility_alerts : List(Ur.UtilityPlanning.Alert),
     routes : List(Ur.Food.Trip), food : List(Ur.Food.Trip), sky : DrawnSky,
     eruption : Ur.Session.Eruption, shade_hour : Int, lifts : List(Ur.Lift.Vessel), lift : LiftState,
     locks : List(Ur.BrowserScene.LockBody), gates : List(Ur.BrowserScene.FloodGate), leaves : List(Int), service : Ur.Lift.ServiceRoads, wildlife : Ur.Wildlife.Sightings,
@@ -66,6 +67,7 @@ mod UrBrowser do
     fn road_snap_result(lot : Int) : Unit = "ur_road_snap_result"
     fn publish_citizen_pick(id : Int) : Unit = "ur_citizen_pick_result"
     fn citizen_inspect_id() : Int = "ur_citizen_inspect_id"
+    fn utility_layer() : Int = "ur_utility_layer"
     fn prior_scene_tick() : Int = "ur_prior_scene_tick"
     fn prior_phase() : Float = "ur_prior_phase"
     fn phase() : Float = "ur_phase"
@@ -262,7 +264,15 @@ mod UrBrowser do
     publish_eruption(c, eruption)
     let food = Ur.Food.producer_traffic(c, st)
     let lifts = Ur.Lift.routes(c, food)
-    publish_motion(c, { stats: st, citizens: Citizens.index(c, citizens, calendar_clock(c, clock)),
+    -- The utility history and alerts are sampled each time the stats are read, once per street hour.
+    let stamp = CitySim.absolute_day(c) * 24 + CitySim.street_hour(clock)
+    let (history, alerts) = if c.harbour < 0 do (Nil, Nil) else
+      match kept do
+        Some(m) -> (Ur.UtilityView.remember(m.utility_history, stamp, st.utilities), Ur.UtilityPlanning.alerts(m.utility_alerts, st.utilities, stamp))
+        None -> (Ur.UtilityView.remember(Nil, stamp, st.utilities), Ur.UtilityPlanning.alerts(Nil, st.utilities, stamp))
+      end
+    end
+    publish_motion(c, { stats: st, utility_history: history, utility_alerts: alerts, citizens: Citizens.index(c, citizens, calendar_clock(c, clock)),
       walk: Citizens.walk_map(c), fleet: Nil,
       routes: Ur.Fleet.routes_with(c, st.running_transit, st.buses),
       food: food, lifts: lifts, lift: match kept do
@@ -738,7 +748,13 @@ mod UrBrowser do
     else if tool == 32 do
       let m = load_motion()
       Ur.BrowserInspector.citizen(load(), m.stats, m.citizens, citizen_inspect_id())
-    else () end end
+    else if tool == 33 do
+      let m = load_motion()
+      Ur.BrowserInspector.utility(load(), m.stats, m.utility_history, utility_layer(), parcel())
+    else if tool == 34 do
+      let m = load_motion()
+      Ur.BrowserInspector.utility_alerts(m.utility_alerts)
+    else () end end end end
   end
 
   fn main() : Unit needs IO.Foreign, IO.Console, IO.Process, Window do

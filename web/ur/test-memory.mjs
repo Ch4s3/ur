@@ -48,7 +48,8 @@ for (let month = 1; month <= 300; month++) {
   peakLiveBytes = Math.max(peakLiveBytes, liveBytes);
   // Shaping storms replace the wave cache, so bound the absolute working set
   // on this fixed map even when successive samples cover different coasts.
-  assert.ok(liveBytes <= 12 * MiB, `month ${month} retained ${liveBytes} bytes after collection`);
+  // The utility inspector keeps 24 hourly UtilityReports (about 10 MiB on this map) for its trend charts.
+  assert.ok(liveBytes <= 28 * MiB, `month ${month} retained ${liveBytes} bytes after collection`);
   assert.ok(core.memory.buffer.byteLength < 128 * MiB, `month ${month} used more than 128 MiB`);
 }
 assert.ok(shapingStorms >= 2, 'expected repeated shoreline changes');
