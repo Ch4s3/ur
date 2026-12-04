@@ -528,9 +528,9 @@ ${definition('depot_worker_name', 'p?fn', hud)}
 
   -- Ur.Scene.clouds and Strata.Weather.apply, without the volcano's ash: the
   -- clouds and their shadows, the rain cells active now and the sky drawn.
-  fn weather_frame(w : Strata.Weather.Weather, phase : Float, offset : (Float, Float), peaks : List(Peak), c : Ur.Sim.City) : Unit do
+  fn weather_frame(w : Strata.Weather.Weather, phase : Float, offset : (Float, Float), peaks : List(Peak), c : Ur.Sim.City, forced : Bool) : Unit do
     let hour = (phase -. Math.floor(phase /. S.day_seconds()) *. S.day_seconds()) *. 24.0 /. S.day_seconds()
-    let local = !S.uniform_rain(c)
+    let local = !forced && !S.uniform_rain(c)
     let active = if local do List.filter(S.day_cells(c), fn cell -> hour >= cell.start && hour <= cell.stop) else Nil end
     let storms = List.filter(active, fn cell -> cell.level >= 4)
     let bands = List.filter(active, fn cell -> cell.level == 3)

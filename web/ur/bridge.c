@@ -862,6 +862,13 @@ void ur_browser_load_time_controls(int64_t paused, int64_t speed) {
 }
 EXPORT(ur_game_paused) int ur_game_paused(void) { return desktop_paused; }
 EXPORT(ur_game_speed) int ur_game_speed(void) { return desktop_speed; }
+/* ?weather=N on the page: 0 clear .. 4 storm for the whole city, as UR_WEATHER on the desktop; -1 lets the city's own weather show. */
+static int forced_weather = -1;
+EXPORT(ur_force_weather) int ur_force_weather(int kind) {
+    forced_weather = kind >= 0 && kind <= 4 ? kind : -1;
+    return 1;
+}
+int64_t ur_forced_weather(void) { return forced_weather; }
 EXPORT(ur_set_game_speed) int ur_set_game_speed(int speed) {
     if (!snapshot_revision || speed < 0 || speed > 4) return 0;
     desktop_paused = speed == 0;
