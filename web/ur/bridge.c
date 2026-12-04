@@ -296,7 +296,7 @@ enum { TOOLBAR_COMMAND = 9, BUILD_COMMAND = 10, LAYER_COMMAND = 11, REFRESH_COMM
        SAVE_COMMAND = 13, LOAD_COMMAND = 14, RESTORE_COMMAND = 15, INSPECT_COMMAND = 16, FACILITY_EDIT_COMMAND = 17,
        EMERGENCY_COMMAND = 18, NEW_REGION_COMMAND = 19, SURVEY_REGION_COMMAND = 20, SET_SEA_STORMS_COMMAND = 21,
        ROAD_SNAP_COMMAND = 22, DETAILS_COMMAND = 23, CITY_NAME_COMMAND = 24,
-       CITIZEN_PICK_COMMAND = 31, CITIZEN_INSPECT_COMMAND = 32 };
+       CITIZEN_PICK_COMMAND = 31, CITIZEN_INSPECT_COMMAND = 32, UTILITY_INSPECT_COMMAND = 33, UTILITY_ALERTS_COMMAND = 34 };
 
 EXPORT(ur_sea_storms) int ur_sea_storms(void) { return sea_storms; }
 EXPORT(ur_region_seed) double ur_region_seed(void) { return (double)region_seed; }
@@ -519,6 +519,49 @@ EXPORT(ur_citizen_inspect) unsigned ur_citizen_inspect(int id) {
     citizen_inspect_id = id;
     run_command(CITIZEN_INSPECT_COMMAND);
     return inspector_count;
+}
+
+/* The utility inspector (Ur.BrowserInspector.utility): rows in the inspector's buffer, then these. */
+enum { UTILITY_POINTS = 24, UTILITY_ALERTS = 16 };
+static int utility_layer_value;
+static int32_t utility_control_words[5];          /* jump lot, repair tool, repair start, repair target, has repair */
+static int32_t utility_point_words[1 + UTILITY_POINTS * 3]; /* count, then stamp, demand, delivered */
+static int32_t utility_alert_words[1 + UTILITY_ALERTS * 6]; /* count, then id, layer, lot, count, started, resolved */
+int64_t ur_utility_layer(void) { return utility_layer_value; }
+void ur_utility_publish_controls(int64_t jump, int64_t tool, int64_t start, int64_t target, int64_t repair) {
+    utility_control_words[0] = (int32_t)jump; utility_control_words[1] = (int32_t)tool; utility_control_words[2] = (int32_t)start;
+    utility_control_words[3] = (int32_t)target; utility_control_words[4] = (int32_t)repair;
+}
+void ur_utility_point(int64_t stamp, int64_t demand, int64_t delivered) {
+    if (utility_point_words[0] >= UTILITY_POINTS) return;
+    int32_t *point = utility_point_words + 1 + utility_point_words[0]++ * 3;
+    point[0] = (int32_t)stamp; point[1] = (int32_t)demand; point[2] = (int32_t)delivered;
+}
+void ur_utility_alert(int64_t id, int64_t layer, int64_t lot, int64_t count, int64_t started, int64_t resolved) {
+    if (utility_alert_words[0] >= UTILITY_ALERTS) return;
+    int32_t *alert = utility_alert_words + 1 + utility_alert_words[0]++ * 6;
+    alert[0] = (int32_t)id; alert[1] = (int32_t)layer; alert[2] = (int32_t)lot;
+    alert[3] = (int32_t)count; alert[4] = (int32_t)started; alert[5] = (int32_t)resolved;
+}
+/* Rows for the parcel lot on utility layer layer; 0 when the layer cannot inspect it. */
+EXPORT(ur_utility_inspect) unsigned ur_utility_inspect(int lot, int layer) {
+    inspector_count = inspector_text_used = 0;
+    memset(utility_control_words, 0, sizeof utility_control_words);
+    utility_control_words[0] = utility_control_words[2] = utility_control_words[3] = -1;
+    utility_point_words[0] = 0;
+    if (!has_idle_city() || info[0] < 0 || lot < 0 || lot >= 2640 || layer < 0 || layer > 60) return 0;
+    selected = lot;
+    utility_layer_value = layer;
+    run_command(UTILITY_INSPECT_COMMAND);
+    return inspector_count;
+}
+EXPORT(ur_utility_controls) uintptr_t ur_utility_controls(void) { return (uintptr_t)utility_control_words; }
+EXPORT(ur_utility_history) uintptr_t ur_utility_history(void) { return (uintptr_t)utility_point_words; }
+/* [count, then id, layer, lot, count, started, resolved (-1 while active) per alert]. */
+EXPORT(ur_utility_alerts) uintptr_t ur_utility_alerts(void) {
+    utility_alert_words[0] = 0;
+    if (has_idle_city() && info[0] >= 0) run_command(UTILITY_ALERTS_COMMAND);
+    return (uintptr_t)utility_alert_words;
 }
 
 EXPORT(ur_inspector_rows) uintptr_t ur_inspector_rows(void) { return (uintptr_t)inspector_rows; }

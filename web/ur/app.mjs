@@ -14,6 +14,7 @@ import { weatherFloats } from './weather.mjs';
 import { createChain } from './road-chain.mjs';
 import { createCitizenPanel } from './citizen.mjs';
 import { createTruckPopup } from './truck.mjs';
+import { createUtilityInspector } from './utility-inspector.mjs';
 
 const canvas = document.querySelector('#world');
 const status = document.querySelector('#status');
@@ -469,6 +470,28 @@ try {
 
   const truckPopup = createTruckPopup({ core, canvas, host: inspector.parentElement, camera: () => camera });
   const citizenPanel = createCitizenPanel({ core, canvas, host: inspector.parentElement, camera: () => camera });
+  const utilityLayer = () => selected?.kind === 6 && [1, 2, 31].includes(selected.tool) ? selected.tool : 0;
+  const utilityInspector = createUtilityInspector({
+    core, host: inspector.parentElement, layer: utilityLayer,
+    onJump(lot) {
+      focusDetailsLot(lot);
+      utilityInspector.open(lot);
+      draw(hovered);
+    },
+    onRepair({ tool, start, target }) {
+      // The inspector only drafts: the route is previewed, and Build commits it.
+      if (!toolbar.activate(tool)) return;
+      pins = start === target ? [{ lot: start, flip: false }] : [{ lot: start, flip: false }, { lot: target, flip: false }];
+      updatePlanActions();
+      queuePreview(target);
+    },
+    onAlert(alert) {
+      if (utilityLayer() !== alert.layer) toolbar.activate(alert.layer, 7);
+      focusDetailsLot(alert.lot);
+      utilityInspector.open(alert.lot);
+      draw(hovered);
+    },
+  });
 
   function closeInspection() {
     inspectedLot = -1;
@@ -675,6 +698,7 @@ try {
       if (cardLayer(selected)) showLayer(selected);
     }
     details.refresh();
+    utilityInspector.refresh();
   }
 
   function refreshOverview(cash) {
@@ -752,6 +776,7 @@ try {
   function resetCity(cityCamera, message, name) {
     truckPopup.close();
     citizenPanel.close();
+    utilityInspector.close();
     const [harbour] = snapshot().stats;
     cityName = name;
     clock = core.ur_initial_clock() / 1000;
@@ -865,6 +890,7 @@ try {
       tappedLot = -1;
       truckPopup.close();
       citizenPanel.close();
+      utilityInspector.close();
       const [harbour, month] = snapshot().stats;
       clock = core.ur_initial_clock() / 1000;
       motionTime = 0;
@@ -1412,6 +1438,7 @@ try {
     showPlanOptions();
     updatePlanActions();
     details.refresh();
+    utilityInspector.refresh();
     draw(hovered);
     queuePreview(hovered);
   }
@@ -1739,6 +1766,11 @@ try {
           if (free && citizenPanel.pick(event.clientX, event.clientY)) {
             closeInspection();
             truckPopup.close();
+          } else if (free && utilityLayer()) {
+            truckPopup.close();
+            citizenPanel.close();
+            closeInspection();
+            utilityInspector.open(lot);
           } else if (free && truckPopup.hit(event.clientX, event.clientY)) {
             closeInspection();
             citizenPanel.close();

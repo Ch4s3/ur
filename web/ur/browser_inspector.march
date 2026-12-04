@@ -5,6 +5,9 @@ mod Ur.BrowserInspector do
     fn emit_inspection_row(label : String, value : String) : Unit = "ur_inspector_field"
     fn emit_facility_controls(operation : String, target : Int, capacity : Int) : Unit = "ur_inspector_publish_controls"
     fn commit_facility_edit(next : Ur.Sim.City, message : String) : Unit = "ur_inspector_commit"
+    fn emit_utility_controls(jump : Int, tool : Int, start : Int, target : Int, repair : Int) : Unit = "ur_utility_publish_controls"
+    fn emit_utility_point(stamp : Int, demand : Int, delivered : Int) : Unit = "ur_utility_point"
+    fn emit_utility_alert(id : Int, layer : Int, lot : Int, count : Int, started : Int, resolved : Int) : Unit = "ur_utility_alert"
   end
 
   pfn count(used : Int, capacity : Int) : String do
@@ -35,6 +38,59 @@ mod Ur.BrowserInspector do
     let _ = if capacity > 0 do emit_inspection_row("Staffing target", count(target, capacity)) else () end
     emit_facility_controls(action, target, capacity)
   end
+
+  -- Ur.Hud.utility_inspector's text for a parcel on a utility layer: Title, Reason, Network, then the
+  -- jump and repair controls and the network's delivered-against-demand history. Nothing for a parcel the
+  -- layer cannot inspect.
+  pfn emit_points(points : List(Ur.UtilityView.UtilityHistoryPoint)) : Unit do
+    match points do
+      Nil -> ()
+      Cons(point, rest) ->
+        let _ = emit_utility_point(point.stamp, point.demand, point.delivered)
+        emit_points(rest)
+    end
+  end
+
+  fn utility(city : Ur.Sim.City, stats : Ur.Sim.Stats, history : List(Ur.UtilityView.Sample), layer : Int, lot : Int) : Unit do
+    if !Ur.UtilityView.inspectable(city, stats, layer, lot) do () else
+      let inspection = Ur.UtilityView.inspect(city, stats, layer, lot)
+      let site = Ur.UtilityView.site_kind(city, layer, lot) > 0
+      let title = if lot == city.harbour do "Harbour" else Ur.Sim.building_name(city, lot) end
+      let title = if title != "" do title else if layer == 2 do "Power connection" else "Pipe connection" end end
+      let (wanted, received) = Ur.UtilityView.parcel_delivery(stats.utilities, layer, lot)
+      let reason = if site do Ur.Sim.utility_site_status(city, stats.utilities, stats.routes, layer, lot)
+        else if wanted > 0 do inspection.reason ++ " · " ++ int_to_string(received) ++ "/" ++ int_to_string(wanted) ++ " here"
+        else inspection.reason end end
+      let spare = if layer == 31 do " outlet room" else " spare supply" end
+      let totals = "Network · " ++ int_to_string(inspection.delivered) ++ "/" ++ int_to_string(inspection.demand) ++ " delivered · " ++ int_to_string(inspection.spare) ++ spare
+      let _ = emit_inspection_row("Title", title)
+      let _ = emit_inspection_row("Reason", reason)
+      let _ = emit_inspection_row("Network", if Ur.Sim.valid(inspection.tap) do totals else "Select a connected segment for network totals." end)
+      let jump = if Ur.Sim.valid(inspection.limit) do inspection.limit
+        else if Ur.Sim.valid(inspection.tap) && inspection.tap != lot do inspection.tap else -1 end end
+      let _ = emit_inspection_row("Jump", if Ur.Sim.valid(inspection.limit) do "Jump to bottleneck" else if jump >= 0 do "Jump to connection" else "" end end)
+      let _ = match Ur.UtilityView.repair(city, stats, layer, inspection) do
+        Some(repair) -> emit_utility_controls(jump, repair.tool, repair.start, repair.target, 1)
+        None -> emit_utility_controls(jump, 0, -1, -1, 0)
+      end
+      let _ = emit_inspection_row("Repair", match Ur.UtilityView.repair(city, stats, layer, inspection) do
+        Some(_) -> if !Ur.Sim.valid(inspection.limit) do "Draft line extension" else if layer == 2 do "Draft feeder upgrade" else "Draft main upgrade" end end
+        None -> ""
+      end)
+      emit_points(Ur.UtilityView.trend(history, layer, inspection))
+    end
+  end
+
+  pfn emit_alerts(alerts : List(Ur.UtilityPlanning.Alert)) : Unit do
+    match alerts do
+      Nil -> ()
+      Cons(alert, rest) ->
+        let _ = emit_utility_alert(alert.id, alert.layer, alert.lot, alert.count, alert.started, alert.resolved)
+        emit_alerts(rest)
+    end
+  end
+
+  fn utility_alerts(alerts : List(Ur.UtilityPlanning.Alert)) : Unit do emit_alerts(alerts) end
 
   -- Ur.Hud.citizen_panel's text for one citizen, as rows: Title, Status, Home, Household,
   -- Happiness, Budget, Faith and a Concern row for each of their top concerns.
