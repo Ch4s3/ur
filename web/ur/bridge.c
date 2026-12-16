@@ -1895,6 +1895,7 @@ EXPORT(ur_scene_sprite_count) uint32_t ur_scene_sprite_count(void) { return spri
 int64_t march_cap_check_raw(void *kind, void *target) { (void)kind; (void)target; __builtin_trap(); }
 void *march_cap_layers(void) { __builtin_trap(); }
 void *march_cap_cwd(void) { __builtin_trap(); }
+void *march_cap_realpath(void *path) { (void)path; __builtin_trap(); }
 void *march_value_to_string(void *value) { (void)value; __builtin_trap(); }
 int64_t march_process_exit(int64_t code) { (void)code; __builtin_trap(); }
 

@@ -11,9 +11,12 @@ cd ~/code/ur
 ./run.sh
 ```
 
-`run.sh` selects the same toolchain as Strata, builds a release executable, and
-runs it on the macOS main thread. The dependency is `../strata`. Strata's
-Vulkan/GLFW/FreeType/HarfBuzz prerequisites must already be installed.
+Check out Strata `main` at `../strata` and build March `main` with `dune build`.
+`run.sh` selects the March checkout through Strata's toolchain script, builds a
+release executable, and runs it on the macOS main thread. The toolchain script
+looks in `~/code/march-main` by default. Set `STRATA_MARCH_HOME` to use another
+built checkout. Strata's Vulkan, GLFW, FreeType, and HarfBuzz prerequisites must
+already be installed.
 
 For a local macOS application wrapper after building:
 
@@ -36,10 +39,11 @@ toolbar. Add `?traffic` to start with an overpass and commuters.
 The browser game's page, scripts, shaders and wasm bridge are in `web/ur`
 (see its [README](web/ur/README.md)). The launcher builds this checkout and
 fetches the pinned Strata source for the shared browser runtime.
-Install Node.js, Python 3, Git, LLVM Clang with `wasm-ld`, and March with
-browser C FFI linking and `--wasm-tracing-heap`. Put March on PATH or
-set `STRATA_UR_MARCH_HOME` to a built checkout. Use `MARCH_WASM_CLANG`
-to select Clang and `STRATA_WEB_ROOT` to try a local Strata checkout.
+Install Node.js, Python 3, Git, and LLVM Clang with `wasm-ld`. Use the same
+March `main` toolchain as the desktop build by setting `STRATA_MARCH_HOME`
+or putting that version of `march` on PATH. `STRATA_UR_MARCH_HOME` overrides
+the toolchain for the browser only. Use `MARCH_WASM_CLANG` to select Clang and
+`STRATA_WEB_ROOT` to try a local Strata checkout.
 
 Use `--build-only` to write the same playable bundle to `dist/` without
 starting a server. Set `UR_BROWSER_PORT` or `UR_BROWSER_DIST` to override
@@ -93,8 +97,8 @@ Run `./scripts/verify-browser.sh` to build the preview and compare the native
 and WASM command and connected-region results. The default connected-region
 check covers months 0, 1, and 12. Add `--long` for months 120 and 600 as well.
 The check also loads the last native save in WASM and advances it one month.
-With a newer March checkout for the browser, set `UR_NATIVE_MARCH_HOME` to
-the desktop compiler checkout for the native side of this comparison.
+To compare different March checkouts, set `UR_NATIVE_MARCH_HOME` for the
+native side of this comparison.
 
 `Ur.Session` is the common game lifecycle. It creates a region, applies city
 commands, advances the calendar, publishes a parcel snapshot, and encodes or
