@@ -43,10 +43,10 @@ The build links that checkout into `web/` (`web/.strata`, `web/host.mjs` and
 modules from the source tree.
 
 To build only the wasm module, run `web/ur/build.sh` from the Ur root.
-Use a March compiler with browser C FFI
-linking and `--wasm-tracing-heap` on PATH, or set `STRATA_UR_MARCH_HOME`
-to a built March checkout. The compiler needs LLVM Clang with the wasm32
-target and `wasm-ld`. Set `MARCH_WASM_CLANG` to select Clang explicitly.
+Put March `main` on PATH or set `STRATA_MARCH_HOME` to a built checkout.
+`STRATA_UR_MARCH_HOME` overrides the toolchain for the browser only. The
+compiler needs LLVM Clang with the wasm32 target and `wasm-ld`. Set
+`MARCH_WASM_CLANG` to select Clang explicitly.
 
 Ur uses the 3D region on desktop and phones. It uses WebGPU for the desktop
 lighting and falls back to a simpler 3D renderer on browsers with WebGL 2.

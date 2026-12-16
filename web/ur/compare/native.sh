@@ -6,7 +6,8 @@ root="$(scripts/strata-browser-root.sh)"
 source "$root/scripts/env.sh"
 out="$ur_root/.march/ur-comparison"
 project="$out/native-project"
-mkdir -p "$project/lib/ur"
+mkdir -p "$project/lib/ur" "$project/native"
+ln -sfn "$ur_root/native/save_slots.c" "$project/native/save_slots.c"
 for source in "$ur_root"/lib/ur/*.march; do
     ln -sfn "$source" "$project/lib/ur/$(basename "$source")"
 done
