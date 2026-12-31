@@ -312,7 +312,7 @@ vec4 rainOver(float day) {
 
 vec3 tint(vec3 color, vec4 layer, uint mark) {
   color = mix(color, layer.rgb, layer.a);
-  if ((mark & 64u) != 0u) color = mix(color, vec3(0.35, 0.75, 0.71), 0.62);
+  if ((mark & 64u) != 0u) color = mix(color, vec3(1.0, 0.70, 0.10), 0.78);
   if ((mark & 32u) != 0u) color = mix(color, vec3(0.83, 0.95, 0.88), 0.26);
   if ((mark & 16u) != 0u) color = mix(color, vec3(0.96, 0.33, 0.12), 0.68);
   uint plan = mark & 7u;

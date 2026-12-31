@@ -99,6 +99,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, #world:focus-vi
   cursor: crosshair;
   touch-action: none;
 }
+#world[data-cursor="look"] { cursor: grab; }
+#world[data-dragging] { cursor: grabbing; }
 
 .hud {
   --hud-top-height: 80px;
@@ -238,6 +240,12 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 #starter-instruction { margin-top: 3px; font-size: 12px; }
 #starter-detail { margin-top: 4px; color: var(--muted); font-size: 11px; }
 #starter-detail:empty { display: none; }
+#starter-progress { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
+#starter-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+#starter-tools[hidden] { display: none; }
+#starter-tools button { min-height: 28px; padding: 0 10px; font-size: 11px; }
+#starter-tools button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
+#starter-paused { margin-top: 8px; color: var(--amber); font-size: 11px; }
 
 #layer-legend {
   top: 116px;
@@ -542,7 +550,7 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 
 #game-menu {
   --menu-width: 344px;
-  --menu-height: 512px;
+  --menu-height: 556px;
   --menu-padding: 22px;
   --header-height: 92px;
   --menu-bottom: 22px;
@@ -562,7 +570,8 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
   box-shadow: inset 0 0 0 1px var(--edge), 3px 4px var(--frame-shadow);
 }
 
-#game-menu[data-boot="true"] { --menu-height: 362px; }
+#game-menu[data-boot="true"] { --menu-height: 406px; }
+#game-menu[data-boot="true"]:has(#menu-continue:not([hidden])) { --menu-height: 462px; }
 #game-menu::backdrop { background: rgb(4 9 11 / var(--dim)); }
 
 .menu-header {
@@ -600,12 +609,15 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 }
 
 #menu-notice, #menu-region-code { position: absolute; inset-inline: var(--menu-padding); color: var(--muted); }
-#menu-notice { top: 334px; font-size: 12px; }
-#game-menu[data-boot="true"] #menu-notice { top: 206px; }
-#menu-region-code { top: 396px; font-size: 11px; }
+#menu-notice { top: 378px; font-size: 12px; }
+#game-menu[data-boot="true"] #menu-notice { top: 250px; }
+#game-menu[data-boot="true"]:has(#menu-continue:not([hidden])) #menu-notice { top: 306px; }
+#menu-region-code { top: 440px; font-size: 11px; }
+#menu-continue { height: 50px; }
+#menu-continue small { display: block; overflow: hidden; margin-top: 2px; color: var(--muted); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
 :is(#menu-notice, #menu-region-code):empty { display: none; }
 
-#game-menu:is([data-page="setup"], [data-page="lighting"], [data-page="challenges"]) {
+#game-menu:is([data-page="setup"], [data-page="lighting"], [data-page="challenges"], [data-page="controls"]) {
   --u: min(1px, calc((100vw - 16px) / 520), calc((100dvh - 16px) / var(--settings-height)));
   --menu-width: calc(520 * var(--u));
   --menu-height: calc(var(--settings-height) * var(--u));
@@ -618,11 +630,12 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 
 #game-menu[data-page="setup"] { --settings-height: 710; --dim: .65; }
 #game-menu[data-page="lighting"] { --settings-height: 570; --dim: .25; }
+#game-menu[data-page="controls"] { --settings-height: 600; --dim: .65; }
 #game-menu[data-page="challenges"] { --settings-height: 600; --dim: .65; }
 #game-menu:not([data-page="main"]) .menu-header { padding-top: calc(14 * var(--u)); }
 #game-menu:not([data-page="main"]) #menu-title { font-size: calc(25 * var(--u)); line-height: 1.32; }
 
-#menu-setup, #menu-lighting, #menu-challenges {
+#menu-setup, #menu-lighting, #menu-challenges, #menu-controls {
   padding: calc(11 * var(--u)) var(--menu-padding) var(--menu-bottom);
   font-size: calc(14 * var(--u));
 }
@@ -768,6 +781,7 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
   font-size: calc(11 * var(--u));
 }
 
+#menu-controls .menu-settings-hint { font-size: max(11px, calc(11 * var(--u))); }
 #menu-setup .menu-settings-hint { margin-top: calc(-7 * var(--u)); }
 .menu-settings-actions { display: flex; justify-content: space-between; margin-top: calc(13 * var(--u)); }
 #menu-lighting .menu-settings-actions { margin-top: calc(7 * var(--u)); }
@@ -777,6 +791,12 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 @media (pointer: coarse) {
   .menu-settings-actions button { height: 44px; }
 }
+
+/* The font has a floor, so a small screen scrolls the list and does not shrink it. */
+.menu-controls-list { margin: 0 0 12px; font-size: max(12px, calc(13 * var(--u))); }
+.menu-controls-list > div { display: grid; grid-template-columns: 38% 1fr; gap: 10px; padding: calc(5 * var(--u)) 0; }
+.menu-controls-list dt { color: var(--muted); }
+.menu-controls-list dd { margin: 0; }
 
 .noscript {
   position: fixed;
@@ -848,6 +868,8 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
   .hud { --hud-top-height: 108px; }
   .hud:has(#city-overview[hidden]) { --hud-top-height: 64px; }
   .hud:has(#city-overview[hidden]) .city-metrics { display: none; }
+  /* Before founding, keep the guide clear of the islands in the middle of the screen. */
+  .hud:has(#city-overview[hidden]) #starter-guide { top: 124px; }
   .hud-brand { top: 7px; left: 12px; }
   .hud-brand h1 { font-size: 26px; line-height: 31px; }
   .hud-time { top: 6px; right: 12px; width: 182px; }

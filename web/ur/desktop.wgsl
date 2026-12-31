@@ -676,7 +676,8 @@ fn tintPlan(base: vec3f, world: vec3f, marks: u32) -> vec3f {
     let layer = textureLoad(selectedLayer, lot, 0);
     color = mix(color, layer.rgb, layer.a);
   }
-  if (marks & 64u) != 0u { color = mix(color, vec3f(0.35, 0.75, 0.71), 0.62); }
+  // Founding sites: gold, which stands out from both the sea and the beach.
+  if (marks & 64u) != 0u { color = mix(color, vec3f(1.0, 0.70, 0.10), 0.78); }
   if (marks & 32u) != 0u { color = mix(color, vec3f(0.83, 0.95, 0.88), 0.26); }
   if (marks & 16u) != 0u { color = mix(color, vec3f(0.96, 0.33, 0.12), 0.68); }
   let mark = marks & 7u;

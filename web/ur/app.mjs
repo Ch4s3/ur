@@ -1,9 +1,9 @@
 import { makeRenderer } from './render.mjs?v=28';
 import { poseCount as rendererPoses } from './desktop-render.mjs?v=23';
 import { demoCameras, parcelRay, pausedDemos, regionCamera, supportedDemos, trafficCamera } from './camera.mjs?v=6';
-import { loadToolArt, makeToolbar, readCatalog, readString } from './toolbar.mjs?v=5';
+import { loadToolArt, makeToolbar, readCatalog, readString } from './toolbar.mjs?v=6';
 import { makeDetails } from './details.mjs?v=1';
-import { makeGameMenu } from './game-menu.mjs?v=6';
+import { makeGameMenu } from './game-menu.mjs?v=7';
 import { failMapLoading, finishMapLoading, isMapLoading, showMapLoading } from './loading-screen.mjs';
 import { autosaveSlot, captureSaveThumbnail, describeSavedCity, listSavedCities, localSaveTime,
   maxCityFileBytes, maxSaveBytes, readSavedCity, savePayload, withSavePreview, writeSavedCity } from './city-save.mjs';
@@ -11,6 +11,8 @@ import { bindCommands, bindSaves, bindSnapshot, dayProgress, instantiateUr, read
 import { facilityAction, readFacilityControls, readInspector } from './inspector.mjs?v=2';
 import { archVertices, archRecordWords, joinWords, spriteVertices, windSector } from './water.mjs';
 import { weatherFloats } from './weather.mjs';
+import { cameraAction, createHeldKeys, dragZoom, wheelFactor } from './camera-controls.mjs';
+import { createDayGate } from './day-gate.mjs';
 import { createChain } from './road-chain.mjs';
 import { createCitizenPanel } from './citizen.mjs';
 import { createTruckPopup } from './truck.mjs';
@@ -33,6 +35,10 @@ const starterGuide = document.querySelector('#starter-guide');
 const starterTitle = document.querySelector('#starter-title');
 const starterInstruction = document.querySelector('#starter-instruction');
 const starterDetail = document.querySelector('#starter-detail');
+const starterProgress = document.querySelector('#starter-progress');
+const starterTools = document.querySelector('#starter-tools');
+const starterPaused = document.querySelector('#starter-paused');
+const cameraHint = document.querySelector('#camera-controls');
 const starterDismiss = document.querySelector('#starter-dismiss');
 const parcel = document.querySelector('#parcel');
 const speedButtons = [...document.querySelectorAll('#game-speed [data-speed]')];
@@ -135,6 +141,10 @@ try {
   let saving = false;
   let loading = false;
   let settling = false;
+  // City commands wait here while a day settles; the camera never does.
+  const dayGate = createDayGate();
+  const heldKeys = createHeldKeys();
+  const bounds = { x: width * 8, z: depth * 8 };
   let cityName = '';
   let mode = 0, spacing = 4, rise = 0, spot = 0, flip = false, follow = false, waypoints = false;
   let pins = [], pointer = null, pendingCut = null;
@@ -385,9 +395,10 @@ try {
   function updateSpeedControls() {
     const selected = activeSpeed();
     for (const button of speedButtons) {
-      button.disabled = failed || settling || saving || loading;
+      button.disabled = failed || saving || loading;
       button.setAttribute('aria-pressed', String(Number(button.dataset.speed) === selected));
     }
+    updateStarterPause();
   }
 
   // The desktop's bracket and semicolon keys: income tax and the energy price, a step each.
@@ -432,14 +443,15 @@ try {
   }
 
   function updateActions(harbour) {
-    const locked = failed || settling;
+    // A settling day holds these actions (dayGate) and does not disable them.
+    const locked = failed;
     updateSpeedControls();
     updateEmergencyActions();
     if (!comparison) {
       undoButton.disabled = locked || saving || loading || core.ur_undo_count() === 0;
       loadButton.disabled = Boolean(demo) || locked || saving || loading;
       webMenu.disabled = loadButton.disabled;
-      saveButton.disabled = !canSave();
+      saveButton.disabled = locked || Boolean(demo) || saving || loading;
       exportButton.disabled = saveButton.disabled;
       gameMenuButton.disabled = locked || saving || loading;
       detailsButton.disabled = city.disabled = gameMenuButton.disabled;
@@ -473,7 +485,7 @@ try {
   }
 
   function draw(hover = -1) {
-    if (farUtilities() !== marksFar && utilityLayer()) updateUtilityMarks();
+    if (!settling && farUtilities() !== marksFar && utilityLayer()) updateUtilityMarks();
     const { stats, parcels } = snapshot();
     const [harbour, month] = stats;
     updateCaption(month);
@@ -650,6 +662,10 @@ try {
   function animate(now) {
     if (animationFailed || failed) return;
     if (!comparison) requestAnimationFrame(animate);
+    if (heldKeys.active) {
+      if (gameMenu.isOpen() || loading || isMapLoading()) heldKeys.clear();
+      else if (heldKeys.step(camera, now, bounds)) redrawCamera();
+    }
     if (settling && !document.hidden && !isMapLoading() && meshBatches) {
       // The day settles a share per frame; keep drawing the still city so the
       // camera and the page stay smooth while it does.
@@ -742,7 +758,7 @@ try {
     cityJobs.textContent = `${employed.toLocaleString()} / ${jobs.toLocaleString()}`;
     cityJobseekers.textContent = `${unemployed.toLocaleString()} seeking work`;
     cityTreasury.textContent = money(cash);
-    cityNet.textContent = `${projectedNet >= 0 ? '+' : ''}${money(projectedNet)}`;
+    cityNet.textContent = `${projectedNet > 0 ? '+' : ''}${money(projectedNet)}`;
     cityNet.dataset.loss = String(projectedNet < 0);
     cityRevenue.textContent = `Revenue ${money(revenue)}`;
     overview.hidden = !founded;
@@ -754,12 +770,47 @@ try {
     const heading = founded ? title : 'Found a harbour';
     if (starterTitle.textContent !== heading) starterTitle.textContent = heading;
     starterInstruction.textContent = founded ? instruction : foundingMessage;
-    starterDetail.textContent = !founded ? '' :
-      narrow.matches && step === 2 ? 'Tap two parcels inland from the harbour, then tap Build.' : detail;
+    starterDetail.textContent = !founded ? 'Drag the map to look around and scroll to zoom. The harbour opens trade and starts your utility networks.' :
+      step !== 2 ? detail : narrow.matches ? 'Tap two parcels inland from the harbour, then tap Build.' :
+        'Click beside the harbour, then click inland. Each click builds a segment.';
+    if (!founded && narrow.matches) starterDetail.textContent = 'Drag to look around and pinch to zoom.';
+    starterProgress.textContent = `Step ${founded ? step : 1} of ${starterSteps}`;
+    showStarterTools(founded ? step : 1);
+    updateStarterPause();
+  }
+
+  // Each step of Ur.Session.starter_guide names tools; offer them as buttons.
+  const starterSteps = 7;
+  const starterToolIds = { 2: [1], 3: [21, 26], 4: [14, 9, 18], 5: [17, 18], 6: [2, 3] };
+  let starterToolsStep = -1;
+  function showStarterTools(step) {
+    if (step === starterToolsStep) return updateStarterTools();
+    starterToolsStep = step;
+    const names = new Map(founded ? readCatalog(core).filter(row => row.kind < 6).map(row => [row.tool, row.name]) : []);
+    starterTools.replaceChildren(...(starterToolIds[step] ?? []).filter(tool => names.has(tool)).map(tool => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.starterTool = tool;
+      button.textContent = names.get(tool);
+      button.addEventListener('click', () => toolbar.activate(tool));
+      return button;
+    }));
+    starterTools.hidden = !starterTools.childElementCount;
+    updateStarterTools();
+  }
+  function updateStarterTools() {
+    for (const button of starterTools.children) {
+      button.setAttribute('aria-pressed', String(selected?.tool === Number(button.dataset.starterTool) && selected.kind < 6));
+    }
+  }
+  function updateStarterPause() {
+    starterPaused.hidden = !founded || activeSpeed() > 0;
+    starterPaused.textContent = narrow.matches ? 'Paused. Tap 1x to start time.' : 'Paused. Press Space to start time.';
   }
 
   function stopSimulation(error) {
     failed = true;
+    dayGate.drop();
     status.textContent = 'Simulation stopped. Reload to resume your last save or start a new city.';
     updateActions(-1);
     closeInspection();
@@ -771,6 +822,42 @@ try {
 
   function canSave() {
     return !demo && !failed && !settling && !saving && !loading;
+  }
+
+  // The day's autosave. The city is encoded here, and written while play goes on.
+  // One write runs at a time; a day that settles during it replaces the one waiting.
+  let autosaveWaiting = null, autosaveWriting = false, autosaveThumbnail = '';
+  function autosave() {
+    if (!canSave()) return;
+    try {
+      core.ur_set_street_clock(clock);
+      const bytes = saves.save(camera);
+      if (meshBatches && !sceneUpdating) {
+        updateFrameScene(0);
+        draw();
+        autosaveThumbnail = captureSaveThumbnail(canvas);
+      }
+      autosaveWaiting = withSavePreview(bytes, localSaveTime(new Date()), autosaveThumbnail, cityName);
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) throw error;
+      status.textContent = `Could not autosave. ${error.message}`;
+      return;
+    }
+    if (!autosaveWriting) void writeAutosaves();
+  }
+  async function writeAutosaves() {
+    autosaveWriting = true;
+    try {
+      while (autosaveWaiting) {
+        const saved = autosaveWaiting;
+        autosaveWaiting = null;
+        await writeSavedCity(autosaveSlot, saved, true);
+      }
+    } catch (error) {
+      status.textContent = `Could not autosave. ${error.message}`;
+    } finally {
+      autosaveWriting = false;
+    }
   }
 
   async function saveCity(slot, overwrite) {
@@ -794,11 +881,11 @@ try {
       }
       const saved = withSavePreview(bytes, savedAt, thumbnail, cityName);
       await writeSavedCity(slot, saved, overwrite);
-      if (slot !== autosaveSlot) status.textContent = 'City saved in this browser.';
+      status.textContent = 'City saved in this browser.';
       return describeSavedCity(saved);
     } catch (error) {
       if (error.name === 'ConstraintError') return 'occupied';
-      status.textContent = `Could not ${slot === autosaveSlot ? 'autosave' : 'save the city'}. ${error.message}`;
+      status.textContent = `Could not save the city. ${error.message}`;
       return false;
     } finally {
       saving = false;
@@ -812,6 +899,7 @@ try {
     utilityInspector.close();
     const [harbour] = snapshot().stats;
     cityName = name;
+    autosaveThumbnail = '';
     clock = core.ur_initial_clock() / 1000;
     motionTime = 0;
     lastFrame = undefined;
@@ -968,7 +1056,8 @@ try {
       const wasInsolvent = Boolean(core.ur_insolvency_notice());
       if (!commands.beginDay()) throw new Error('The game could not start calendar settlement.');
       settling = true;
-      canvas.inert = detailsHost.inert = inspector.inert = toolbarPanel.inert = planControls.inert = true;
+      dayGate.close();
+      document.documentElement.dataset.settling = 'true';
       if (monthly) status.textContent = 'Settling the month…';
       clearTimeout(previewTimer);
       previewTimer = 0;
@@ -994,7 +1083,7 @@ try {
       status.textContent = core.ur_sand_day() > sandDay ? 'A coastal storm passed.' : settled;
       if (core.ur_day_scene_changed()) rebuildScene(false, false, true);
       draw(hovered);
-      if (!demo) await saveCity(autosaveSlot, true);
+      if (!demo) autosave();
       if (!wasInsolvent) {
         const notice = readString(core, core.ur_insolvency_notice());
         if (notice) gameMenu.open(true, notice);
@@ -1003,9 +1092,13 @@ try {
       stopSimulation(error);
     } finally {
       settling = false;
-      canvas.inert = detailsHost.inert = inspector.inert = toolbarPanel.inert = planControls.inert = false;
-      updateActions(snapshot().stats[0]);
-      if (!failed) queuePreview(hovered);
+      delete document.documentElement.dataset.settling;
+      if (failed) dayGate.drop();
+      else {
+        updateActions(snapshot().stats[0]);
+        queuePreview(hovered);
+        dayGate.open();
+      }
     }
   }
 
@@ -1026,7 +1119,7 @@ try {
   function foundHarbour(lot) {
     try {
       if (!commands.found(lot)) {
-        status.textContent = 'Choose a highlighted shoreline parcel.';
+        status.textContent = 'Choose a gold shoreline parcel.';
         return;
       }
       const { stats } = snapshot();
@@ -1443,18 +1536,38 @@ try {
   function planMarks() {
     return ghosted() && render.desktop.ghost && preview?.valid ? null : preview;
   }
+  // What a drag does depends on the tool, so the cursor and the hint line follow it.
+  function updateMapHints() {
+    canvas.dataset.cursor = buildingTool() ? 'build' : 'look';
+    cameraHint.textContent = `${buildingTool() ? 'Right-drag to pan' : 'Drag to pan'} · Middle-drag to orbit · Wheel to zoom · Space pause · ? controls`;
+  }
   // Length, cost and slope (a road's steepest step, a canal's most earth moved) beside the cursor.
   function updateCursorLabel() {
+    const site = !founded && hovered >= 0 && landing(hovered) && !mapDrag;
     const report = chaining() && chain.state === 'chaining' ? chainReport : null;
-    cursorLabel.hidden = !report;
-    if (!report) return;
+    cursorLabel.hidden = !report && !site;
+    if (cursorLabel.hidden) return;
+    if (site) {
+      cursorLabel.dataset.invalid = 'false';
+      cursorLabel.textContent = 'Found your harbour here';
+      placeCursorLabel();
+      return;
+    }
     const canal = selected.tool === 127;
     cursorLabel.dataset.invalid = String(!report.valid);
     cursorLabel.textContent = !report.valid ? report.explanation :
       [`${report.tileCount * 8} m`, `$${report.cost.toLocaleString()}`,
         canal ? `earthworks ${report.rise / 4} m` : `slope ${report.rise}`].join(' · ');
-    cursorLabel.style.left = `${cursorX + 18}px`;
-    cursorLabel.style.top = `${cursorY + 18}px`;
+    placeCursorLabel();
+  }
+  // Beside the cursor, and on its other side near the right and bottom edges.
+  function placeCursorLabel() {
+    const { offsetWidth: w, offsetHeight: h } = cursorLabel;
+    const { clientWidth, clientHeight } = document.documentElement;
+    const x = cursorX + 18 + w <= clientWidth ? cursorX + 18 : cursorX - 18 - w;
+    const y = cursorY + 18 + h <= clientHeight ? cursorY + 18 : cursorY - 18 - h;
+    cursorLabel.style.left = `${Math.max(0, x)}px`;
+    cursorLabel.style.top = `${Math.max(0, y)}px`;
   }
 
   function chooseTool(card, retainPins = false) {
@@ -1482,6 +1595,8 @@ try {
     else hideNetwork();
     showPlanOptions();
     updatePlanActions();
+    updateStarterTools();
+    updateMapHints();
     details.refresh();
     utilityInspector.refresh();
     draw(hovered);
@@ -1588,7 +1703,7 @@ try {
     if (previewTimer) return;
     previewTimer = setTimeout(() => {
       previewTimer = 0;
-      if (previewRequest === null || pendingCut || failed || !selected || selected.kind >= 6) return;
+      if (previewRequest === null || pendingCut || failed || settling || !selected || selected.kind >= 6) return;
       const target = previewRequest;
       previewRequest = null;
       try {
@@ -1649,7 +1764,8 @@ try {
     } else pins.push(point);
   }
 
-  function pointAt(event, lot = pick(event), movingPin = pointer?.pin) {
+  // [view] is the camera the event happened under; a held click can run after the camera has moved.
+  function pointAt(event, lot = pick(event), movingPin = pointer?.pin, view = camera) {
     if (event.shiftKey !== bypassSnap) {
       bypassSnap = event.shiftKey;
       queuePreview(lot);
@@ -1662,7 +1778,7 @@ try {
     const rect = canvas.getBoundingClientRect();
     const x = event.clientX - rect.left, y = event.clientY - rect.top;
     const match = core.ur_scene_road_snap(aligned, from, rect.width, rect.height,
-      camera.cx, camera.cz, camera.zoom, camera.yaw, x, y, Number(straight));
+      view.cx, view.cz, view.zoom, view.yaw, x, y, Number(straight));
     return match < 0 ? aligned : match;
   }
 
@@ -1673,15 +1789,51 @@ try {
     return Math.abs(tx - fx) >= Math.abs(tz - fz) ? fz * width + tx : tz * width + fx;
   }
 
-  canvas.addEventListener('contextmenu', event => {
-    if (chaining() && chain.state === 'chaining') {
-      event.preventDefault();
-      cancelChain();
-      return;
+  // A right click steps back: it stops a road, then removes a pin, then puts the tool away.
+  function stepBack() {
+    if (chaining() && chain.state === 'chaining') cancelChain();
+    else if (guided() && pins.length && !pendingCut) removePin();
+    else if (buildingTool() && !pendingCut) toolbar.clear();
+  }
+  // Right- and middle-button drags, and left drags with no building tool, move the camera.
+  // A press only becomes a drag once it has moved, so clicks still pick parcels.
+  let mapDrag = null, rightPressed = false;
+  const dragSlack = 5;
+  function beginMapDrag(event) {
+    mapDrag = { id: event.pointerId, button: event.button, x: event.clientX, y: event.clientY, moved: false };
+    canvas.setPointerCapture(event.pointerId);
+  }
+  function moveMapDrag(event) {
+    if (mapDrag?.id !== event.pointerId) return false;
+    if (!mapDrag.moved) {
+      if (Math.hypot(event.clientX - mapDrag.x, event.clientY - mapDrag.y) < dragSlack) return mapDrag.button !== 0;
+      mapDrag.moved = true;
+      if (mapDrag.button === 0) cancelPointer();
+      canvas.dataset.dragging = 'true';
     }
-    if (!guided() || !pins.length || pendingCut) return;
+    if (mapDrag.button === 1) {
+      camera.yaw += (event.clientX - mapDrag.x) * 0.006;
+      redrawCamera();
+    } else moveMap({ x: mapDrag.x, y: mapDrag.y, spread: 0 }, { x: event.clientX, y: event.clientY, spread: 0 });
+    mapDrag.x = event.clientX;
+    mapDrag.y = event.clientY;
+    updateCursorLabel();
+    return true;
+  }
+  // True when the button that was let go had been dragging the map.
+  function endMapDrag(event) {
+    if (mapDrag?.id !== event.pointerId || (event.type === 'pointerup' && event.button !== mapDrag.button)) return false;
+    const { moved } = mapDrag;
+    mapDrag = null;
+    delete canvas.dataset.dragging;
+    return moved;
+  }
+  canvas.addEventListener('contextmenu', event => {
+    if (comparison) return;
     event.preventDefault();
-    removePin();
+    // A right button acts when it is let go, once it is known not to be a drag.
+    if (rightPressed) return;
+    dayGate.run(stepBack);
   });
 
   const touches = new Map();
@@ -1730,6 +1882,7 @@ try {
 
   canvas.addEventListener('pointermove', event => {
     if (event.pointerType === 'touch' && moveTouch(event)) return;
+    if (moveMapDrag(event)) return;
     cursorX = event.clientX;
     cursorY = event.clientY;
     if (!cursorLabel.hidden) updateCursorLabel();
@@ -1737,6 +1890,7 @@ try {
     if (lot === hovered) return;
     hovered = lot;
     parcel.textContent = lot < 0 ? '' : `Parcel ${lot % width}, ${Math.floor(lot / width)}`;
+    if (!founded) updateCursorLabel();
     if (pointer && pointer.id === event.pointerId && lot >= 0) {
       if (pointer.pin >= 0 && !pendingCut) pins[pointer.pin].lot = lot;
       const last = pointer.stroke.at(-1);
@@ -1747,15 +1901,27 @@ try {
   });
 
   canvas.addEventListener('pointerleave', () => {
-    if (settling || pointer) return;
+    if (pointer || mapDrag) return;
     hovered = -1;
     parcel.textContent = '';
+    if (!founded) updateCursorLabel();
     queuePreview(-1);
     draw();
   });
 
   canvas.addEventListener('pointerdown', event => {
-    if (failed || settling || loading || saving || event.button !== 0 || comparison || pendingCut) return;
+    rightPressed = event.button === 2;
+    if (failed || loading || saving || comparison) return;
+    if (event.pointerType !== 'touch' && !pointer && !mapDrag &&
+        (event.button === 1 || event.button === 2 || (event.button === 0 && !buildingTool()))) {
+      beginMapDrag(event);
+      if (event.button !== 0) {
+        event.preventDefault();
+        canvas.focus({ preventScroll: true });
+        return;
+      }
+    }
+    if (event.button !== 0 || pendingCut) return;
     if (event.pointerType === 'touch') {
       const x = event.clientX, y = event.clientY;
       touches.set(event.pointerId, { x, y, start: { x, y, spread: 0 } });
@@ -1792,10 +1958,20 @@ try {
 
   canvas.addEventListener('pointerup', event => {
     if (endTouch(event)) return;
-    if (pointer?.id !== event.pointerId) return;
+    const button = mapDrag?.button, dragged = endMapDrag(event);
+    if (dragged) return;
+    if (event.button === 2 && button === 2) dayGate.run(stepBack);
+    if (event.button !== 0 || pointer?.id !== event.pointerId) return;
     const active = pointer;
-    const lot = pointAt(event);
+    const lot = pick(event);
+    const view = { ...camera };
     pointer = null;
+    dayGate.run(() => releasePointer(event, active, lot, view));
+  });
+
+  function releasePointer(event, active, picked, view) {
+    if (failed || loading || saving) return;
+    const lot = pointAt(event, picked, active.pin, view);
     if (lot < 0 || pendingCut) {
       queuePreview(-1);
       return;
@@ -1858,10 +2034,11 @@ try {
     } else if (dragging() || lot === active.start) {
       finishPlan({ anchor: dragging() ? active.start : lot, target: lot, path: active.stroke });
     }
-  });
+  }
 
   function cancelContact(event) {
     endTouch(event);
+    endMapDrag(event);
     if (pointer?.id === event.pointerId) cancelPointer();
   }
   canvas.addEventListener('pointercancel', cancelContact);
@@ -2021,12 +2198,6 @@ try {
     clearDraft();
     draw(hovered);
   });
-  const cameraKeys = {
-    ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
-    w: 'up', a: 'left', s: 'down', d: 'right',
-    q: 'orbit-left', e: 'orbit-right', Home: 'reset', '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out',
-  };
-  const panDirections = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
   function redrawCamera() {
     hovered = -1;
     parcel.textContent = '';
@@ -2034,41 +2205,14 @@ try {
     if (failed || animationFailed) draw();
     else if (inspectedLot >= 0) placeInspection(snapshot().parcels);
   }
+  function viewPoint({ x, y }, rect) {
+    return { u: (x - rect.left) / rect.width, v: (y - rect.top) / rect.height };
+  }
   function moveMap(previous, current) {
-    if (failed || settling || loading || saving || gameMenu.isOpen()) return;
+    if (failed || loading || saving || gameMenu.isOpen()) return;
     const rect = canvas.getBoundingClientRect();
-    const u0 = (previous.x - rect.left) / rect.width, v0 = (previous.y - rect.top) / rect.height;
-    const u1 = (current.x - rect.left) / rect.width, v1 = (current.y - rect.top) / rect.height;
     const factor = previous.spread >= 8 && current.spread >= 8 ? current.spread / previous.spread : 1;
-    const aspect = rect.width / rect.height;
-    const [x0, z0] = parcelRay(camera, u0, v0, aspect);
-    camera.zoom = Math.max(18, Math.min(380, camera.zoom / factor));
-    const [x1, z1] = parcelRay(camera, u1, v1, aspect);
-    camera.cx = Math.max(0, Math.min(width * 8, camera.cx + (x0 - x1) * 8));
-    camera.cz = Math.max(0, Math.min(depth * 8, camera.cz + (z0 - z1) * 8));
-    redrawCamera();
-  }
-  function zoomBy(factor) {
-    camera.zoom = Math.max(18, Math.min(380, camera.zoom / factor));
-    redrawCamera();
-  }
-  function moveCamera(action) {
-    const move = panDirections[action];
-    if (move) {
-      const [right, forward] = move;
-      const c = Math.cos(camera.yaw), s = Math.sin(camera.yaw);
-      const distance = camera.zoom * 0.07;
-      camera.cx = Math.max(0, Math.min(width * 8, camera.cx + distance * (right * c + forward * s)));
-      camera.cz = Math.max(0, Math.min(depth * 8, camera.cz + distance * (-right * s + forward * c)));
-    } else if (action === 'orbit-left' || action === 'orbit-right') {
-      camera.yaw += (action === 'orbit-left' ? -1 : 1) * Math.PI / 12;
-    } else if (action === 'reset') {
-      Object.assign(camera, initialCamera);
-    } else {
-      const factor = 1.14;
-      zoomBy(action === 'zoom-in' ? factor : 1 / factor);
-      return;
-    }
+    dragZoom(camera, viewPoint(previous, rect), viewPoint(current, rect), factor, rect.width / rect.height, bounds);
     redrawCamera();
   }
   function placeUndo() {
@@ -2083,20 +2227,84 @@ try {
     if (!settling) draw(hovered);
   });
   canvas.addEventListener('wheel', event => {
-    if (comparison || event.ctrlKey || event.metaKey) return;
+    if (comparison || event.metaKey) return;
     event.preventDefault();
-    if (event.deltaY) zoomBy(event.deltaY < 0 ? 1.14 : 1 / 1.14);
+    if (!event.deltaY || failed || loading) return;
+    const rect = canvas.getBoundingClientRect();
+    const cursor = viewPoint({ x: event.clientX, y: event.clientY }, rect);
+    dragZoom(camera, cursor, cursor, wheelFactor(event), rect.width / rect.height, bounds);
+    redrawCamera();
   }, { passive: false });
   document.addEventListener('keydown', event => {
-    if (failed || settling || saving || loading || comparison || isMapLoading() || gameMenu.isOpen() || event.altKey || event.defaultPrevented) return;
+    if (failed || saving || loading || comparison || isMapLoading() || gameMenu.isOpen() || event.altKey || event.defaultPrevented) return;
     if (event.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName)) return;
     if (detailsHost.contains(event.target) && event.key !== 'Escape') return;
+    const action = event.ctrlKey || event.metaKey ? null : cameraAction(event.key);
+    // The arrows and Home can scroll a focused panel; the other camera keys work from anywhere.
+    if (action && (event.key.length === 1 || !event.target.closest?.('#toolbar, .hud aside, #plan-controls'))) {
+      event.preventDefault();
+      if (action !== 'reset') heldKeys.press(action, performance.now());
+      else {
+        Object.assign(camera, initialCamera);
+        redrawCamera();
+      }
+      return;
+    }
+    if (!settling) {
+      pressKey(event);
+      return;
+    }
+    // A focused button still takes its own keys: its click waits in the gate.
+    const command = event.ctrlKey || event.metaKey;
+    const own = event.target.closest?.('button, [role="button"], a');
+    if (command ? !['z', 's'].includes(event.key.toLowerCase())
+      : !(event.key.length === 1 || ['Escape', 'Enter', 'Backspace'].includes(event.key) ||
+        (document.activeElement === canvas && (event.key === 'F5' || (event.key === 'Tab' && !event.shiftKey))))) return;
+    if (own && [' ', 'Enter'].includes(event.key)) return;
+    event.preventDefault();
+    if (!event.repeat) dayGate.run(() => pressKey(event));
+  });
+  document.addEventListener('keyup', event => {
+    const action = cameraAction(event.key);
+    if (action) heldKeys.release(action, performance.now());
+  });
+  window.addEventListener('blur', () => heldKeys.clear());
+
+  // Buttons pressed while a day settles act when it is done.
+  document.querySelector('.hud').addEventListener('click', event => {
+    if (!dayGate.closed) return;
+    const target = event.target.closest('button, input, [role="button"], .details-canvas');
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { clientX, clientY, detail } = event;
+    const key = target.dataset.catalogKey;
+    dayGate.run(() => {
+      // The toolbar may have been drawn again in the meantime.
+      const current = target.isConnected || !key ? target : toolbarPanel.querySelector(`[data-catalog-key="${key}"]`);
+      if (!current?.isConnected || current.disabled || saving || loading) return;
+      current.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX, clientY, detail }));
+    });
+  }, true);
+
+  function pressKey(event) {
+    if (failed || saving || loading || gameMenu.isOpen()) return;
     if (event.key.toLowerCase() === 'z' && !event.shiftKey && !undoButton.disabled) {
       event.preventDefault();
       undoCity();
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.shiftKey) {
+      event.preventDefault();
+      if (founded && canSave()) gameMenu.openSaves();
+      return;
+    }
     if (event.ctrlKey || event.metaKey) return;
+    if (event.key === '?') {
+      event.preventDefault();
+      gameMenu.openControls();
+      return;
+    }
     const key = event.key.toLowerCase();
     if (key === ' ' && event.target.tagName !== 'BUTTON') {
       event.preventDefault();
@@ -2175,7 +2383,8 @@ try {
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      gameMenu.open();
+      // Escape steps out: the open tool or layer first, then the menu.
+      if (!toolbar.close()) gameMenu.open();
       return;
     }
     if (event.key === 'Backspace' && pins.length && !pendingCut) {
@@ -2198,18 +2407,11 @@ try {
       queuePreview(hovered);
       return;
     }
-    if (document.activeElement !== canvas) return;
-    const lower = event.key.toLowerCase();
-    const action = Object.hasOwn(cameraKeys, event.key) ? cameraKeys[event.key]
-      : Object.hasOwn(cameraKeys, lower) ? cameraKeys[lower] : null;
-    if (!action) return;
-    event.preventDefault();
-    moveCamera(action);
-  });
-  const foundingMessage = narrow.matches ? 'Tap a highlighted shoreline parcel to found your harbour.' :
-    'Click a highlighted shoreline parcel to found your harbour.';
+  }
+  const foundingMessage = `${narrow.matches ? 'Tap' : 'Click'} a gold shoreline parcel to found your harbour.`;
   status.textContent = '';
   refreshToolbar();
+  updateMapHints();
   if (!await loadMap()) throw new Error(status.textContent || 'Ur could not build the island.');
   if (fresh) {
     params.delete('new');

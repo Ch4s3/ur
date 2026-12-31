@@ -142,7 +142,12 @@ export function makeToolbar(root, art, onChoose, narrow, onLocked) {
     return element;
   }
 
+  let drawn = '';
   function draw() {
+    // Drawing replaces every button, which would lose a click or focus in progress, so skip it when nothing changed.
+    const next = JSON.stringify([rows, rows.map(row => row.cost > treasury), group, page, chosen && keyFor(chosen), founded, expanded, narrow.matches]);
+    if (next === drawn) return;
+    drawn = next;
     const previousFocus = root.contains(document.activeElement) ? document.activeElement.dataset.catalogKey : '';
     categories.replaceChildren(...rows.filter(row => row.page === -1 && row.tool === -1).map(row =>
       button(row, row.group === group, () => {
@@ -255,6 +260,14 @@ export function makeToolbar(root, art, onChoose, narrow, onLocked) {
     clear() {
       if (narrow.matches) expanded = false;
       select(null);
+    },
+    // Put the tool away and close its drawer; false when there was nothing open.
+    close() {
+      if (!chosen && (!group || !expanded)) return false;
+      expanded = false;
+      if (!narrow.matches) group = 0;
+      select(null);
+      return true;
     },
   };
 }

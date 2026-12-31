@@ -64,6 +64,16 @@ function slider(id, name, min, value, names, enabled = true) {
   return { row, input, update };
 }
 
+// The newest of listSavedCities' entries as { slot, saved }, or null. Unreadable saves are skipped.
+export function latestSave(saves) {
+  let latest = null;
+  for (const [index, saved] of saves.entries()) {
+    if (!Number.isInteger(saved?.month)) continue;
+    if (!latest || (saved.savedAt ?? '') >= (latest.saved.savedAt ?? '')) latest = { slot: index + 1, saved };
+  }
+  return latest;
+}
+
 export function makeGameMenu(dialog, actions) {
   const find = selector => dialog.querySelector(selector);
   const main = find('#menu-main');
@@ -102,12 +112,17 @@ export function makeGameMenu(dialog, actions) {
   const regionCode = find('#menu-region-code');
   const newGame = find('#new-city');
   const resume = find('#menu-resume');
+  const continueCity = find('#menu-continue');
+  const continueDetail = find('#menu-continue-detail');
   const save = find('#save-city');
   const load = find('#load-city');
   const sea = find('#menu-sea');
   const seed = find('#region-seed');
+  // [direct]: a shortcut opened this page, so Back returns to the city and not to the main menu.
+  let direct = false;
   let boot = false, page = 'main', confirm = null, busy = false;
   let slotMode, occupied = [], confirmSlot = null;
+  let latest = null, opened = 0;
   const sliders = setup.map(([name, min, value, names], i) => slider(`setup-${i}`, name, min, value, names));
   find('#setup-rows').replaceChildren(...sliders.map(row => row.row));
   const values = savedLighting();
@@ -128,7 +143,8 @@ export function makeGameMenu(dialog, actions) {
     save.disabled = !actions.canSave();
     newGame.textContent = confirm === 'new' ? 'Start over without saving' : 'New game';
     newGame.toggleAttribute('data-confirm', confirm === 'new');
-    newGame.toggleAttribute('data-primary', boot);
+    continueCity.hidden = !boot || !latest;
+    newGame.toggleAttribute('data-primary', boot && !latest);
     if (boot) load.before(newGame);
     else sea.after(newGame);
     const level = actions.seaLevel();
@@ -149,8 +165,9 @@ export function makeGameMenu(dialog, actions) {
     challengeNotice.textContent = '';
     regionSetup.hidden = next !== 'setup';
     find('#menu-lighting').hidden = next !== 'lighting';
+    find('#menu-controls').hidden = next !== 'controls';
     title.textContent = next === 'setup' ? 'New island region' : next === 'challenges' ? 'New game' :
-      next === 'lighting' ? 'Lighting' : next === 'slots' ? (slotMode === 'save' ? 'Save city' : 'Load city') :
+      next === 'lighting' ? 'Lighting' : next === 'controls' ? 'Controls' : next === 'slots' ? (slotMode === 'save' ? 'Save city' : 'Load city') :
       boot ? 'UR' : 'Game menu';
     subtitle.hidden = !boot || next !== 'main';
     if (next === 'setup') regionSetup.prepend(nameControls);
@@ -165,12 +182,30 @@ export function makeGameMenu(dialog, actions) {
 
   function open(startup = false, message = '') {
     boot = startup;
+    latest = null;
+    opened++;
+    direct = false;
     dialog.dataset.boot = String(boot);
     show('main');
     document.body.classList.add('game-open');
     if (!dialog.open) dialog.showModal();
     notice.textContent = message;
     actions.changed();
+    // An insolvency notice also opens this page: that city's autosave is no way forward.
+    if (startup && !message) void offerContinue();
+  }
+
+  async function offerContinue() {
+    const token = ++opened;
+    let found = null;
+    try { found = latestSave(await actions.listSaves()); } catch { /* Load city reports a storage failure. */ }
+    if (token !== opened || !boot) return;
+    latest = found;
+    if (found) {
+      const { name: savedName, month, day, savedAt } = found.saved;
+      continueDetail.textContent = [savedName, `Month ${month} · Day ${day}`, savedAt && `Saved ${savedAt}`].filter(Boolean).join(' · ');
+    }
+    if (page === 'main') refresh();
   }
 
   function close() {
@@ -186,7 +221,7 @@ export function makeGameMenu(dialog, actions) {
       try { localStorage.setItem(lightingKey, JSON.stringify(values)); } catch { /* The active session keeps the settings. */ }
     }
     if (page === 'setup') show('challenges');
-    else if (page !== 'main') show('main');
+    else if (page !== 'main' && !direct) show('main');
     else if (!boot) close();
   }
 
@@ -334,6 +369,17 @@ export function makeGameMenu(dialog, actions) {
     }
   });
   resume.addEventListener('click', back);
+  continueCity.addEventListener('click', async () => {
+    if (busy || !latest) return;
+    busy = true;
+    try {
+      if (await actions.load(latest.slot)) close();
+      else notice.textContent = 'Could not load the saved city.';
+    } finally {
+      busy = false;
+    }
+  });
+  find('#menu-controls-open').addEventListener('click', () => { if (!busy) show('controls'); });
   save.addEventListener('click', () => openSlots('save'));
   load.addEventListener('click', () => openSlots('load'));
   for (const [index, { button }] of slotButtons.entries()) {
@@ -397,5 +443,14 @@ export function makeGameMenu(dialog, actions) {
     if (event.key === 'Escape' && event.repeat) event.preventDefault();
   });
   dialog.addEventListener('cancel', event => { event.preventDefault(); back(); });
-  return { open, close, refresh, isOpen: () => dialog.open };
+  function openPage(showPage) {
+    open();
+    direct = true;
+    showPage();
+  }
+  return {
+    open, close, refresh, isOpen: () => dialog.open,
+    openSaves: () => openPage(() => openSlots('save')),
+    openControls: () => openPage(() => show('controls')),
+  };
 }
