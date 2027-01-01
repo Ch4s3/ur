@@ -79,7 +79,7 @@ In the browser, the button at the top right names the worst problem in the city.
 Choose it or press **C** to open the list: red is urgent, amber is soon, and the
 rest can wait. It covers money running out, power, water and sewage shortages,
 flooding, fire damage, facilities with no road, pollution over homes, households
-about to leave, closed businesses, trash, unemployment, and zoned land that
+about to leave, closed businesses, trash, unemployment, jobs nobody fills, and zoned land that
 waits for something. Choose a row to go there and see the map that explains it.
 Many rows also have a button for the tool that helps. `Ur.Attention` decides
 what is on the list.
@@ -731,8 +731,8 @@ city. University degrees and specialisms are only earned in the city.
 
 Ready parcels wait for investors, who look at each parcel every few turns.
 Income tax, business tax above 10%, energy prices, and a long commute each
-add turns; civic services take one off homes. Hover a ready parcel to see its
-wait. A larger city has more investors, so more projects start per turn; the
+add turns; civic services take one off homes. Inspect a ready parcel to see its
+wait and the main cause of it. A larger city has more investors, so more projects start per turn; the
 extra ones avoid housing while a tenth of workers are without a job.
 
 During a campaign the Council panel shows each incumbent's odds, which follow
@@ -802,7 +802,9 @@ in `~/.ur-save.autosave.json`. Set `UR_SAVE_PATH` to change the base path.
 
 Construction previews show a cost and outline before release. Drag roads and
 utilities along a route, or drag out a zoning rectangle. A blocked parcel
-rejects the whole gesture. Undo restores the city to the moment before the
+rejects the whole gesture, except when zoning: a zone drag takes the free land
+and skips streets, water and buildings. A drag over buildings alone changes
+their zone. Undo restores the city to the moment before the
 gesture, including the treasury and simulation month.
 
 Placing a public building pays for and reserves its site. The preview shows
@@ -878,6 +880,11 @@ site lists the affected facilities and waits for confirmation. From a selected
 network, the inspector can draft a feeder or main upgrade or a line extension
 when it would improve service. Check the route, cost, and forecast, then press
 **Enter** to approve it.
+
+In the browser, a label at the cursor gives a zone's parcels and price, how many
+parcels have no street, power line or water pipe, and how many households a new
+zone would move out. Investors judge power and water at midday, so a zone is not
+held back because solar arrays are dark at night.
 
 While zoning, the utility preview estimates buildout demand and reachable
 capacity. When siting a utility facility, it shows projected connections and

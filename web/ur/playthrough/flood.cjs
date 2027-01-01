@@ -47,14 +47,13 @@ async function play(browser, query, run) {
 
 async function flood({ page, cash, shot, tool, reads }) {
   await reads('#news-open', /^\d+ streets and buildings are flooded/);
-  await page.click('#news-open');
-  await page.click('.news-go');
-  await page.click('[data-news="close"]');
+  // The news row would move the camera (news.cjs follows it); the points below need the opening view.
+  await tool(42, '7/2/-1');
   await reads('#layer-legend', /streets close.*buildings damaged.*flooded · deepest/);
   await page.mouse.move(330, 400);
   await reads('#cursor-label', /m of floodwater/);
   await reads('#layer-legend', /RainSevere rain.*Soil\d+% wet.*Sea[\d.]+ m waves.*Tide[+−][\d.]+ m (rising|falling)/);
-  await page.mouse.move(60, 560);
+  await page.mouse.move(100, 520);
   await reads('#cursor-label', /^Sea [\d.]+ m · storm surge/);
   await shot('flood-depth');
 

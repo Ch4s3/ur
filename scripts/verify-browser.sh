@@ -73,7 +73,7 @@ run citizen node "$tests/test-citizen.mjs" "$wasm"
 run utility node "$tests/test-utility.mjs" "$wasm"
 run demos node "$tests/test-demos.mjs" "$wasm"
 run emergencies node "$tests/test-emergencies.mjs" "$wasm" "$fixtures"
-for check in build details session goals scene water weather memory road-chain; do
+for check in build details session goals zones scene water weather memory road-chain; do
     run "$check" node "$tests/test-$check.mjs" "$wasm"
 done
 run parity node "$tests/test-parity.mjs" "$wasm" "$logs/native-parity" "$@"

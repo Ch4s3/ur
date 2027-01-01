@@ -4,6 +4,7 @@ import { chainSummary, crossingLabel, segmentLabel, startLabel } from './road-to
 import { demoCameras, parcelRay, pausedDemos, regionCamera, supportedDemos, trafficCamera } from './camera.mjs?v=6';
 import { loadToolArt, makeToolbar, readCatalog, readString } from './toolbar.mjs?v=6';
 import { makeDetails } from './details.mjs?v=1';
+import { isZoneTool, zoneLabel } from './zone-tools.mjs';
 import { makeGameMenu } from './game-menu.mjs?v=7';
 import { failMapLoading, finishMapLoading, isMapLoading, showMapLoading } from './loading-screen.mjs';
 import { autosaveSlot, captureSaveThumbnail, describeSavedCity, listSavedCities, localSaveTime,
@@ -2017,13 +2018,15 @@ try {
     return text && { text, invalid: !startReport.valid };
   }
   // Length, cost and slope (a road's steepest step, a canal's most earth moved) beside the cursor.
+  const zoning = () => founded && selected?.kind < 6 && isZoneTool(selected.tool);
   function updateCursorLabel() {
     const roadLabel = streetLabel();
     const site = !founded && hovered >= 0 && landing(hovered) && !mapDrag;
     const report = chaining() && chain.state === 'chaining' ? chainReport : null;
     const terrain = earthwork && hovered >= 0 && !mapDrag && !(touching && !pointer);
     const water = waterTool && waterCells && !report && hovered >= 0 && !mapDrag && !(touching && !pointer);
-    cursorLabel.hidden = !report && !site && !terrain && !water && !roadLabel;
+    const zone = zoning() && hovered >= 0 && preview?.target === hovered && !mapDrag && !(touching && !pointer);
+    cursorLabel.hidden = !report && !site && !terrain && !water && !zone && !roadLabel;
     if (cursorLabel.hidden) return;
     if (roadLabel) {
       cursorLabel.dataset.invalid = String(roadLabel.invalid);
@@ -2050,6 +2053,12 @@ try {
         plan ? planNote(lava, lavaPlan) : '']
         .filter(Boolean).join(' · ');
       cursorLabel.hidden = !cursorLabel.textContent;
+      placeCursorLabel();
+      return;
+    }
+    if (zone) {
+      cursorLabel.dataset.invalid = String(!preview.valid);
+      cursorLabel.textContent = zoneLabel(preview);
       placeCursorLabel();
       return;
     }
@@ -2172,7 +2181,7 @@ try {
     showPlanDetails(report);
     refreshTerrain();
     refreshWater();
-    if (earthwork || waterTool) updateCursorLabel();
+    if (earthwork || waterTool || zoning()) updateCursorLabel();
     if (!report) {
       message(instructions());
       return;
@@ -2441,7 +2450,7 @@ try {
     if (lot === hovered) return;
     hovered = lot;
     parcel.textContent = lot < 0 ? '' : `Parcel ${lot % width}, ${Math.floor(lot / width)}`;
-    if (!founded || earthwork || waterTool || chaining() || selected?.kind === 2) updateCursorLabel();
+    if (!founded || earthwork || waterTool || zoning() || chaining() || selected?.kind === 2) updateCursorLabel();
     if (pointer && pointer.id === event.pointerId && lot >= 0) {
       if (pointer.pin >= 0 && !pendingCut) pins[pointer.pin].lot = lot;
       const last = pointer.stroke.at(-1);
@@ -2455,7 +2464,7 @@ try {
     if (pointer || mapDrag) return;
     hovered = -1;
     parcel.textContent = '';
-    if (!founded || earthwork || waterTool || chaining() || selected?.kind === 2) updateCursorLabel();
+    if (!founded || earthwork || waterTool || zoning() || chaining() || selected?.kind === 2) updateCursorLabel();
     queuePreview(-1);
     draw();
   });

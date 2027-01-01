@@ -56,9 +56,12 @@ mod Ur.Attention do
           _ -> ("sewage service", 18, 98, 17)
         end
         let found = Ur.UtilityView.inspect(c, st, layer, worst.lot)
-        let tool = if found.tap < 0 do line else if found.limit >= 0 do upgrade else supply end end
+        -- Solar arrays give nothing after dark, and more of them would not help.
+        let dark = layer == 2 && found.tap >= 0 && found.limit < 0 && !S.sun_up(c) && List.any(List.range(0, S.count()), fn lot -> S.get(c.plants, lot) == 13)
+        let battery = dark && S.construction_requirement(c, 150) == ""
+        let tool = if battery do 150 else if found.tap < 0 do line else if found.limit >= 0 do upgrade else supply end end end
         [{ level: if layer == 31 do 2 else 3 end, title: counted(total, "parcel is", "parcels are") ++ " short of " ++ name,
-          detail: found.reason, lot: worst.lot, layer: layer, tool: tool, tab: -1, size: total }]
+          detail: if dark do "The sun is down. Solar arrays need a battery or another power source at night." else found.reason end, lot: worst.lot, layer: layer, tool: tool, tab: -1, size: total }]
     end
   end
 
@@ -107,6 +110,21 @@ mod Ur.Attention do
             else Nil end))))
   end
 
+  -- Jobs nobody fills: empty homes come first, then training, then room for more people.
+  pfn vacancies(c : Ur.Sim.City, st : Ur.Sim.Stats) : List(Item) do
+    let open = st.labor.vacancies
+    if open < 8 || open * 4 < st.work do Nil else
+      let hiring = find(fn lot -> S.job_slots(c, lot) > S.get(st.staffed_jobs, lot))
+      let empty = find(fn lot -> S.homes_at(c, lot) > 0 && !S.building_offline(c, lot) && S.occupied_homes(c, lot) == 0)
+      let trained = hiring.lot >= 0 && S.job_requirement(c, hiring.lot) > 0
+      let (detail, lot, tool) = if empty.count > 0 do
+        (counted(empty.count, "home building stands", "home buildings stand") ++ " empty. " ++ S.home_market_reason(c, st, empty.lot), empty.lot, 0)
+      else if trained && st.labor.unemployed > 0 do (S.job_vacancy_reason(c, st, hiring.lot), hiring.lot, 0)
+      else ("The town has too few workers. Zone housing so more can move in.", hiring.lot, 2) end end
+      [{ level: 1, title: counted(open, "job has", "jobs have") ++ " no worker", detail: detail, lot: lot, layer: 0, tool: tool, tab: -1, size: open }]
+    end
+  end
+
   pfn wait(groups : List(Wait), text : String, tool : Int, layer : Int, lot : Int) : List(Wait) do
     match groups do
       Nil -> [{ text: text, tool: tool, layer: layer, count: 1, lot: lot }]
@@ -119,6 +137,7 @@ mod Ur.Attention do
     let empty = List.filter(List.range(0, S.count()), fn lot -> S.undeveloped_zone(c, lot))
     if List.is_empty(empty) do Nil else
       let food = S.spare_food(c, st)
+      let st = S.investor_view(c, st)
       let groups = List.fold_left(empty, Nil, fn (groups, lot) ->
         let (text, tool, layer) = S.zone_wait(c, st, food, lot)
         if text == "" do groups else wait(groups, text, tool, layer, lot) end)
@@ -140,7 +159,7 @@ mod Ur.Attention do
   doc "The city's open problems, worst first and then largest first."
   fn items(c : Ur.Sim.City, st : Ur.Sim.Stats, alerts : List(Ur.UtilityPlanning.Alert)) : List(Item) do
     if c.harbour < 0 do Nil else
-      let parts = [money(c, st), outage(c, st, alerts, 2), outage(c, st, alerts, 1), outage(c, st, alerts, 31), water(c), damage(c, st), people(c, st), zones(c, st)]
+      let parts = [money(c, st), outage(c, st, alerts, 2), outage(c, st, alerts, 1), outage(c, st, alerts, 31), water(c), damage(c, st), people(c, st), vacancies(c, st), zones(c, st)]
       let all = List.fold_left(parts, Nil, fn (all, part) -> List.append(all, part))
       List.take(List.fold_left(all, Nil, fn (sorted, next) -> place(sorted, next)), 12)
     end

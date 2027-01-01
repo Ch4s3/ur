@@ -176,7 +176,7 @@ mod Ur.BrowserInspector do
     else if Ur.Sim.undeveloped_zone(city, lot) || Ur.Sim.get(city.construction, lot) > 0 do
       emit_inspection_row("Development", Ur.Sim.reason_with(city, lot, stats))
     else if title != "Parcel" || Ur.Sim.get(city.pipes, lot) > 0 do
-      emit_inspection_row("Status", Ur.Sim.reason_with(city, lot, stats))
+      emit_inspection_row(if Ur.Sim.settled_building(city, lot) do "Growth" else "Status" end, Ur.Sim.reason_with(city, lot, stats))
     else () end end end end
     let _ = if road > 0 do
       let load = Ur.Sim.road_load(stats.traffic, lot)
@@ -229,6 +229,11 @@ mod Ur.BrowserInspector do
     let _ = if facility > 0 do emit_inspection_row("Facility upkeep", monthly(Ur.Sim.parcel_facility_upkeep(city, lot))) else () end
     let _ = facility_controls(city, lot)
     let _ = if homes > 0 do emit_inspection_row("Homes occupied", count(Ur.Sim.occupied_homes(city, lot), homes)) else () end
+    let _ = if homes > 0 && Ur.Sim.settled_building(city, lot) && (Ur.Sim.occupied_homes(city, lot) == 0 || Ur.Sim.get(city.housing_search, lot) > 0) do
+      emit_inspection_row("Tenants", Ur.Sim.home_market_reason(city, stats, lot))
+    else () end
+    let shop = Ur.Sim.shop_market_reason(city, stats, lot)
+    let _ = if Ur.Sim.business_closed(city, lot) && !Ur.Sim.building_offline(city, lot) do emit_inspection_row("New business", shop) else () end
     let _ = if jobs > 0 do
       let filled = Ur.Sim.get(stats.staffed_jobs, lot)
       let _ = emit_inspection_row("Jobs filled", count(filled, jobs))

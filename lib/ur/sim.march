@@ -6853,7 +6853,9 @@ mod Ur.Sim do
 
       4 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 20 | 21 | 22 | 23 | 24 | 25 | 44 | 45 | 46 | 47 | 62 | 76 | 77 | 79 | 80 | 81 | 82 | 83 | 84 | 85 | 86 | 93 | 94 | 95 | 103 | 104 | 105 | 106 | 107 | 108 | 114 | 116 | 150 | 154 -> { paid with plants: NativeArray.set_int(c.plants, i, kind), paused_facilities: NativeArray.set_int(c.paused_facilities, i, 0), zones: NativeArray.set_int(c.zones, i, 0) }
 
-      5 -> { paid with density: NativeArray.set_int(c.density, i, get(c.density, i) % 3 + 1) }
+      5 -> let floors = get(c.density, i) % 3 + 1
+        { paid with density: NativeArray.set_int(c.density, i, floors),
+          message: "Height limit set to " ++ int_to_string(floors) ++ (if floors == 1 do " storey." else " storeys." end) }
 
       6 -> { paid with heights: NativeArray.set_int(c.heights, i, clamp(h - 8, 4, 176)) }
       157 -> { paid with heights: NativeArray.set_int(c.heights, i, clamp(h + 8, 4, 176)) }
@@ -8220,7 +8222,7 @@ mod Ur.Sim do
     else if get(c.home_arrivals, i) > 0 do int_to_string(get(c.home_arrivals, i)) ++ " households moved here last month"
     else if occupied_homes(c, i) > 0 do "Occupied"
     else if building_access(c, st.routes, i) < 0 && commute_with(c, st.commutes, i) >= 999 do "No route to jobs"
-    else if home_offer(c, st.routes, st.commutes, st.labor, i) >= 2 do "Affordable now. Waiting for the next move-in."
+    else if home_offer(c, st.routes, st.commutes, st.labor, i) >= 2 do "Affordable now. Households move in when the month ends."
     else if commute_with(c, st.commutes, i) > 32 do "Long commute leaves too little after rent"
     else "Rent and living costs exceed local budgets" end end end end end end end end end
   end
@@ -8927,6 +8929,36 @@ mod Ur.Sim do
       _ -> (0, 0)
     end
   end
+  doc "[st] with the utilities investors count on. They weigh a project at midday supply, so a night without sun is not a shortage to them."
+  fn investor_view(c : City, st : Stats) : Stats do
+    if c.hour == 12 || !c.founding_map do st else
+      let noon = { c with hour: 12 }
+      let report = utility_report(noon, st.routes, generation(noon, st.routes), st.people)
+      { st with project_capacity: reserve_utilities(noon, st.routes, report) }
+    end
+  end
+  pfn development_status(c : City, st : Stats, i : Int) : Development do
+    let food = food_room(c, st.routes, st.people, st.utilities, st.generation)
+    let now = blocked(c, st.routes, st.commutes, st.civic, st.park_walk, i, st.people, st.work, st.labor, st.project_capacity, food)
+    match now do
+      NoPower | PowerBottleneck | NoWater | WaterBottleneck | NoSewer | SewerBottleneck ->
+        let noon = investor_view(c, st)
+        blocked(c, st.routes, st.commutes, st.civic, st.park_walk, i, st.people, st.work, st.labor, noon.project_capacity, food)
+      _ -> now
+    end
+  end
+  doc "What keeps a finished building at [i] from growing, in the city's own numbers."
+  pfn growth_wait(c : City, st : Stats) : String do
+    let size = st.people + st.work
+    if size >= 170 do status_text(Market) else
+      "Taller buildings start at about " ++ (if size < 75 do "75" else "170" end) ++ " residents and jobs together. The city has " ++ int_to_string(size) ++ "."
+    end
+  end
+  doc "Whether [i] holds a finished building in normal use, whose `reason_with` is about growing taller."
+  fn settled_building(c : City, i : Int) : Bool do
+    get(c.zones, i) > 0 && get(c.buildings, i) > 0 && get(c.construction, i) == 0 && !building_offline(c, i) &&
+      !business_closed(c, i) && !housing_vacant(c, i) && get(c.property_status, i) == 0 && !building_inundated(c, i) && flood_repair_days(c, i) == 0
+  end
   doc "Why empty zoned land at [i] is not being built on, with the tool and the map layer that help. The text is empty when nothing is wrong."
   fn zone_wait(c : City, st : Stats, food : Bool, i : Int) : (String, Int, Int) do
     let status = blocked(c, st.routes, st.commutes, st.civic, st.park_walk, i, st.people, st.work, st.labor, st.project_capacity, food)
@@ -9031,15 +9063,13 @@ mod Ur.Sim do
     else if get(c.heights, i) == 0 do "Sea channel: use a ferry to cross"
     else if get(c.heights, i) > 28 do "Mountain slope: grade before zoning"
     else
-      let status = blocked(c, st.routes, st.commutes, st.civic, st.park_walk, i, st.people, st.work, st.labor,
-        st.project_capacity, food_room(c, st.routes, st.people, st.utilities, st.generation))
+      let status = development_status(c, st, i)
       match status do
+        Market -> growth_wait(c, st)
         NoFood -> if local_food_shortage(c, i) do "Local food shortage · Restore sailings or fund backup imports" else status_text(status) end
         Ready -> if undeveloped_zone(c, i) do
           let wait = investment_delay(c, st.commutes, st.civic, i)
-          "Eligible for development. Investors look again every " ++ int_to_string(wait.turns * investment_turn_days(c)) ++ " days" ++
-            (if wait.tax + wait.energy + wait.commute == 0 && wait.market == 0 do "." else " (tax +" ++ int_to_string(wait.tax) ++ ", energy +" ++ int_to_string(wait.energy) ++ ", commute +" ++ int_to_string(wait.commute) ++
-              (if wait.market > 0 do ", market slump +1" else if wait.market < 0 do ", market boom -1" else "" end end) ++ " turns)." end)
+          "Ready to build. " ++ investment_wait(wait, investment_turn_days(c))
         else status_text(status) end
         _ -> status_text(status)
       end
@@ -9100,6 +9130,25 @@ mod Ur.Sim do
     let market = if zone == 1 do 0 else if mood < -100 do 1 else if mood > 100 do -1 else 0 end end end
     let delay = 1 + tax + energy + travel + market
     { turns: clamp(delay - civic_bonus, 1, 1 + tax + energy + travel + 1), tax: tax, energy: energy, commute: travel, market: market }
+  end
+  pfn investment_wait(wait : InvestmentDelay, turn : Int) : String do
+    let days = wait.turns * turn
+    let parts = [("the commute", wait.commute), ("taxes", wait.tax), ("energy prices", wait.energy), ("the market slump", wait.market)]
+    let (worst, most) = List.fold_left(parts, ("", 0), fn (best, part) ->
+      let (_, high) = best
+      let (_, n) = part
+      if n > high do part else best end)
+    "An investor looks here " ++ (if days == 1 do "every day." else "every " ++ int_to_string(days) ++ " days." end) ++
+      (if most == 0 do "" else " " ++ capital(worst) ++ (if worst == "taxes" || worst == "energy prices" do " add " else " adds " end) ++
+        int_to_string(most * turn) ++ (if most * turn == 1 do " day, the most of any cause." else " days, the most of any cause." end) end)
+  end
+  pfn capital(cause : String) : String do
+    match cause do
+      "the commute" -> "The commute"
+      "taxes" -> "Income and business taxes"
+      "energy prices" -> "Energy prices"
+      _ -> "The market slump"
+    end
   end
   -- A larger city has more investors, so more ready parcels can start at once.
   fn investment_starts(people : Int) : Int do clamp(1 + people / 160, 1, 4) end
