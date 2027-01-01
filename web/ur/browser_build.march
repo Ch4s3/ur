@@ -20,7 +20,7 @@ mod Ur.BrowserBuild do
     fn plan_draft(next : Ur.Sim.City) : Unit = "ur_plan_draft"
     fn plan_details(impacts : String, clearance : String) : Unit = "ur_plan_details"
     fn plan_sample(i : Int, ground_y : Float, deck_y : Float, ground : Int) : Unit = "ur_plan_sample"
-    fn plan_tile(lot : Int) : Unit = "ur_plan_tile"
+    fn plan_tile(lot : Int, kind : Int) : Unit = "ur_plan_tile"
     fn plan_height(lot : Int, height : Int) : Unit = "ur_plan_height"
     fn water_cell(lot : Int, depth : Int, risk : Int, repairs : Int, works : Int, canal : Int, level : Int, site : Int, waves : Int, surge : Int) : Unit = "ur_water_cell"
     fn plan_exposure(parcels : Int) : Unit = "ur_plan_exposure"
@@ -163,6 +163,16 @@ mod Ur.BrowserBuild do
     else plan_details(impacts, "") end
   end
 
+  -- The parcels of a plan in route order: [kind] up to [reached], and 2 past it.
+  pfn plan_route(tiles : List(Int), kind : Int, reached : Int) : Unit do
+    match tiles do
+      Nil -> ()
+      Cons(lot, rest) ->
+        plan_tile(lot, kind)
+        plan_route(rest, if lot == reached do 2 else kind end, reached)
+    end
+  end
+
   fn plan(c : Ur.Sim.City) : Unit do
     let tool = plan_tool()
     let commit = plan_commit()
@@ -171,7 +181,7 @@ mod Ur.BrowserBuild do
     let apply = commit > 0 && Ur.Command.available(c, command)
     let critical = apply && commit == 1 && (tool == 19 || tool == 27) && critical_cut(c, draft.city, tool)
     let edit = if apply && !critical do Ur.Session.apply(c, command) else None end
-    List.each(draft.tiles, fn lot -> plan_tile(lot))
+    plan_route(draft.tiles, if draft.valid || (draft.reached >= 0 && Ur.Build.guided(tool, plan_mode())) do 1 else 2 end, if draft.valid do -1 else draft.reached end)
     let _ = if Ur.Sim.earthworks_tool(tool) do List.each(draft.tiles, fn lot -> plan_height(lot, Ur.Sim.get(draft.city.heights, lot))) else () end
     -- A water plan reports levels: each canal parcel's water, or the flood risk a wall, drain, lock or gate would leave.
     let _ = if !draft.valid || !draft.changed do ()

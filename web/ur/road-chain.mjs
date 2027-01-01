@@ -11,6 +11,8 @@ export function createChain() {
   let mode = 'straight';
   // The ends the chain has reached, oldest first: the start, then each built segment's end.
   let ends = [];
+  // What each built segment came to, for the total.
+  let works = [];
   let bend = -1;
   let tapped = -1;
 
@@ -20,6 +22,12 @@ export function createChain() {
     get end() { return ends.length ? ends[ends.length - 1] : -1; },
     // Segments this chain built and undo can still take back.
     get segments() { return Math.max(0, ends.length - 1); },
+    get bending() { return bend >= 0; },
+    get total() {
+      return works.reduce((sum, work) => ({ count: sum.count + 1, metres: sum.metres + work.metres, cost: sum.cost + work.cost }),
+        { count: 0, metres: 0, cost: 0 });
+    },
+    // A chain under way carries on in the new mode.
     setMode(next) {
       mode = next;
       bend = -1;
@@ -51,19 +59,22 @@ export function createChain() {
       return { action: 'build', plan: plan(lot, shift) };
     },
     // The page built the pending segment, which ended at lot (the plan's reported end, after snapping).
-    built(lot) {
+    built(lot, { metres = 0, cost = 0 } = {}) {
       ends.push(lot);
+      works.push({ metres, cost });
       bend = -1;
       tapped = -1;
     },
     // Undo took back the last built segment: carry on from the end before it.
     undo() {
       ends.pop();
+      works.pop();
       bend = -1;
       tapped = -1;
     },
     cancel() {
       ends = [];
+      works = [];
       bend = -1;
       tapped = -1;
     },

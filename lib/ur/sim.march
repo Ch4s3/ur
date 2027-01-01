@@ -2464,7 +2464,9 @@ mod Ur.Sim do
     let unit = cost(c, a, tool) + (if bridge do (clamp(rise, minimum, maximum) - minimum) * 20 else 0 end)
     let price = unit * (length + 1)
     if !grade_tool(tool) || !valid(a) || !valid(b) || length < 2 || (a % width() != b % width() && a / width() != b / width()) do
-      { price: 0, blocked: b, reason: "Choose a straight route of at least three parcels." }
+      { price: 0, blocked: b, reason: if valid(a) && valid(b) && grade_tool(tool) && a % width() != b % width() && a / width() != b / width() do
+          "Line this end up with the first: crossings run straight along the grid."
+        else "Choose a straight route of at least three parcels." end }
     -- Over three parcels an overpass climbs its whole height in four metres. Crossings
     -- that short already built keep their shape.
     else if kind == 1 && length < 3 && !canal_amid(c, a, b) do
@@ -2482,7 +2484,7 @@ mod Ur.Sim do
       else if bridge && length > bridge_max_span(tool) do
         { price: price, blocked: b, reason: "Choose a bridge span of " ++ int_to_string(bridge_max_span(tool) * 8) ++ " m or less." }
       else if bridge && length < bridge_ramp_length(deck - ah) + bridge_ramp_length(deck - bh) + 2 do
-        { price: price, blocked: -1, reason: "The bridge needs longer approaches. Widen the span or lower the deck." }
+        { price: price, blocked: -1, reason: "The bridge needs longer approaches. Span at least " ++ int_to_string((bridge_ramp_length(deck - ah) + bridge_ramp_length(deck - bh) + 2) * 8) ++ " m or lower the deck." }
       else
         let step = grade_step(a, b)
         let channel = lift_channel_start(a, b)
@@ -6655,7 +6657,7 @@ mod Ur.Sim do
     if existing == target do c
     else if get(c.quays, i) > 0 do { c with message: "Clear the quay before replacing its pedestrian street." }
     else if i == c.harbour do { c with message: "The founding harbour needs its local street." }
-    else if get(c.heights, i) == 0 do { c with message: "Streets need land. Use a ferry to cross water." }
+    else if get(c.heights, i) == 0 do { c with message: "Streets need land. Build streets on both shores and join them with a bridge." }
     else if get(c.heights, i) > 28 do { c with message: "Too steep for a street. Grade the land first." }
     else if existing == 0 && bridge_blocks_surface_route(c, i) do { c with message: "The bridge deck is too low for a street here." }
     else if target == 3 && valid(grade_peer(c, i)) do { c with message: "Remove the road crossing before pedestrianising its portal." }
@@ -7277,7 +7279,10 @@ mod Ur.Sim do
       else if works > 0 do c
       else if canal_footbridge_blocks_arm(c, lot) do { c with message: "Remove the footbridge before branching the canal here." }
       else if canal_land_blocked(c, lot) do
-        { c with message: "Dig canals through clear, unzoned land." }
+        { c with message: if get(c.roads, lot) > 0 do "A street is in the way. Clear it, dig the canal, then bridge it."
+          else if valid(grade_source(c, lot)) do "A road crossing is in the way. Remove it before digging."
+          else if get(c.zones, lot) > 0 && get(c.buildings, lot) == 0 && get(c.construction, lot) == 0 do "This land is zoned. Clear the zone before digging."
+          else "Dig canals through clear, unzoned land." end end end }
       else
         match stroke_canal_level(c, lot) do
           Err(reason) -> { c with message: reason }
@@ -7430,7 +7435,9 @@ mod Ur.Sim do
         (water_bus_site(c, i) && (tool == 7 || tool == 38 || tool == 132))) do water_bus_work(c, i, tool)
       else if water_bus_site(c, i) && canal_tool(tool) do { c with message: "Clear the water bus berth before replacing it." }
       else if c.harbour >= 0 && valid(i) && (canal_tool(tool) || (tool == 7 && canal_water(c, i)) || (tool == 38 && get(c.canal_docks, i) > 0)) do canal_work(c, i, tool)
-      else if canal_water(c, i) && uses_site && tool != 39 do { c with message: "Remove the canal before building on the parcel." }
+      else if canal_water(c, i) && uses_site && tool != 39 do
+        { c with message: if road_tool(tool) do "A canal is in the way. Build streets on both banks and join them with an overpass or a bridge."
+          else "Remove the canal before building on the parcel." end }
       else if c.harbour >= 0 && valid(i) && (tool == 99 || tool == 100 || tool == 101 || (tool >= 118 && tool <= 123)) do
         if tool == 121 && canal_footbridge_blocks_arm(c, i) do { c with message: "Remove the footbridge before opening its landing into water." }
         else if tool >= 118 do sea_work(c, i, tool) else flood_work(c, i, tool) end end

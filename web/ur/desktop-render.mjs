@@ -105,7 +105,7 @@ export function makeParcelOverlay(width, depth, uploadMarks, uploadLayer) {
 
   function refreshMarks() {
     for (let i = 0; i < marks.length; i++) {
-      let mark = report?.tiles[i] ? (report.valid ? 1 : 2) : 0;
+      let mark = report?.tiles[i] ?? 0;
       if (report?.blocked === i) mark = 3;
       if (inspectedLot === i) mark = 4;
       marks[i] = mark | (cutMask?.[i] ? 8 : 0) | (eruption?.[i] ? 16 : 0) |

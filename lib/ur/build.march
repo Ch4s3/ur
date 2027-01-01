@@ -2,9 +2,10 @@ mod Ur.Build do
   alias Ur.Sim as S
   alias Ur.RoadShape as Shape
   type Preview = { city : Ur.Sim.City, tiles : List(Int), cost : Int, valid : Bool, changed : Bool, reason : String,
-    blocked : Int, edge : Int, length : Int, rise : Int, upkeep : Int, frontage : List(Int), attachments : List(Int), impacts : String }
+    -- [reached] is the last parcel a refused route could still build, or -1.
+    blocked : Int, edge : Int, reached : Int, length : Int, rise : Int, upkeep : Int, frontage : List(Int), attachments : List(Int), impacts : String }
   pfn empty_preview(c : Ur.Sim.City, tiles : List(Int)) : Preview do
-    { city: c, tiles: tiles, cost: 0, valid: true, changed: false, reason: "", blocked: -1, edge: -1,
+    { city: c, tiles: tiles, cost: 0, valid: true, changed: false, reason: "", blocked: -1, edge: -1, reached: -1,
       length: 0, rise: 0, upkeep: 0, frontage: Nil, attachments: Nil, impacts: "" }
   end
   fn street(tool : Int) : Bool do S.road_tool(tool) || tool == 33 end
@@ -128,12 +129,12 @@ mod Ur.Build do
         let rise = if surface && S.valid(previous) && S.get(c.heights, previous) > 0 && S.get(c.heights, i) > 0 do int_abs(S.get(c.heights, previous) - S.get(c.heights, i)) else 0 end
         let draft = { draft with rise: if rise > draft.rise do rise else draft.rise end }
         let steep = rise > 12
-        if steep do { draft with city: c, valid: false, changed: false, blocked: i, edge: previous, reason: "This route is too steep. Grade the land first." } else
+        if steep do { draft with city: c, valid: false, changed: false, blocked: i, edge: previous, reached: previous, reason: "This route is too steep. Grade the land first." } else
         -- An empty message distinguishes a no-op from a rejected action.
         let before = { draft.city with message: "" }
         let next = S.draft_order(before, i, tool)
         let moved = changed(before, next, i)
-        if !moved && next.message != "" && !(tool >= 29 && tool <= 32 && S.get(before.nuisance, i) == tool - 29 && S.get(before.heights, i) > 0) do { draft with city: c, valid: false, changed: false, blocked: if next.message == "Not enough funds for this street." do -1 else i end, reason: next.message } else
+        if !moved && next.message != "" && !(tool >= 29 && tool <= 32 && S.get(before.nuisance, i) == tool - 29 && S.get(before.heights, i) > 0) do { draft with city: c, valid: false, changed: false, blocked: i, reached: previous, reason: next.message } else
           let next = if moved do next else draft.city end
           let upkeep = if S.public_building_tool(tool) && moved && S.valid(before.harbour) do
             " · " ++ int_to_string(S.public_build_days(before, i, tool)) ++ " work days"
@@ -454,8 +455,17 @@ mod Ur.Build do
       List.all([0, 1, 2, 3], fn d -> !S.street_link(c, i, d)))
     unique(reachable, NativeArray.make_int(S.count(), 0), Nil)
   end
+  -- A street or canal route drafted with money to spare, so one the treasury can't cover still quotes its price.
   fn road_preview(c : Ur.Sim.City, tool : Int, tiles : List(Int), layout : Bool) : Preview do
-    if tool == 127 do canal_route(c, tiles) else
+    let spare = 1000000000
+    let rich = { c with cash: c.cash + spare }
+    let p = if tool == 127 do canal_route(rich, tiles) else street_preview(rich, tool, tiles, layout) end
+    if !p.valid || !p.changed do { p with city: c }
+    else if p.cost > c.cash do
+      { p with city: c, valid: false, changed: false, reason: "Costs $" ++ int_to_string(p.cost) ++ ". The treasury has $" ++ int_to_string(c.cash) ++ "." }
+    else { p with city: { p.city with cash: p.city.cash - spare } } end end
+  end
+  pfn street_preview(c : Ur.Sim.City, tool : Int, tiles : List(Int), layout : Bool) : Preview do
     let parcels = unique(tiles, NativeArray.make_int(S.count(), 0), Nil)
     let draft = { empty_preview(c, parcels) with length: List.length(parcels) * 8 }
     if Ur.Council.building_block(c, tool, parcels) do
@@ -467,7 +477,7 @@ mod Ur.Build do
         List.fold_left(parcels, draft, fn (p, i) -> if p.valid do apply(c, tool, [i], p, -1) else p end)
       else apply(c, tool, tiles, draft, -1) end end
       if layout && p.valid && S.road_tool(tool) do { p with frontage: frontage(c, parcels, mask) } else p end
-    end end
+    end
   end
   fn crossing_with_rise(c : Ur.Sim.City, tool : Int, a : Int, b : Int, rise : Int) : Preview do
     let quote = S.crossing_quote_with_rise(c, a, b, tool, rise)
@@ -825,9 +835,10 @@ mod Ur.Build do
   end
   fn quote(p : Preview, tool : Int) : String do
     let place = if S.valid(p.blocked) do " · Parcel " ++ int_to_string(p.blocked % S.width()) ++ ", " ++ int_to_string(p.blocked / S.width()) else "" end
-    let grade = if S.bridge_tool(tool) do metres(p.rise) ++ " approach difference"
+    let grade = if tool == 127 do "moves " ++ metres(p.rise) ++ " of earth"
+      else if S.bridge_tool(tool) do metres(p.rise) ++ " approach difference"
       else if S.grade_tool(tool) do metres(p.rise) ++ " portal rise"
-      else int_to_string(p.rise * 100 / 32) ++ "% max grade" end end
+      else int_to_string(p.rise * 100 / 32) ++ "% max grade" end end end
     let figures = int_to_string(p.length) ++ " m · " ++ grade ++ " · $" ++ int_to_string(p.cost) ++
       " · $" ++ int_to_string(p.upkeep) ++ "/mo change"
     if p.valid do figures else p.reason ++ place end

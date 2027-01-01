@@ -639,7 +639,8 @@ void ur_plan_report(int64_t valid, int64_t changed, int64_t committed, int64_t c
     copy_text(plan_message, sizeof plan_message, message);
 }
 void ur_plan_exposure(int64_t parcels) { plan_result[9] = (int32_t)parcels; }
-void ur_plan_tile(int64_t lot) { if (lot >= 0 && lot < 2640) plan_tiles[lot] = 1; }
+/* 1 for a parcel the plan builds, or could build before the one that stops a refused route; 2 for the rest. */
+void ur_plan_tile(int64_t lot, int64_t state) { if (lot >= 0 && lot < 2640) plan_tiles[lot] = (uint8_t)state; }
 void ur_plan_height(int64_t lot, int64_t height) { if (lot >= 0 && lot < 2640) plan_heights[lot] = (int16_t)height; }
 void ur_plan_details(void *impacts, void *clearance) {
     copy_text(plan_impacts, sizeof plan_impacts, impacts);

@@ -1,5 +1,6 @@
 import { makeRenderer } from './render.mjs?v=28';
 import { poseCount as rendererPoses } from './desktop-render.mjs?v=23';
+import { chainSummary, crossingLabel, segmentLabel, startLabel } from './road-tools.mjs';
 import { demoCameras, parcelRay, pausedDemos, regionCamera, supportedDemos, trafficCamera } from './camera.mjs?v=6';
 import { loadToolArt, makeToolbar, readCatalog, readString } from './toolbar.mjs?v=6';
 import { makeDetails } from './details.mjs?v=1';
@@ -157,7 +158,7 @@ try {
   // The terrain tools (terrain.mjs): which one, its settings in metres, and the heights it draws over.
   let earthwork = null, earthAmount = 2, earthHeight = 4, showHeights = true, earthColors = null;
   // The flood or canal tool in use, its water map (ur_read_water) and the map's colours.
-  let waterTool = 0, waterCells = null, stopPumps = false, showWater = true, waterColors = null, digReport = null, waterRows = [];
+  let waterTool = 0, waterCells = null, stopPumps = false, showWater = true, waterColors = null, startReport = null, refusedLot = -1, waterRows = [];
   let waterDay = -1, drawnSea = 0;
   let previewTimer = 0, previewRequest = null;
   let preview = null, layerColors = null, hovered = -1;
@@ -739,7 +740,7 @@ try {
       updateCaption(stats[1]);
       updateEruptionMap();
       render(parcels, stats[0], hovered, landing, camera,
-        { preview: earthwork ? planMarks() : preview, layerColors: earthColors ?? waterColors ?? layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
+        { preview: planMarks(), layerColors: earthColors ?? waterColors ?? layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
       truckPopup.update();
       citizenPanel.update(now);
       if (screenshotPending) saveScreenshot();
@@ -1224,11 +1225,16 @@ try {
   function message(text, invalid = false) {
     planMessage.dataset.invalid = String(invalid);
     if (!planHelp.hidden && text === planHelp.textContent) text = '';
-    if (selected?.kind === 3 && mode === 0 && text && text !== instructions()) status.textContent = text;
+    if (selected?.kind === 3 && mode === 0 && !chaining() && text && text !== instructions()) status.textContent = text;
     if (planMessage.textContent !== text) planMessage.textContent = text;
   }
 
   function instructions() {
+    if (chaining() && chain.state === 'chaining') {
+      if (chainMode === 'curve' && !chain.bending) return 'Click where the curve bends · Esc or right-click stops';
+      return narrow.matches ? 'Tap where the segment ends, then tap it again to build · Cancel stops' :
+        'Click where the segment ends · Esc or right-click stops';
+    }
     if (chaining()) {
       const start = narrow.matches ? 'Tap to start' : 'Click to start';
       if (chainMode === 'curve') return `${start} · click a bend, then the end · Esc or right-click stops`;
@@ -1272,6 +1278,8 @@ try {
     for (const control of planOptions.querySelectorAll('input, select, button')) {
       control.disabled = pendingCut !== null || control.dataset.locked === 'true';
     }
+    // A crossing's label follows its pins.
+    if (selected?.kind === 2) updateCursorLabel();
   }
 
   function clearDraft() {
@@ -1604,7 +1612,7 @@ try {
       button.type = 'button';
       button.dataset.chainMode = name;
       button.textContent = chainModes[name][0];
-      button.title = chainModes[name][1];
+      button.title = `${chainModes[name][1]} [V] next mode.`;
       button.setAttribute('aria-pressed', String(chainMode === name));
       button.addEventListener('click', () => setChainMode(name));
       bar.append(button);
@@ -1624,8 +1632,9 @@ try {
   function setChainMode(name) {
     chainMode = name;
     mode = name === 'upgrade' ? 4 : advancedModes[name]?.[1] ?? 0;
-    chain.cancel();
+    // A road under way carries on when only the shape of its next segment changes.
     if (chainModes[name] && name !== 'upgrade') chain.setMode(name);
+    else chain.cancel();
     chainReport = null;
     tappedLot = -1;
     clearDraft();
@@ -1635,6 +1644,10 @@ try {
     updateCursorLabel();
     planOptions.querySelector(`[data-chain-mode="${name}"]`)?.focus({ preventScroll: true });
     queuePreview(hovered);
+  }
+  function nextChainMode() {
+    const names = Object.keys(chainModes).filter(name => name !== 'upgrade' || selected.tool !== 127);
+    setChainMode(names[(names.indexOf(chainMode) + 1) % names.length]);
   }
   // The first time a mode is chosen, say how it places a segment.
   function showHint(name) {
@@ -1650,7 +1663,31 @@ try {
     return { tool: selected.tool, anchor: plan.pins[0], target: plan.target, mode: plan.mode, spacing, rise, spot: 0,
       flags: 0, points: lots.map(lot => ({ lot, flip: false })) };
   }
+  // A plan for the parcel a street or canal would start on. A route always includes its start, so one refused here is refused.
+  function startPlan(lot) {
+    // A canal can start in open sea, and only land is asked about.
+    if (waterTool && !(waterCells && waterCell(waterCells, lot).land)) return null;
+    return makePlan(chainRequest({ pins: [lot], target: lot, mode: 0 }, 0), 0);
+  }
+  // A click that can't build: show why and shake the label.
+  function refuse() {
+    updateCursorLabel();
+    if (cursorLabel.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    cursorLabel.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(0)' }],
+      { duration: 110, iterations: 2 });
+  }
   function chainClick(lot, shift, touch = false) {
+    if (chain.state === 'idle') {
+      hovered = lot;
+      startReport = startPlan(lot);
+      if (startReport && !startReport.valid) {
+        refusedLot = lot;
+        showPlan(startReport);
+        refuse();
+        draw(lot);
+        return;
+      }
+    }
     const step = chain.click(lot, { shift, touch });
     tappedLot = step.action === 'preview' ? lot : -1;
     if (step.action === 'build') buildSegment(step.plan);
@@ -1667,10 +1704,10 @@ try {
       if (!report.committed) {
         chainReport = report;
         showPlan(report);
-        updateCursorLabel();
+        refuse();
         return;
       }
-      chain.built(report.end >= 0 ? report.end : plan.target);
+      chain.built(report.end >= 0 ? report.end : plan.target, { metres: report.tileCount * 8, cost: report.cost });
       tappedLot = -1;
       chainReport = null;
       showGhost(null);
@@ -1727,14 +1764,37 @@ try {
     canvas.dataset.cursor = buildingTool() ? 'build' : 'look';
     cameraHint.textContent = `${buildingTool() ? 'Right-drag to pan' : 'Drag to pan'} · Middle-drag to orbit · Wheel to zoom · Space pause · ? controls`;
   }
+  // Where a street or crossing can start, or the crossing's span, beside the cursor.
+  function streetLabel() {
+    if (!founded || hovered < 0 || mapDrag || pendingCut) return null;
+    // A finger has nothing to hover, so only a refused tap speaks.
+    if (touching && !pins.length && startReport?.valid !== 0) return null;
+    const road = () => snapshot().parcels[hovered * 3 + 1];
+    if (selected?.kind === 2 && pins.length < 2) {
+      const report = pins.length && preview?.target === hovered ? preview : null;
+      if (pins.length && hovered === pins[0].lot) return null;
+      const text = crossingLabel(report, road(), pins.length > 0);
+      return text && { text, invalid: pins.length ? !report.valid : ![1, 2].includes(road()) };
+    }
+    if (!chaining() || waterTool || chain.state !== 'idle' || startReport?.target !== hovered) return null;
+    const text = startLabel(selected.tool, startReport, road());
+    return text && { text, invalid: !startReport.valid };
+  }
   // Length, cost and slope (a road's steepest step, a canal's most earth moved) beside the cursor.
   function updateCursorLabel() {
+    const roadLabel = streetLabel();
     const site = !founded && hovered >= 0 && landing(hovered) && !mapDrag;
     const report = chaining() && chain.state === 'chaining' ? chainReport : null;
     const terrain = earthwork && hovered >= 0 && !mapDrag && !(touching && !pointer);
     const water = waterTool && waterCells && !report && hovered >= 0 && !mapDrag && !(touching && !pointer);
-    cursorLabel.hidden = !report && !site && !terrain && !water;
+    cursorLabel.hidden = !report && !site && !terrain && !water && !roadLabel;
     if (cursorLabel.hidden) return;
+    if (roadLabel) {
+      cursorLabel.dataset.invalid = String(roadLabel.invalid);
+      cursorLabel.textContent = roadLabel.text;
+      placeCursorLabel();
+      return;
+    }
     if (site) {
       cursorLabel.dataset.invalid = 'false';
       cursorLabel.textContent = 'Found your harbour here';
@@ -1757,7 +1817,7 @@ try {
       return;
     }
     if (water) {
-      const current = chaining() ? digReport : preview;
+      const current = chaining() ? startReport : preview;
       const plan = current?.target === hovered && (chaining() ? !current.valid : current.changed || !current.valid) ? current : null;
       const dragged = Boolean(pointer) && pointer.start !== hovered;
       cursorLabel.dataset.invalid = String(Boolean(plan && !plan.valid));
@@ -1767,12 +1827,9 @@ try {
       placeCursorLabel();
       return;
     }
-    const canal = selected.tool === 127;
-    const level = canal ? Math.max(-1, ...(report.heights ?? []).filter(height => height >= 0)) : -1;
-    cursorLabel.dataset.invalid = String(!report.valid);
-    cursorLabel.textContent = !report.valid ? report.explanation :
-      [`${report.tileCount * 8} m`, `$${report.cost.toLocaleString()}`,
-        ...canal ? [level >= 0 ? levelName(level) : '', report.rise ? `moves ${report.rise / 4} m of earth` : '', report.exposed ? `opens ${report.exposed} parcels to storm surge` : ''] : [`slope ${report.rise}`]].filter(Boolean).join(' · ');
+    const atEnd = report.target === chain.end && !chain.bending;
+    cursorLabel.dataset.invalid = String(!report.valid && !atEnd);
+    cursorLabel.textContent = segmentLabel(selected.tool, report, { atEnd, levels: levelName });
     placeCursorLabel();
   }
   // Beside the cursor, and on its other side near the right and bottom edges.
@@ -1797,7 +1854,7 @@ try {
     chainMode = 'straight';
     chain = createChain();
     chainReport = null;
-    digReport = null;
+    startReport = null;
     tappedLot = -1;
     spacing = 4;
     rise = card?.rise ?? 0;
@@ -1880,7 +1937,11 @@ try {
       message(instructions());
       return;
     }
-    if (earthwork || (waterTool && !chaining())) {
+    if (chaining()) {
+      message(chainSummary(chain.total, report, instructions()), !report.valid);
+      return;
+    }
+    if (earthwork || waterTool) {
       // The price and heights are beside the cursor; the panel keeps the help unless the plan is refused.
       message(report.valid ? instructions() : report.explanation, !report.valid);
       return;
@@ -1952,11 +2013,12 @@ try {
         if (chaining()) {
           const plan = target >= 0 ? chain.hover(target, { shift: bypassSnap }) : null;
           chainReport = plan ? makePlan(chainRequest(plan, 0), 0) : null;
-          // Before a canal starts, ask whether the parcel under the cursor can be dug, and why not.
-          const asks = !plan && waterTool && waterCells && target >= 0 && waterCell(waterCells, target).land;
-          digReport = asks ? makePlan(chainRequest({ pins: [target], target, mode: 0 }, 0), 0) : null;
-          showPlan(chainReport);
-          showGhost(chainReport);
+          // Before the chain starts, ask whether the parcel under the cursor can be built on, and why not.
+          startReport = !plan && target >= 0 ? startPlan(target) : null;
+          // The panel keeps the reason for a refused click until the cursor moves on.
+          if (target !== refusedLot) refusedLot = -1;
+          showPlan(chainReport ?? (startReport && refusedLot >= 0 ? startReport : null));
+          showGhost(chainReport ?? startReport);
           updateCursorLabel();
           draw(hovered);
           return;
@@ -1975,6 +2037,7 @@ try {
         const report = request ? makePlan(planRequest(request), 0) : null;
         showPlan(report);
         showGhost(report);
+        if (selected.kind === 2) updateCursorLabel();
         draw(hovered);
       } catch (error) {
         stopSimulation(error);
@@ -2137,7 +2200,7 @@ try {
     if (lot === hovered) return;
     hovered = lot;
     parcel.textContent = lot < 0 ? '' : `Parcel ${lot % width}, ${Math.floor(lot / width)}`;
-    if (!founded || earthwork || waterTool) updateCursorLabel();
+    if (!founded || earthwork || waterTool || chaining() || selected?.kind === 2) updateCursorLabel();
     if (pointer && pointer.id === event.pointerId && lot >= 0) {
       if (pointer.pin >= 0 && !pendingCut) pins[pointer.pin].lot = lot;
       const last = pointer.stroke.at(-1);
@@ -2151,7 +2214,7 @@ try {
     if (pointer || mapDrag) return;
     hovered = -1;
     parcel.textContent = '';
-    if (!founded || earthwork || waterTool) updateCursorLabel();
+    if (!founded || earthwork || waterTool || chaining() || selected?.kind === 2) updateCursorLabel();
     queuePreview(-1);
     draw();
   });
@@ -2580,6 +2643,11 @@ try {
     if (event.key === 'F5' && !event.shiftKey && document.activeElement === canvas) {
       event.preventDefault();
       screenshotPending = true;
+      return;
+    }
+    if (key === 'v' && chainTool()) {
+      event.preventDefault();
+      nextChainMode();
       return;
     }
     if (key === 'n' && !planSnap.hidden) {

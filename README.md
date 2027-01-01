@@ -164,6 +164,21 @@ to existing streets and alignment guides. Hold **Shift** to bypass snapping,
 or press **N** to toggle it.
 
 The preview shows the proposed street footprint and flags blocked parcels.
+
+In the browser, streets and canals are built segment by segment. Click to
+start, and each click builds a segment and carries on from its end. **Straight**,
+**Curve** and **Freeform** shape the next segment, and **V** steps through the
+modes without ending the road. Click the last end, press **Escape** or right-click
+to stop. The label beside the cursor says where a road can start, then gives the
+segment's length, price and steepest slope, or why it can't be built. On a refused
+route the clear part is teal, the parcel that stops it is red and the rest is
+orange. Click within the teal part to build up to there. Nothing is charged for a
+refused click. The panel adds up what the chain has built, and **Z** takes back
+its last segment.
+
+A street can't run through a canal. Build a street on each bank, then join the
+two with an overpass or a bridge.
+
 Surface dead ends have rounded turning areas kept clear of curb parking.
 Extending a dead end turns it into a through street or junction.
 
