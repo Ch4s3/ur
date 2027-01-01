@@ -30,10 +30,10 @@ function toolbar() {
   });
 }
 
-function plan(tool, target, { start = -1, mode = 0, spot = 0, flags = 0, pins = [], commit = 0 } = {}) {
+function plan(tool, target, { start = -1, mode = 0, metres = 4, spot = 0, flags = 0, pins = [], commit = 0 } = {}) {
   core.ur_clear_pins();
   for (const pin of pins) assert.equal(core.ur_add_pin(pin, 0), 1);
-  assert.equal(core.ur_plan(tool, start, target, mode, 4, 4, spot, flags, commit), 1, `tool ${tool}`);
+  assert.equal(core.ur_plan(tool, start, target, mode, 4, metres, spot, flags, commit), 1, `tool ${tool}`);
   const [valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end] = ints(core.ur_plan_result(), 9);
   const mask = bytes(core.ur_plan_tiles(), count);
   const tiles = [];
@@ -148,6 +148,21 @@ const grade = lot(49, 8);
 const oldHeight = parcel(grade)[0];
 build(6, grade);
 assert.equal(parcel(grade)[0], Math.max(4, oldHeight - 8));
+// Earthworks modes: by metres (1), to a height (2) and a ramp (3). A plan reports each parcel's new height.
+const heightsOf = () => new Int16Array(core.memory.buffer, core.ur_plan_heights(), count);
+const raised = build(157, grade, { mode: 1, metres: 4 });
+const gradeStart = parcel(grade)[0];
+assert.equal(raised.applied.cost, 360, 'two steps of 2 m');
+assert.equal(gradeStart, Math.max(4, oldHeight - 8) + 16);
+build(158, grade, { mode: 2, metres: 6 });
+assert.equal(parcel(grade)[0], 24, 'Level land sets a height in metres');
+const slopeEnd = lot(51, 8);
+const slope = plan(158, slopeEnd, { start: grade, mode: 3 });
+assert.ok(slope.valid, slope.message);
+assert.deepEqual([...heightsOf()].flatMap((height, i) => height >= 0 ? [i] : []), slope.tiles, 'only planned parcels have heights');
+assert.equal(heightsOf()[grade], 24, 'a ramp starts at its first parcel');
+assert.equal(plan(1, roadEnd, { start: roadStart }).valid, 1);
+assert.ok(heightsOf().every(height => height === -1), 'other tools report no heights');
 
 const cable = build(26, roadEnd, { start: harbour, pins: [lot(45, 7)], flags: 6 });
 assert.ok(cable.preview.upkeep > 0);

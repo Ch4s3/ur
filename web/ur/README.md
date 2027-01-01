@@ -72,6 +72,13 @@ On desktop, choose **Inspect** and click a parcel to see its simulation
 details. Eligible facilities show controls for their operations or staffing.
 The selection stays highlighted until you close the inspector or choose a
 planning tool.
+The Terrain tools share one planner: **Lower**, **Raise**, **Level**, **Set height**
+and **Ramp**. Drag over the land and release to build. Before you release, the map
+shows cuts in red and fills in blue, and a label beside the cursor gives the
+new height and the price. **Show heights** colours the land by height: mint to
+yellow can be built on, purple is above the 7 m limit. Ramp makes an even slope
+from the first parcel to the last, and says when it is too steep for streets.
+In **Set height**, Shift-click a parcel to copy its height.
 **Undo** or **Z** restores the city and street clock from before the most
 recent building or facility edit. The preview keeps up to 16 edits in the
 current session.

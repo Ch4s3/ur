@@ -238,6 +238,11 @@ export function makeToolbar(root, art, onChoose, narrow, onLocked) {
       const row = rows.find(item => item.tool === tool && item.kind === 2);
       if (row && canUse(row) && (!chosen || keyFor(row) !== keyFor(chosen))) select(row, true);
     },
+    // Switch to another tool from the planner, leaving the drawer as it is.
+    pickTool(tool) {
+      const row = rows.find(item => item.tool === tool && item.kind < 6);
+      if (row && canUse(row) && (!chosen || keyFor(row) !== keyFor(chosen))) select(row, true);
+    },
     crossingEnabled(tool) {
       return rows.some(row => row.tool === tool && row.kind === 2 && canUse(row));
     },

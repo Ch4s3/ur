@@ -7420,8 +7420,15 @@ mod Ur.Sim do
       if get(probe.heights, i) == h do probe else
         let price = (int_abs(target - h) + 7) / 8 * cost(c, i, 6)
         if c.cash < price do { c with message: "Not enough funds. Wait for revenue or reduce investment." }
-        else { probe with heights: NativeArray.set_int(probe.heights, i, target), cash: c.cash - price,
-          construction_spend: c.construction_spend + price, message: tool_name(level_land_tool()) ++ " approved." } end
+        else
+          -- the probe recorded one step's spending, so add the rest to the same island
+          let further = price - (c.cash - probe.cash)
+          let island = if c.founding_map do remote_food_island(c, i) else 0 end
+          let probe = if island == 0 || further == 0 do probe else
+            { probe with island_spend: NativeArray.set_int(probe.island_spend, island, get(probe.island_spend, island) + further),
+              expansion: if probe.expansion.island == island do { probe.expansion with invested: probe.expansion.invested + further } else probe.expansion end } end
+          { probe with heights: NativeArray.set_int(probe.heights, i, target), cash: c.cash - price,
+            construction_spend: c.construction_spend + price, message: tool_name(level_land_tool()) ++ " approved." } end
       end
     end
   end

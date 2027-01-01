@@ -14,6 +14,7 @@ import { weatherFloats } from './weather.mjs';
 import { cameraAction, createHeldKeys, dragZoom, wheelFactor } from './camera-controls.mjs';
 import { createDayGate } from './day-gate.mjs';
 import { createChain } from './road-chain.mjs';
+import { earthworkOf, earthworks, heightKey, heightLabel, planLabel, terrainLayer } from './terrain.mjs';
 import { createCitizenPanel } from './citizen.mjs';
 import { createTruckPopup } from './truck.mjs';
 import { createUtilityInspector } from './utility-inspector.mjs';
@@ -150,6 +151,8 @@ try {
   let pins = [], pointer = null, pendingCut = null;
   // Roads and canals build by chaining clicks (road-chain.mjs); Upgrade, Block and Grid keep the planner.
   let chain = createChain(), chainMode = 'straight', chainReport = null, tappedLot = -1, cursorX = 0, cursorY = 0;
+  // The terrain tools (terrain.mjs): which one, its settings in metres, and the heights it draws over.
+  let earthwork = null, earthAmount = 2, earthHeight = 4, showHeights = true, earthColors = null;
   let previewTimer = 0, previewRequest = null;
   let preview = null, layerColors = null, hovered = -1;
   let eruption, eruptionRevision = -1;
@@ -238,6 +241,8 @@ try {
   let sceneVersion = 0, sceneUpdating = false, sceneReady = Promise.resolve(true);
   function rebuildScene(relight = false, windowLamps = false, keepReady = false) {
     const version = ++sceneVersion;
+    // The land may have changed under the height map.
+    if (!relight && earthwork) refreshTerrain();
     const phase = clock, tick = signalTick();
     const side = requestedCutSide = cutSide();
     const batchSize = core.ur_scene_batch_size();
@@ -492,7 +497,7 @@ try {
     updateActions(harbour);
     updateEruptionMap();
     if (inspectedLot >= 0) placeInspection(parcels);
-    render(parcels, harbour, hover, landing, camera, { preview: planMarks(), layerColors, eruption, inspectedLot: detailsSelection() });
+    render(parcels, harbour, hover, landing, camera, { preview: planMarks(), layerColors: earthColors ?? layerColors, eruption, inspectedLot: detailsSelection() });
   }
 
   function updateEruptionMap() {
@@ -673,7 +678,7 @@ try {
       try {
         const { stats, parcels } = snapshot();
         render(parcels, stats[0], hovered, landing, camera,
-          { preview, layerColors, eruption, inspectedLot: detailsSelection(), paused: true });
+          { preview: planMarks(), layerColors: earthColors ?? layerColors, eruption, inspectedLot: detailsSelection(), paused: true });
       } catch (error) {
         console.error(error);
       }
@@ -720,7 +725,7 @@ try {
       updateCaption(stats[1]);
       updateEruptionMap();
       render(parcels, stats[0], hovered, landing, camera,
-        { preview, layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
+        { preview: earthwork ? planMarks() : preview, layerColors: earthColors ?? layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
       truckPopup.update();
       citizenPanel.update(now);
       if (screenshotPending) saveScreenshot();
@@ -1134,11 +1139,12 @@ try {
     }
   }
 
+  const cutawayLegend = 'Tunnel cutaway. Press T to return to the surface.';
   function setCutaway(active) {
     if (active === tunnelCutaway) return;
     tunnelCutaway = active;
     if (active) {
-      layerLegend.textContent = 'Tunnel cutaway. Press T to return to the surface.';
+      layerLegend.textContent = cutawayLegend;
     }
     layerLegend.hidden = !active;
     rebuildScene();
@@ -1230,6 +1236,7 @@ try {
     if (freeform()) return 'Drag to draw · Release to review · Enter builds';
     if (layout()) return 'Drag out the corners. Drag either corner to resize.';
     if (guided()) return 'Place pins, then choose Build.';
+    if (earthwork) return earthworks[earthwork].help;
     if (dragging()) return 'Drag across parcels and release to build.';
     if (selected?.kind === 5) return 'Choose a sidewalk spot on a straight street.';
     return 'Click a parcel to build.';
@@ -1260,6 +1267,7 @@ try {
     pointer = null;
     preview = null;
     showPlanDetails(null);
+    refreshTerrain();
     updatePlanActions();
     if (selected?.kind < 6) message(instructions());
   }
@@ -1288,7 +1296,7 @@ try {
     return option(label, checkbox);
   }
 
-  function stepper(name, suffix, min, max, value, change) {
+  function stepper(name, suffix, min, max, value, change, by = 1) {
     const output = document.createElement('output');
     function control(step, glyph, label) {
       const button = document.createElement('button');
@@ -1303,8 +1311,8 @@ try {
       });
       return button;
     }
-    const down = control(-1, '−', `Decrease ${name}`);
-    const up = control(1, '+', `Increase ${name}`);
+    const down = control(-by, '−', `Decrease ${name}`);
+    const up = control(by, '+', `Increase ${name}`);
     function refresh() {
       output.value = `${value} ${suffix}`;
       down.disabled = value <= min;
@@ -1324,6 +1332,7 @@ try {
     if (!planHelp.hidden && planMessage.textContent === planHelp.textContent) message('');
     planControls.classList.toggle('road-planner', selected.kind === 2 || selected.kind === 3);
     planControls.classList.toggle('quick-planner', selected.kind === 3 && mode === 0);
+    planControls.classList.toggle('terrain-planner', Boolean(earthwork));
     planControls.classList.toggle('crossing-planner', selected.kind === 2);
     planControls.classList.toggle('replace-planner', selected.kind === 3 && mode === 4);
     planTool.textContent = selected.name;
@@ -1349,6 +1358,7 @@ try {
         stepper('rise', 'm rise', selected.minRise, selected.maxRise, rise, value => { rise = value; });
       }
     }
+    if (earthwork) showEarthworkOptions();
     if (chainTool()) planOptions.append(modeBar());
     if (selected.kind === 3 && !chainTool()) {
       for (const indexes of [[5, 6, 7, 8, 0], [1, 2, 3, 4]]) {
@@ -1400,6 +1410,71 @@ try {
           queuePreview(hovered);
         }));
     }
+  }
+
+  function showEarthworkOptions() {
+    const tabs = document.createElement('div');
+    tabs.className = 'route-tabs earthwork-tabs';
+    for (const [name, { label, help }] of Object.entries(earthworks)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.earthwork = name;
+      button.textContent = label;
+      button.title = help;
+      button.setAttribute('aria-pressed', String(earthwork === name));
+      button.addEventListener('click', () => {
+        setEarthwork(name);
+        planOptions.querySelector(`[data-earthwork="${name}"]`)?.focus({ preventScroll: true });
+      });
+      tabs.append(button);
+    }
+    planOptions.append(tabs, toggle('Show heights', 'terrain-heights', showHeights, value => {
+      showHeights = value;
+      refreshTerrain();
+      draw(hovered);
+    }));
+    const { amount, height } = earthworks[earthwork];
+    if (amount) stepper('amount', 'm', 2, 20, earthAmount, value => { earthAmount = value; }, 2);
+    if (height) stepper('height', 'm high', 1, 44, earthHeight, value => { earthHeight = value; });
+  }
+  function setEarthwork(name) {
+    const { tool } = earthworks[name];
+    if (selected.tool !== tool) toolbar.pickTool(tool);
+    if (selected?.tool !== tool) return;
+    earthwork = name;
+    clearDraft();
+    showPlanOptions();
+    updatePlanActions();
+    queuePreview(hovered);
+  }
+  const heightsNow = () => {
+    const { parcels } = snapshot();
+    return Int32Array.from({ length: width * depth }, (_, lot) => parcels[lot * 3]);
+  };
+  function showHeightKey() {
+    if (layerLegend.querySelector('.height-key')) return;
+    const key = document.createElement('span');
+    key.className = 'height-key';
+    for (const { colors, label } of heightKey) {
+      const item = document.createElement('span');
+      const swatch = document.createElement('i');
+      swatch.style.background = colors.length === 1 ? `rgb(${colors[0]})` : `linear-gradient(90deg, ${colors.map(color => `rgb(${color})`)})`;
+      item.append(swatch, label);
+      key.append(item);
+    }
+    layerLegend.replaceChildren(key);
+  }
+  // Draw the height map and the plan over it, with its key. Nothing while another tool is in use.
+  function refreshTerrain() {
+    if (!earthwork) {
+      earthColors = null;
+      return;
+    }
+    const planned = preview?.valid && preview.changed ? preview.heights : null;
+    earthColors = terrainLayer(heightsNow(), planned, showHeights);
+    layerLegend.hidden = !showHeights && !tunnelCutaway;
+    if (showHeights) showHeightKey();
+    else if (tunnelCutaway) layerLegend.textContent = cutawayLegend;
   }
 
   // The road and canal mode bar: how the next segment is placed, with Upgrade and Advanced for streets.
@@ -1534,6 +1609,8 @@ try {
   const ghosted = () => chaining() || selected?.kind === 2;
   // The parcel marks a plan shows: a ghosted segment needs none.
   function planMarks() {
+    // The terrain layer colours a grading plan; only a refusal needs marks.
+    if (earthwork && preview?.valid) return null;
     return ghosted() && render.desktop.ghost && preview?.valid ? null : preview;
   }
   // What a drag does depends on the tool, so the cursor and the hint line follow it.
@@ -1545,11 +1622,27 @@ try {
   function updateCursorLabel() {
     const site = !founded && hovered >= 0 && landing(hovered) && !mapDrag;
     const report = chaining() && chain.state === 'chaining' ? chainReport : null;
-    cursorLabel.hidden = !report && !site;
+    const terrain = earthwork && hovered >= 0 && !mapDrag && !(touching && !pointer);
+    cursorLabel.hidden = !report && !site && !terrain;
     if (cursorLabel.hidden) return;
     if (site) {
       cursorLabel.dataset.invalid = 'false';
       cursorLabel.textContent = 'Found your harbour here';
+      placeCursorLabel();
+      return;
+    }
+    if (terrain) {
+      const dragged = Boolean(pointer) && pointer.start !== hovered;
+      const current = preview?.heights && preview.target === hovered ? preview : null;
+      // Before a drag, Level and Ramp show the height they would start from, and a click changes nothing.
+      const atStart = !dragged && ['level', 'ramp'].includes(earthwork);
+      const heights = heightsNow();
+      cursorLabel.dataset.invalid = String(Boolean(current && !atStart && !current.valid));
+      const plan = current && !atStart && (current.changed || !current.valid || dragged);
+      const change = plan && current.valid && current.changed;
+      cursorLabel.textContent = [dragged || change ? '' : heightLabel(heights[hovered]), plan ? planLabel(current, heights, earthwork) : '']
+        .filter(Boolean).join(' · ');
+      cursorLabel.hidden = !cursorLabel.textContent;
       placeCursorLabel();
       return;
     }
@@ -1574,6 +1667,7 @@ try {
     const previousPins = retainPins && selected?.kind === 2 ? pins : [];
     selected = card;
     if (card) closeInspection();
+    earthwork = card?.kind === 1 ? earthworkOf(card.tool) : null;
     mode = 0;
     chainMode = 'straight';
     chain = createChain();
@@ -1593,6 +1687,8 @@ try {
     layerLegend.hidden = !tunnelCutaway;
     if (cardLayer(card) && !cutawayCard) showLayer(card);
     else hideNetwork();
+    refreshTerrain();
+    updateCursorLabel();
     showPlanOptions();
     updatePlanActions();
     updateStarterTools();
@@ -1606,8 +1702,8 @@ try {
   function planRequest({ anchor, target, path = pins }) {
     const points = selected.kind === 4 ? path.slice(1) : path;
     return {
-      tool: selected.tool, anchor, target, mode: selected.kind === 3 ? mode : 0,
-      spacing, rise, spot, flags: Number(flip) | (Number(follow) << 1) | (Number(bypassSnap) << 2),
+      tool: selected.tool, anchor, target, mode: earthwork ? earthworks[earthwork].mode : selected.kind === 3 ? mode : 0,
+      spacing, rise: !earthwork ? rise : earthworks[earthwork].height ? earthHeight : earthAmount, spot, flags: Number(flip) | (Number(follow) << 1) | (Number(bypassSnap) << 2),
       points: points.map(point => ({ ...point })),
     };
   }
@@ -1621,7 +1717,8 @@ try {
     const clearance = readString(core, core.ur_plan_clearance());
     const profile = core.ur_plan_profile();
     const samples = profile ? new Float32Array(core.memory.buffer, profile, 46 * 3).slice() : null;
-    return { valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end, explanation, tiles, impacts, clearance, samples };
+    const heights = earthwork ? new Int16Array(core.memory.buffer, core.ur_plan_heights(), width * depth).slice() : null;
+    return { start: request.anchor, target: request.target, heights, valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end, explanation, tiles, impacts, clearance, samples };
   }
 
   function showPlanDetails(report) {
@@ -1648,8 +1745,15 @@ try {
     preview = report;
     updatePlanActions();
     showPlanDetails(report);
+    refreshTerrain();
+    if (earthwork) updateCursorLabel();
     if (!report) {
       message(instructions());
+      return;
+    }
+    if (earthwork) {
+      // The price and heights are beside the cursor; the panel keeps the help unless the plan is refused.
+      message(report.valid ? instructions() : report.explanation, !report.valid);
       return;
     }
     const price = report.cost > 0 ? `$${report.cost.toLocaleString()}` : '';
@@ -1660,16 +1764,25 @@ try {
   function finishPlan(input, commit = 1) {
     try {
       const request = commit === 2 ? input : planRequest(input);
+      const before = earthwork ? heightsNow() : null;
       const report = makePlan(request, commit);
       if (!report) return;
       if (report.committed) {
         const name = selected.name;
+        // Say what was graded, from the heights before the plan was built.
+        const graded = earthwork ? `${name}: ${planLabel({ ...report, explanation: '' }, before, earthwork)}.` : '';
         const last = pins.at(-1);
         showPlan(report);
         clearDraft();
         if (selected.kind === 3 && (mode === 5 || mode === 6) && last) pins = [last];
         refreshToolbar();
-        status.textContent = report.explanation || `${name} built.`;
+        status.textContent = graded || report.explanation || `${name} built.`;
+        // The label quotes the next job from here; a finger leaves nothing hovering.
+        if (earthwork) {
+          if (touching) hovered = -1;
+          updateCursorLabel();
+          queuePreview(hovered);
+        }
         updatePlanActions();
         rebuildScene();
       } else {
@@ -1797,7 +1910,7 @@ try {
   }
   // Right- and middle-button drags, and left drags with no building tool, move the camera.
   // A press only becomes a drag once it has moved, so clicks still pick parcels.
-  let mapDrag = null, rightPressed = false;
+  let mapDrag = null, rightPressed = false, touching = false;
   const dragSlack = 5;
   function beginMapDrag(event) {
     mapDrag = { id: event.pointerId, button: event.button, x: event.clientX, y: event.clientY, moved: false };
@@ -1883,6 +1996,7 @@ try {
   canvas.addEventListener('pointermove', event => {
     if (event.pointerType === 'touch' && moveTouch(event)) return;
     if (moveMapDrag(event)) return;
+    touching = event.pointerType === 'touch';
     cursorX = event.clientX;
     cursorY = event.clientY;
     if (!cursorLabel.hidden) updateCursorLabel();
@@ -1890,7 +2004,7 @@ try {
     if (lot === hovered) return;
     hovered = lot;
     parcel.textContent = lot < 0 ? '' : `Parcel ${lot % width}, ${Math.floor(lot / width)}`;
-    if (!founded) updateCursorLabel();
+    if (!founded || earthwork) updateCursorLabel();
     if (pointer && pointer.id === event.pointerId && lot >= 0) {
       if (pointer.pin >= 0 && !pendingCut) pins[pointer.pin].lot = lot;
       const last = pointer.stroke.at(-1);
@@ -1904,13 +2018,14 @@ try {
     if (pointer || mapDrag) return;
     hovered = -1;
     parcel.textContent = '';
-    if (!founded) updateCursorLabel();
+    if (!founded || earthwork) updateCursorLabel();
     queuePreview(-1);
     draw();
   });
 
   canvas.addEventListener('pointerdown', event => {
     rightPressed = event.button === 2;
+    touching = event.pointerType === 'touch';
     if (failed || loading || saving || comparison) return;
     if (event.pointerType !== 'touch' && !pointer && !mapDrag &&
         (event.button === 1 || event.button === 2 || (event.button === 0 && !buildingTool()))) {
@@ -2030,6 +2145,12 @@ try {
       else if (active.pin >= 0) pins[active.pin].lot = lot;
       else addPin(lot);
       updatePlanActions();
+      queuePreview(lot);
+    } else if (earthwork === 'height' && event.shiftKey && lot === active.start) {
+      // Shift-click copies the parcel's height.
+      const height = snapshot().parcels[lot * 3];
+      if (height > 0) earthHeight = Math.min(44, Math.max(1, Math.round(height / 4)));
+      showPlanOptions();
       queuePreview(lot);
     } else if (dragging() || lot === active.start) {
       finishPlan({ anchor: dragging() ? active.start : lot, target: lot, path: active.stroke });

@@ -601,6 +601,8 @@ static struct { int lot, flip; } pins[PIN_LIMIT];
 static int pin_count;
 static int32_t plan_result[9];
 static uint8_t plan_tiles[2640];
+/* The height each parcel of an earthworks plan ends at, or -1 outside it. */
+static int16_t plan_heights[2640];
 static char plan_message[1024];
 static char plan_impacts[512], plan_clearance[96];
 static float plan_profile[46][3];
@@ -608,6 +610,7 @@ static unsigned plan_profile_count;
 
 static void clear_plan_preview(void) {
     memset(plan_tiles, 0, sizeof plan_tiles);
+    memset(plan_heights, -1, sizeof plan_heights);
     plan_impacts[0] = plan_clearance[0] = '\0';
     plan_profile_count = 0;
 }
@@ -633,6 +636,7 @@ void ur_plan_report(int64_t valid, int64_t changed, int64_t committed, int64_t c
     copy_text(plan_message, sizeof plan_message, message);
 }
 void ur_plan_tile(int64_t lot) { if (lot >= 0 && lot < 2640) plan_tiles[lot] = 1; }
+void ur_plan_height(int64_t lot, int64_t height) { if (lot >= 0 && lot < 2640) plan_heights[lot] = (int16_t)height; }
 void ur_plan_details(void *impacts, void *clearance) {
     copy_text(plan_impacts, sizeof plan_impacts, impacts);
     copy_text(plan_clearance, sizeof plan_clearance, clearance);
@@ -687,7 +691,7 @@ EXPORT(ur_add_pin) int ur_add_pin(int lot, int flip) {
 static int plan_allowed(int id, int start, int target, int mode, int spacing, int rise, int spot, int flags, int commit) {
     return has_idle_city() && info[0] >= 0 && id >= 1 && id <= 158 && start >= -1 && start < 2640 &&
            target >= -1 && target < 2640 && mode >= 0 && mode <= 10 && spacing >= 2 && spacing <= 16 &&
-           rise >= 2 && rise <= 32 && spot >= 0 && spot <= 3 && flags >= 0 && flags <= 7 && commit >= 0 && commit <= 2;
+           rise >= 1 && rise <= 44 && spot >= 0 && spot <= 3 && flags >= 0 && flags <= 7 && commit >= 0 && commit <= 2;
 }
 
 EXPORT(ur_plan) int ur_plan(int id, int start, int target, int mode, int spacing, int rise, int spot, int flags, int commit) {
@@ -709,6 +713,7 @@ EXPORT(ur_plan) int ur_plan(int id, int start, int target, int mode, int spacing
 }
 EXPORT(ur_plan_result) uintptr_t ur_plan_result(void) { return (uintptr_t)plan_result; }
 EXPORT(ur_plan_tiles) uintptr_t ur_plan_tiles(void) { return (uintptr_t)plan_tiles; }
+EXPORT(ur_plan_heights) uintptr_t ur_plan_heights(void) { return (uintptr_t)plan_heights; }
 EXPORT(ur_plan_message) uintptr_t ur_plan_message(void) { return (uintptr_t)plan_message; }
 EXPORT(ur_plan_impacts) uintptr_t ur_plan_impacts(void) { return (uintptr_t)plan_impacts; }
 EXPORT(ur_plan_clearance) uintptr_t ur_plan_clearance(void) { return (uintptr_t)plan_clearance; }

@@ -21,6 +21,7 @@ mod Ur.BrowserBuild do
     fn plan_details(impacts : String, clearance : String) : Unit = "ur_plan_details"
     fn plan_sample(i : Int, ground_y : Float, deck_y : Float, ground : Int) : Unit = "ur_plan_sample"
     fn plan_tile(lot : Int) : Unit = "ur_plan_tile"
+    fn plan_height(lot : Int, height : Int) : Unit = "ur_plan_height"
     fn plan_store(next : Ur.Sim.City) : Unit = "ur_plan_store"
     fn layer_cell(lot : Int, material : Int) : Unit = "ur_layer_cell"
     fn layer_caption(caption : String) : Unit = "ur_layer_caption"
@@ -111,13 +112,14 @@ mod Ur.BrowserBuild do
       let to = Ur.Build.utility_snap(c, tool, target, bypass)
       Ur.Build.utility_preview(c, tool, from, to, points, flip, int_and(flags, 2) != 0)
     else if tool == 53 && !List.is_empty(points) do Ur.Build.park_preview(c, park_tiles(points, -1, Nil))
+    else if Ur.Sim.earthworks_tool(tool) && c.harbour >= 0 do Ur.Build.earthworks(c, tool, anchor, target, mode, plan_rise())
     else if Ur.Build.guided(tool, mode) do
       let initial = Ur.Build.new_draft()
       let d = { initial with points: points, target: target, mode: mode, spacing: plan_spacing(), bridge_rise: plan_rise(), flip: flip }
       if commit > 0 && List.length(points) < Ur.Build.confirm_points(tool, mode) do
         { Ur.Build.planned(c, tool, d, false) with valid: false, changed: false, reason: "Finish placing the pins before building." }
       else Ur.Build.planned(c, tool, d, commit > 0) end
-    else Ur.Build.preview(c, tool, anchor, target) end end end end
+    else Ur.Build.preview(c, tool, anchor, target) end end end end end
   end
 
   -- Where a chain segment ends: a snapped straight segment (mode 9) at its snapped parcel, others at their target
@@ -166,6 +168,7 @@ mod Ur.BrowserBuild do
     let critical = apply && commit == 1 && (tool == 19 || tool == 27) && critical_cut(c, draft.city, tool)
     let edit = if apply && !critical do Ur.Session.apply(c, command) else None end
     List.each(draft.tiles, fn lot -> plan_tile(lot))
+    let _ = if Ur.Sim.earthworks_tool(tool) do List.each(draft.tiles, fn lot -> plan_height(lot, Ur.Sim.get(draft.city.heights, lot))) else () end
     let message = match edit do
       Some(receipt) ->
         let city = receipt.city
