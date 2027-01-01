@@ -1072,6 +1072,7 @@ try {
     truckPopup.close();
     citizenPanel.close();
     utilityInspector.close();
+    forgetNews();
     const [harbour] = snapshot().stats;
     cityName = name;
     autosaveThumbnail = '';

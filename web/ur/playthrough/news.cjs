@@ -58,17 +58,17 @@ if (!base) throw new Error('Usage: node news.cjs <site url>');
       assert.equal(await text('.details-tab[aria-selected="true"]'), 'Finance');
       await page.click('#details-open');
 
-      // The goal's button picks the line, and its two ends are off the gold parcels' ends.
+      // The goal's button picks the line, which runs from the array to the street.
       await page.click('#scenario-goals [data-goal-tool="26"]');
       assert.ok(await page.isEnabled('#undo') === false && await page.isEnabled('#redo') === false);
       const cash = await text('#city-treasury');
       const canvas = await page.locator('#world').boundingBox();
       const middle = [canvas.x + canvas.width / 2, canvas.y + canvas.height / 2];
-      const along = (dx, dz) => [middle[0] + (dx * 0.85 - dz * 0.52) * 30, middle[1] + (dx * 0.52 + dz * 0.85) * 20];
-      await page.mouse.move(...along(-1, 0));
+      // The camera opens with the middle of the three parcels at the centre of the map.
+      await page.mouse.move(middle[0] - 85, middle[1] - 65);
       await page.mouse.down();
-      await page.mouse.move(...along(0, 0), { steps: 4 });
-      await page.mouse.move(...along(1, 0), { steps: 4 });
+      await page.mouse.move(middle[0], middle[1] - 15, { steps: 4 });
+      await page.mouse.move(middle[0] + 75, middle[1] + 25, { steps: 4 });
       await page.mouse.up();
       await page.waitForSelector('#undo:enabled');
       assert.notEqual(await text('#city-treasury'), cash);

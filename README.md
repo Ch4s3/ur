@@ -629,11 +629,16 @@ Left alone, the town takes 11 days to recover, and you lose.
 **Extreme pollution** gives you 25 days:
 
 1. **Give every building clean water.** The well stands in contaminated soil.
-   Build another source and pipe it to the main.
+   Build another source on clean ground, with a pipe and a power line to the
+   street. One well is slightly too small for the whole town. The recycling
+   plant in step 3 makes up the rest.
 2. **Clear the smog.** Fit the gas station with an exhaust filter or replace it.
 3. **Keep sewage away from the fishing docks.** The sea carries sewage 8 parcels.
-   Build a water recycling plant and clear the outfall, or move the outfall
-   further away.
+   Build a water recycling plant with a street, a pipe and a power line. Wait
+   until it is staffed and runs, then clear the outfall. You can also move the
+   outfall further away.
+
+If a new well or plant gives nothing, its goal says what it still needs.
 
 ### The eruption scenario
 
