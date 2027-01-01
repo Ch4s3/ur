@@ -904,8 +904,7 @@ count the parcels they cover, and the cursor label describes each one.
    canals with no closed gate.
 5. Tides turn twice a day. Over 15 days they grow to 0.75 m each side of the mean
    sea at spring tides and shrink to 0.25 m at neap tides. Tides alone never flood
-   land. Spring tides add 0.25 m to a surge and halve coastal and canal drainage.
-   Neap tides take 0.25 m off a surge.
+   land. Spring tides add 0.25 m to a storm surge, and neap tides take 0.25 m off.
 
 In the browser, both flood maps and the flood tools list today's rain, soil,
 canals, sea and tide in that order. Canals open to the sea are teal and canals

@@ -4511,8 +4511,6 @@ mod Ur.Sim do
   fn canal_outfall(c : City, drains : NativeIntArr, lot : Int) : Bool do
     get(drains, lot) > 0 || List.any([0, 1, 2, 3], fn side -> canal_ditch(c, drains, lot, side, 1, get(c.heights, lot)))
   end
-  -- Floodwater leaves by the coast or a canal, slower on the high water of a spring tide.
-  pfn tidal_outflow(c : City) : Int do 2 - Math.max_int(0, tide_offset(today(c))) end
 
   doc "The head a full ocean surge, 4 m, would drive up each canal parcel: nothing behind locks, closed gates, seawalls, or an automatic gate, which closes in time."
   fn worst_canal_tide(c : City) : NativeIntArr do
@@ -10861,7 +10859,7 @@ mod Ur.Sim do
         else if get(severe, lot) == 4 do stored
         else
           let coast = if land < 16 do shore_level(c, lot % width(), lot / width(), 0, 0) else 0 end
-          let outflow = if coast > 0 || canal_outfall(c, canals, lot) do tidal_outflow(c) else 0 end
+          let outflow = if coast > 0 || canal_outfall(c, canals, lot) do 2 else 0 end
           let gravity_drain = if get(c.storm_drains, lot) > 0 do 2 else 0 end
           clamp(stored - outflow - gravity_drain - soil_absorption(c, lot) / 2 - evaporation, 0, 16)
         end end end end
@@ -10917,7 +10915,7 @@ mod Ur.Sim do
           if incoming > stored do incoming else stored end
         else if stored == 0 do 0 else
           let coast = if land < 16 do shore_level(c, lot % width(), lot / width(), 0, 0) else 0 end
-          let outflow = if coast > 0 || canal_outfall(c, canals, lot) do tidal_outflow(c) else 0 end
+          let outflow = if coast > 0 || canal_outfall(c, canals, lot) do 2 else 0 end
           let gravity_drain = if get(c.storm_drains, lot) > 0 do 2 else 0 end
           clamp(stored - outflow - gravity_drain - soil_absorption(c, lot) / 2 - evaporation, 0, 16)
         end end end
