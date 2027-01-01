@@ -1130,7 +1130,7 @@ static uint32_t scene_count;
 enum { WATER_LIMIT = 4096 };
 static uint32_t water_words[WATER_LIMIT][8];
 static uint32_t water_count;
-enum { POSE_LIMIT = 17704, DYNAMIC_FIRST = 10600, LAMP_LIMIT = 128, MATERIAL_LIMIT = 256 };
+enum { POSE_LIMIT = 19240, DYNAMIC_FIRST = 10600, LAMP_LIMIT = 128, MATERIAL_LIMIT = 256 };
 enum { CHUNK_VOXELS = 32 * 32 * 32, CHUNK_LAMP_LIMIT = 64 };
 static float poses[POSE_LIMIT + 1][8];
 static float light[12], lamps[LAMP_LIMIT][8];
@@ -1694,7 +1694,8 @@ EXPORT(ur_set_street_clock) void ur_set_street_clock(double phase) {
  * keeps those bodies here between frames and draws the shown ones every frame:
  * voxel quads into the scene, smooth model quads moved to their pose into a
  * list of moving models drawn like the canal arches. */
-enum { KEPT_BODIES = 1024, KEPT_QUADS = 131072, KEPT_MODEL_QUADS = 16384, KEPT_POSE_FIRST = 14200,
+/* Three lava runs of Ur.Volcano.max_steps, three strips each, come to 1035 bodies. */
+enum { KEPT_BODIES = 1536, KEPT_QUADS = 131072, KEPT_MODEL_QUADS = 16384, KEPT_POSE_FIRST = 17704,
        MOVING_MODEL_LIMIT = 8192, MODEL_SLOTS = 8 };
 typedef struct {
     int64_t slot;

@@ -25,7 +25,7 @@ mod Ur.VolcanoRender do
   pfn subsea_steam_slots() : Int do 14 end
   pfn island_vent_offset() : Int do subsea_steam_offset() + subsea_steam_slots() end
   pfn ash_offset() : Int do island_vent_offset() + 1 end
-  pfn ash_slots() : Int do (Ur.Volcano.vent_count() + 3) * puff_slots() end
+  pfn ash_slots() : Int do (Ur.Volcano.vent_count() + 2) * puff_slots() + town_puffs() end
   fn slots() : Int do ash_offset() + ash_slots() * ash_materials() end
 
   pfn upload(slot : Int, x : Int, y : Int, z : Int, level : Int, part : Int, m : Ur.SceneMesh.Mesh) : Unit do
@@ -122,7 +122,7 @@ mod Ur.VolcanoRender do
           let radius = if large do 1.8 +. progress *. 4.0 else 0.8 +. progress *. 2.2 end
           let puff = { x: int_to_float(x + 2) *. 0.25 +. Math.cos(wind.heading) *. drift -. Math.sin(wind.heading) *. sway,
             y: int_to_float(y) *. 0.25 +. radius *. 0.64 +. progress *. (if large do 20.0 else 13.0 end),
-            z: int_to_float(z + 2) *. 0.25 +. Math.sin(wind.heading) *. drift +. Math.cos(wind.heading) *. sway, radius: radius }
+            z: int_to_float(z + 2) *. 0.25 +. Math.sin(wind.heading) *. drift +. Math.cos(wind.heading) *. sway, radius: radius, dense: false }
           Cons(puff, puffs)
         end)
     end
@@ -154,18 +154,23 @@ mod Ur.VolcanoRender do
       column(x + 16, y, z + 16, wind, Ur.Volcano.phase(time), false)
     end
   end
-  -- The eruption scenario's cloud: it rolls in from the mountain, hangs beside
-  -- the town and clears as the eruption ends. Ur.Sim.ash_cloud_loss is what it costs.
+  pfn town_puffs() : Int do 3 * puff_slots() end
+  -- The eruption scenario's cloud: three banks roll in from the mountain, hang
+  -- over the arrays and the hillside behind them, and clear as the eruption
+  -- ends. They stay off the trench. Ur.Sim.ash_cloud_loss is what they cost.
   pfn town_ash(c : Ur.Sim.City, time : Float) : List(Ur.VolcanoSmoke.AshBlob) do
     let phase = Ur.Volcano.phase(time)
     let size = Math.clamp_float((phase -. 2.0) /. 8.0, 0.0, 1.0) *. Math.clamp_float((50.0 -. phase) /. 6.0, 0.0, 1.0)
     if c.challenge == 0 || size <= 0.05 do Nil else
-      List.map([(104, 194, 0), (118, 210, 1), (106, 222, 2), (122, 230, 3), (110, 244, 4), (124, 252, 5)], fn puff ->
-        let (x, z, i) = puff
+      List.map(List.range(0, town_puffs()), fn i ->
+        let row = i / puff_slots()
+        let column = i % puff_slots()
         let sway = Math.sin(phase *. 0.35 +. int_to_float(i) *. 1.7) *. 1.8
-        let roll = (1.0 -. size) *. 20.0
-        { x: int_to_float(x) +. roll +. sway, y: 20.0 +. int_to_float(i % 3) *. 2.0 +. sway *. 0.3,
-          z: int_to_float(z) -. roll, radius: 10.5 *. size })
+        let roll = (1.0 -. size) *. 24.0
+        { x: int_to_float(104 + column * 9 + row * 3) +. roll +. sway,
+          y: 15.0 +. int_to_float((i * 5) % 4) *. 1.6 +. sway *. 0.3,
+          z: int_to_float(224 + row * 20 + (column * 7) % 9) -. roll,
+          radius: (8.5 +. int_to_float((i * 7) % 5) *. 0.7) *. size, dense: true })
     end
   end
   fn ash(c : Ur.Sim.City, lake : Option(Ur.CalderaLake.LavaLake), runs : List(Ur.Volcano.LavaRun), time : Float) : List(Ur.VolcanoSmoke.AshBlob) do
@@ -193,8 +198,8 @@ mod Ur.VolcanoRender do
       let crown = soft_lobe(x -. 0.16, y +. 0.28, 0.65, 0.62)
       let wisp = soft_lobe(x -. 0.42, y -. 0.09, 0.48, 0.53)
       let density = 1.0 -. (1.0 -. core) *. (1.0 -. crown *. 0.76) *. (1.0 -. wisp *. 0.62)
-      let light = 134 + tier * 15 + float_to_int(crown *. 19.0 +. wisp *. 8.0)
-      let alpha = float_to_int(density *. int_to_float(156 - tier * 41))
+      let light = 104 + tier * 18 + float_to_int(crown *. 19.0 +. wisp *. 8.0)
+      let alpha = float_to_int(density *. int_to_float(190 - tier * 38))
       let at = i * 4
       let pixels = NativeArray.set_u8(pixels, at, light + 8)
       let pixels = NativeArray.set_u8(pixels, at + 1, light + 4)
@@ -231,7 +236,7 @@ mod Ur.VolcanoRender do
     let oy = 15.5 *. cp +. 16.0 *. sp
     let oz = along *. cy -. 15.5 *. sy
     let used = List.fold_left(puffs, 0, fn (i, p) ->
-      let tier = if p.radius > 4.6 do 2 else if p.radius > 3.1 do 1 else 0 end end
+      let tier = if p.dense do 0 else if p.radius > 4.6 do 2 else if p.radius > 3.1 do 1 else 0 end end end
       let span = p.radius *. 2.6
       List.each(List.range(0, ash_materials()), fn t ->
         let slot = base + t * ash_slots() + i

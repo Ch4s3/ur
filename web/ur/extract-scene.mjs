@@ -30,9 +30,10 @@ const local = {
   // A navigation lock's ten parts (four gate leaves, the chamber water and four
   // lamps, one spare), past the citizens and below POSE_LIMIT: 60 locks. The
   // slots taken: rotors and ferries from 10600, water buses from 13240,
-  // incidents and sanitation 14000-14100, kept poses 14200-15224, cranes
+  // incidents and sanitation 14000-14100, cranes
   // 15300-15859, food from 15880, fleet from 15940, citizens from 16120 to
-  // 17000, locks 17000-17599, drawbridge leaves 17600-17639 (drawbridge_slot), flood gates 17640-17703.
+  // 17000, locks 17000-17599, drawbridge leaves 17600-17639 (drawbridge_slot), flood gates 17640-17703,
+  // and the bridge's kept bodies from 17704 up to POSE_LIMIT.
   lock_slot: '  pfn lock_slot(i : Int, part : Int) : Int do 17000 + i * 10 + part end',
   lock_capacity: '  pfn lock_capacity() : Int do 60 end',
   // An automatic flood gate's two leaves, past the drawbridge leaves and below
