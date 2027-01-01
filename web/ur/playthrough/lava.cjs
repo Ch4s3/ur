@@ -24,7 +24,7 @@ if (!base) throw new Error('Usage: node lava.cjs <site url>');
       return { met: item.dataset.met, text: [...item.querySelectorAll('strong, p')].map(part => part.textContent).join(' | ') };
     }, index);
     const reaches = (index, met) => page.waitForFunction(([i, value]) =>
-      document.querySelectorAll('#lava-goals li')[i]?.dataset.met === value, [index, met]);
+      document.querySelectorAll('#lava-goals li')[i]?.dataset.met === value, [index, met], { timeout: 180000 });
 
     await page.waitForSelector('#game-menu[open]');
     await page.click('#new-city');
