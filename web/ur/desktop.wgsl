@@ -22,7 +22,7 @@ struct Weather {
 struct Sea {
   wind: vec4f,   // direction x, z, wave height in metres, whitecaps
   clock: vec4f,  // seconds, exposure grid width and depth, cell metres
-  corner: vec4f, // exposure grid low corner x, z; 1 once the near sea is meshed
+  corner: vec4f, // exposure grid low corner x, z; 1 once the near sea is meshed; the tide in metres
   waves: array<vec4f, 9>,
   amps: array<vec4f, 3>,
   field: vec4f,      // swell field low corner x, z, cell metres, angular frequency
@@ -770,7 +770,9 @@ struct WaterVertex {
     shelter = quad.words.x >> 28u;
     quad.words.x &= 0x0fffffffu;
   }
-  let s = surface(v, quad);
+  var s = surface(v, quad);
+  // The sea, and the canals open to it, stand at the tide.
+  if (quad.words.y >> 24u) == 249u { s.world.y += sea.corner.w; }
   let size = vec2f(f32(1u + ((quad.words.x >> 15u) & 31u)), f32(1u + ((quad.words.x >> 20u) & 31u)));
   return WaterVertex(project(s.world), s.world, s.uv, quad.words.y, size, shelter);
 }
@@ -1169,9 +1171,10 @@ struct FarFragment {
 fn farSea(v: FarVertex) -> FarFragment {
   let x = view.cameraX;
   let z = view.cameraY;
-  let rhs = v.clip - vec2f(x.w, z.w);
+  let tide = sea.corner.w;
+  let rhs = v.clip - vec2f(x.w + x.y * tide, z.w + z.y * tide);
   let det = x.x * z.z - x.z * z.x;
-  let world = vec3f((rhs.x * z.z - x.z * rhs.y) / det, 0, (x.x * rhs.y - rhs.x * z.x) / det);
+  let world = vec3f((rhs.x * z.z - x.z * rhs.y) / det, tide, (x.x * rhs.y - rhs.x * z.x) / det);
   let px = max(length(fwidth(world.xz)), 1e-5);
   let far = vec2f(view.map.xy * 8) + nearSea;
   let depth = dot(view.cameraZ, vec4f(world, 1));

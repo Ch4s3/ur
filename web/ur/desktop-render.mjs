@@ -86,12 +86,12 @@ export const seaUniformFloats = 68;
 // The sea state as the shaders read it: wind, clock, exposure grid and waves.
 // [field] is the refracted swell's grid [w, h, x0, z0, cell, omega, dx, dz], or none.
 export function seaUniform(state, seconds, width, depth, nearReady, field) {
-  const [windX, windZ, height, whitecaps] = state;
+  const [windX, windZ, height, whitecaps, tide = 0] = state;
   const values = new Float32Array(seaUniformFloats);
   const { waves, amplitudes } = seaWaves(windX, windZ, height);
   const corner = -seaRing * 8;
   values.set([windX, windZ, height, whitecaps, seconds, width + 2 * seaRing, depth + 2 * seaRing, 8,
-    corner, corner, Number(nearReady), 0]);
+    corner, corner, Number(nearReady), tide]);
   values.set(waves, 12);
   values.set(amplitudes, 48);
   if (field) values.set([field[2], field[3], field[4], field[5], field[0], field[1], field[6], field[7]], 60);

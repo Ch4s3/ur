@@ -1758,8 +1758,26 @@ mod Ur.Sim do
         offshore_barrier(c, x + dx, z + dz, dx, dz, remaining - 1))
     end
   end
-  doc "The surge today's sea drives at water parcel [lot], quarter metres: nothing below 1.9 m of counted sea, then a quarter metre an 8 cm more, to 16 (4 m). Calm seas (the setting) drive none."
-  fn surge_at(c : City, lot : Int) : Int do if c.sea_counted == 0 do 0 else clamp((sea_at(c, lot) - 190) / 8, 0, 16) end end
+  -- Tides: two highs a day, 12.42 hours apart. Their range swings over a
+  -- 15-day cycle between spring tides (0.75 m each side of the mean) and neap
+  -- tides (0.25 m). A tide never floods land by itself, as land stands 1 m
+  -- above the sea, but a storm surge rides on it.
+  pfn tide_cycle(days : Float) : Float do Math.sin(days *. 2.0 *. Math.pi() /. 15.0) end
+  doc "How far the tide stands from the mean sea at [hour] (0..24) of absolute day [day], in metres."
+  fn tide_at(day : Int, hour : Float) : Float do
+    let hours = int_to_float(day) *. 24.0 +. hour
+    (0.5 +. 0.25 *. tide_cycle(hours /. 24.0)) *. Math.cos(hours *. 2.0 *. Math.pi() /. 12.42)
+  end
+  doc "What the tides of absolute day [day] add to a storm surge, quarter metres: 1 on spring tides, -1 on neap tides, else 0."
+  fn tide_offset(day : Int) : Int do
+    let cycle = tide_cycle(int_to_float(day) +. 0.5)
+    if cycle > 0.5 do 1 else if cycle < -0.5 do -1 else 0 end end
+  end
+  doc "The surge today's sea drives at water parcel [lot], quarter metres: nothing below 1.9 m of counted sea, then a quarter metre an 8 cm more, and the day's tide on top, to 16 (4 m). Calm seas (the setting) drive none."
+  fn surge_at(c : City, lot : Int) : Int do
+    let surge = if c.sea_counted == 0 do 0 else (sea_at(c, lot) - 190) / 8 end
+    if surge <= 0 do 0 else clamp(surge + tide_offset(today(c)), 0, 16) end
+  end
   -- the level water reaches walking in from the sea along (dx, dz): the full
   -- 16 for the geometric reach (drainage, tides), or today's surge when [sea]
   pfn coast_approach(c : City, sea : Bool, x : Int, z : Int, dx : Int, dz : Int, distance : Int, crest : Int) : Int do
@@ -4458,6 +4476,57 @@ mod Ur.Sim do
       clamp(Math.max_int(get(tide, lot), adjacent) - bank - drainage, 0, 16)
     end
   end
+  doc "1 for each canal parcel whose water can run out to sea today: its way there passes no closed gate, and no surge stands at the mouth. Locks let water down."
+  fn canal_drains(c : City) : NativeIntArr do
+    let (drains, queue) = List.fold_left(List.range(0, count()), (NativeArray.make_int(count(), 0), Nil), fn (state, lot) ->
+      let (drains, queue) = state
+      if canal_water(c, lot) && !canal_gate_closed(c, lot) && (lot == c.harbour_basin ||
+        List.any([0, 1, 2, 3], fn side -> canal_port_side(c, lot, side) ||
+          canal_outlet(c, lot, side) && surge_at(c, neighbour(lot, side)) == 0)) do
+        (NativeArray.set_int(drains, lot, 1), Cons(lot, queue))
+      else state end)
+    spread_drains(c, queue, drains)
+  end
+  pfn spread_drains(c : City, queue : List(Int), drains : NativeIntArr) : NativeIntArr do
+    match queue do
+      Nil -> drains
+      Cons(lot, rest) ->
+        let (next, drains) = List.fold_left([0, 1, 2, 3], (rest, drains), fn (state, side) ->
+          let (next, drains) = state
+          let other = neighbour(lot, side)
+          if canal_water(c, other) && !canal_gate_closed(c, other) && get(drains, other) == 0 do
+            (Cons(other, next), NativeArray.set_int(drains, other, 1))
+          else state end)
+        spread_drains(c, next, drains)
+    end
+  end
+  pfn canal_ditch(c : City, drains : NativeIntArr, from : Int, side : Int, distance : Int, height : Int) : Bool do
+    let lot = neighbour(from, side)
+    if distance > 3 || !valid(lot) do false
+    else if canal_water(c, lot) do get(drains, lot) > 0 && canal_level(c, lot) < height
+    else if get(c.heights, lot) > height do false
+    else canal_ditch(c, drains, lot, side, distance + 1, height) end end end
+  end
+  doc "Whether floodwater on [lot] runs off into a canal open to the sea: one within three parcels with no higher ground between. [drains] is canal_drains."
+  fn canal_outfall(c : City, drains : NativeIntArr, lot : Int) : Bool do
+    get(drains, lot) > 0 || List.any([0, 1, 2, 3], fn side -> canal_ditch(c, drains, lot, side, 1, get(c.heights, lot)))
+  end
+  -- Floodwater leaves by the coast or a canal, slower on the high water of a spring tide.
+  pfn tidal_outflow(c : City) : Int do 2 - Math.max_int(0, tide_offset(today(c))) end
+
+  doc "The head a full ocean surge, 4 m, would drive up each canal parcel: nothing behind locks, closed gates, seawalls, or an automatic gate, which closes in time."
+  fn worst_canal_tide(c : City) : NativeIntArr do
+    let (levels, queue) = List.fold_left(List.range(0, count()), (NativeArray.make_int(count(), 0), Nil), fn (state, lot) ->
+      let (levels, queue) = state
+      if canal_passes_surge(c, lot) && !automatic_canal_gate(c, lot) && List.any([0, 1, 2, 3], fn side -> canal_outlet(c, lot, side)) do
+        (NativeArray.set_int(levels, lot, 16), Cons(lot, queue))
+      else state end)
+    spread_canal_tide(c, queue, levels)
+  end
+  doc "The flood risk at [lot] from the coast, runoff and the canals that open to the sea, quarter metres, with [tide] from worst_canal_tide."
+  fn flood_risk(c : City, tide : NativeIntArr, lot : Int) : Int do
+    Math.max_int(floodplain_depth(c, lot), if canal_water(c, lot) do 0 else canal_overflow(c, tide, lot) end)
+  end
   pfn surge_day_go(c : City, lot : Int, tide : NativeIntArr, water : NativeIntArr, damage : NativeIntArr, active : Bool) : City do
     if lot >= count() do { c with surface_water: water, flood_damage: damage, flood_active: active } else
       let surge = Math.max_int(sea_surge(c, lot), canal_overflow(c, tide, lot))
@@ -5607,7 +5676,7 @@ mod Ur.Sim do
       123 -> "Protected harbour"
       99 -> "Upgrade storm drainage"
       100 -> "Build seawall"
-      101 -> "Toggle emergency pumping"
+      101 -> "Emergency pumping"
       91 -> "Small trash can"
       92 -> "Underground trash bin"
       96 -> "Remove trash bins"
@@ -10480,7 +10549,9 @@ mod Ur.Sim do
   -- counted in rain units (rain_units: an hour of rain on one parcel, far
   -- more in a storm than in a shower); runoff_scale() of them stand a quarter
   -- metre deep in a hollow.
-  type Runoff = { rained : Int, absorbed : Int, drained : Int, to_sea : Int, pooled : Int }
+  -- Rain that reaches a canal stays in it (canals): one open to the sea carries
+  -- it away, and one cut off fills and then spills over its banks.
+  type Runoff = { rained : Int, absorbed : Int, drained : Int, to_sea : Int, pooled : Int, canals : Int }
   fn runoff_scale() : Int do 8 end
   -- rain units a parcel's ground takes in a watch
   pfn watch_absorption(c : City, lot : Int) : Int do soil_absorption(c, lot) * 2 end
@@ -10492,8 +10563,10 @@ mod Ur.Sim do
   pfn downhill(c : City, lot : Int, skip : Int, arm : Int, best : Int, best_h : Int) : Int do
     if arm >= 4 do best else
       let n = neighbour(lot, arm)
-      let h = if valid(n) do get(c.heights, n) else 0 end
-      let target = if !valid(n) || h <= 0 do -2 else n end
+      -- a canal's channel lies below its banks; one at sea level still takes the water, not the sea
+      let canal = valid(n) && canal_water(c, n)
+      let h = if canal do canal_level(c, n) else if valid(n) do get(c.heights, n) else 0 end end
+      let target = if !canal && (!valid(n) || h <= 0) do -2 else n end
       if n == skip || h >= best_h do downhill(c, lot, skip, arm + 1, best, best_h)
       else downhill(c, lot, skip, arm + 1, target, h) end
     end
@@ -10507,12 +10580,16 @@ mod Ur.Sim do
       else rim_of(c, lot, skip, arm + 1, if valid(n) && h > 0 do n else -2 end, h) end
     end
   end
-  type Flow = { water : NativeIntArr, pools : NativeIntArr, drains : NativeIntArr, report : Runoff }
+  type Flow = { water : NativeIntArr, pools : NativeIntArr, drains : NativeIntArr, canals : NativeIntArr, report : Runoff }
+  pfn into_canal(f : Flow, lot : Int, units : Int) : Flow do
+    { f with canals: NativeArray.set_int(f.canals, lot, get(f.canals, lot) + units), report: { f.report with canals: f.report.canals + units } }
+  end
   -- carry [units] of water from [lot] downhill; [from] the parcel it came
   -- from (so a spill does not run straight back); at most [hops] more steps
   pfn carry(c : City, f : Flow, lot : Int, from : Int, units : Int, hops : Int) : Flow do
     if units <= 0 do f else
-      if lot == -2 do { f with report: { f.report with to_sea: f.report.to_sea + units } } else
+      if lot == -2 do { f with report: { f.report with to_sea: f.report.to_sea + units } }
+      else if canal_water(c, lot) do into_canal(f, lot, units) else
         let drain_left = if get(c.storm_drains, lot) > 0 && get(c.roads, lot) > 0 do get(f.drains, lot) else 0 end
         let taken = if drain_left < units do drain_left else units end
         let f = if taken > 0 do { f with drains: NativeArray.set_int(f.drains, lot, drain_left - taken), report: { f.report with drained: f.report.drained + taken } } else f end
@@ -10523,7 +10600,7 @@ mod Ur.Sim do
             fill_hollow(c, f, lot, left, hops)
           end
         end
-      end
+      end end
     end
   end
   -- a hollow: fill to the rim, spill the rest over it
@@ -10556,7 +10633,8 @@ mod Ur.Sim do
         let absorb = if can < own do can else own end
         let f = if own > 0 do { f with report: { f.report with rained: f.report.rained + own, absorbed: f.report.absorbed + absorb } } else f end
         let units = own - absorb + get(inflow, lot)
-        if units <= 0 || !land do route_all(c, amounts, rest, inflow, f) else
+        if units <= 0 || !land do route_all(c, amounts, rest, inflow, f)
+        else if canal_water(c, lot) do route_all(c, amounts, rest, inflow, into_canal(f, lot, units)) else
           let drain_left = if get(c.storm_drains, lot) > 0 && get(c.roads, lot) > 0 do get(f.drains, lot) else 0 end
           let taken = if drain_left < units do drain_left else units end
           let f = if taken > 0 do { f with drains: NativeArray.set_int(f.drains, lot, drain_left - taken), report: { f.report with drained: f.report.drained + taken } } else f end
@@ -10564,9 +10642,10 @@ mod Ur.Sim do
           let next = downhill(c, lot, -1, 0, -1, get(c.heights, lot))
           if left <= 0 do route_all(c, amounts, rest, inflow, f)
           else if next == -2 do route_all(c, amounts, rest, inflow, { f with report: { f.report with to_sea: f.report.to_sea + left } })
+          else if next >= 0 && canal_water(c, next) do route_all(c, amounts, rest, inflow, into_canal(f, next, left))
           else if next >= 0 do route_all(c, amounts, rest, NativeArray.set_int(inflow, next, get(inflow, next) + left), f)
-          else route_all(c, amounts, rest, inflow, fill_hollow(c, f, lot, left, 64)) end end end
-        end
+          else route_all(c, amounts, rest, inflow, fill_hollow(c, f, lot, left, 64)) end end end end
+        end end
     end
   end
   pfn settle_pools(c : City, pools : NativeIntArr, lot : Int, water : NativeIntArr) : NativeIntArr do
@@ -10575,6 +10654,44 @@ mod Ur.Sim do
       let depth = if get(pools, lot) <= 0 do 0 else clamp(get(pools, lot) / runoff_scale() - soil_absorption(c, lot) - nearby_absorption(c, lot, 0, 0), 0, 16) end
       let water = if depth > get(water, lot) do NativeArray.set_int(water, lot, depth) else water end
       settle_pools(c, pools, lot + 1, water)
+    end
+  end
+  -- the canal parcels joined to those in [queue] at their level, each marked in [seen]
+  pfn canal_reach(c : City, queue : List(Int), seen : NativeIntArr, reach : List(Int)) : (List(Int), NativeIntArr) do
+    match queue do
+      Nil -> (reach, seen)
+      Cons(lot, rest) ->
+        let (next, seen) = List.fold_left([0, 1, 2, 3], (rest, seen), fn (state, side) ->
+          let (next, seen) = state
+          let other = neighbour(lot, side)
+          if canal_water(c, other) && get(seen, other) == 0 && canal_level(c, other) == canal_level(c, lot) do
+            (Cons(other, next), NativeArray.set_int(seen, other, 1))
+          else state end)
+        canal_reach(c, next, seen, Cons(lot, reach))
+    end
+  end
+  -- A reach cut off from the sea rises by the rain it took, shared over its
+  -- length. Its banks hold canal_bank_rise. More runs off over them, a quarter
+  -- metre deep, and stands on the lower land beside it. Boats keep running.
+  pfn settle_canals(c : City, canals : NativeIntArr, water : NativeIntArr) : NativeIntArr do
+    let drains = canal_drains(c)
+    let (out, _) = List.fold_left(List.range(0, count()), (water, drains), fn (state, lot) ->
+      let (water, seen) = state
+      if !canal_water(c, lot) || get(seen, lot) > 0 do state else
+        let (reach, seen) = canal_reach(c, [lot], NativeArray.set_int(seen, lot, 1), Nil)
+        let units = List.fold_left(reach, 0, fn (sum, i) -> sum + get(canals, i))
+        let rise = units / (List.length(reach) * runoff_scale())
+        if rise <= (if get(water, lot) > 0 do 0 else canal_bank_rise() end) do (water, seen) else
+          (List.fold_left(reach, water, fn (water, i) -> spill_bank(c, water, i, 1, 0)), seen) end
+      end)
+    out
+  end
+  pfn spill_bank(c : City, water : NativeIntArr, lot : Int, over : Int, side : Int) : NativeIntArr do
+    if side >= 4 do (if over > get(water, lot) do NativeArray.set_int(water, lot, over) else water end) else
+      let bank = neighbour(lot, side)
+      let depth = canal_level(c, lot) + canal_bank_rise() + over - (if valid(bank) do get(c.heights, bank) else 1000 end)
+      let floods = valid(bank) && get(c.heights, bank) > 0 && !canal_water(c, bank) && depth > get(water, bank)
+      spill_bank(c, if floods do NativeArray.set_int(water, bank, clamp(depth, 0, 16)) else water end, lot, over, side + 1)
     end
   end
   -- parcels highest first, ties by index: a counting sort over heights
@@ -10606,9 +10723,11 @@ mod Ur.Sim do
   fn route_runoff(c : City, amounts : NativeIntArr) : (City, Runoff) do
     let order = height_order(c)
     let start = { water: c.surface_water, pools: NativeArray.make_int(count(), 0), drains: NativeArray.make_int(count(), drain_capacity()),
-      report: { rained: 0, absorbed: 0, drained: 0, to_sea: 0, pooled: 0 } }
+      canals: NativeArray.make_int(count(), 0),
+      report: { rained: 0, absorbed: 0, drained: 0, to_sea: 0, pooled: 0, canals: 0 } }
     let f = route_all(c, amounts, order, NativeArray.make_int(count(), 0), start)
-    ({ c with surface_water: settle_pools(c, f.pools, 0, c.surface_water) }, f.report)
+    let water = settle_pools(c, f.pools, 0, c.surface_water)
+    ({ c with surface_water: if f.report.canals > 0 do settle_canals(c, f.canals, water) else water end }, f.report)
   end
 
   doc "Rain units an hour of rain at [level] brings to a parcel: a storm (4) brings far more than heavy rain (3), which brings more than rain (2)."
@@ -10731,7 +10850,7 @@ mod Ur.Sim do
       let m = if get(p1, i) > get(p2, i) do get(p1, i) else get(p2, i) end
       if m > get(a, i) do NativeArray.set_int(a, i, m) else a end)
   end
-  pfn drain_parcels(c : City, severe : NativeIntArr, evaporation : Int, lot : Int, water : NativeIntArr, damage : NativeIntArr, active : Bool) : City do
+  pfn drain_parcels(c : City, canals : NativeIntArr, severe : NativeIntArr, evaporation : Int, lot : Int, water : NativeIntArr, damage : NativeIntArr, active : Bool) : City do
     if lot >= count() do { c with surface_water: water, flood_damage: damage, flood_active: active } else
       let stored = get(water, lot)
       let land = get(c.heights, lot)
@@ -10742,7 +10861,7 @@ mod Ur.Sim do
         else if get(severe, lot) == 4 do stored
         else
           let coast = if land < 16 do shore_level(c, lot % width(), lot / width(), 0, 0) else 0 end
-          let outflow = if coast > 0 do 2 else 0 end
+          let outflow = if coast > 0 || canal_outfall(c, canals, lot) do tidal_outflow(c) else 0 end
           let gravity_drain = if get(c.storm_drains, lot) > 0 do 2 else 0 end
           clamp(stored - outflow - gravity_drain - soil_absorption(c, lot) / 2 - evaporation, 0, 16)
         end end end end
@@ -10752,7 +10871,7 @@ mod Ur.Sim do
       let repairs = if !building do 0
         else if level >= 4 do clamp(2 + level / 2, previous, 10)
         else if level == 0 do clamp(previous - (if favor_god(c) == 3 do 2 else 1 end), 0, 10) else previous end end end
-      drain_parcels(c, severe, evaporation, lot + 1,
+      drain_parcels(c, canals, severe, evaporation, lot + 1,
         if stored == level do water else NativeArray.set_int(water, lot, level) end,
         if previous == repairs do damage else NativeArray.set_int(damage, lot, repairs) end,
         active || level > 0 || repairs > 0)
@@ -10765,7 +10884,7 @@ mod Ur.Sim do
     let evaporation = if rain >= 2 do 0 else if temperature(c) >= 30 do 2 else 1 end end
     let c = { c with soil_moisture: clamp(c.soil_moisture - dry, 0, 100) }
     let severe = if rain == 4 do peak_today(c) else NativeArray.make_int(count(), 0) end
-    let c = if c.flood_active || curse_god(c) == 4 do drain_parcels(c, severe, evaporation, 0, c.surface_water, c.flood_damage, false) else c end
+    let c = if c.flood_active || curse_god(c) == 4 do drain_parcels(c, canal_drains(c), severe, evaporation, 0, c.surface_water, c.flood_damage, false) else c end
     let sites = weather_sites(c, 0, Nil)
     if List.is_empty(sites) do c else
       let needs_network = List.any(sites, fn lot -> get(c.rain_tanks, lot) > 0 || (rain < 4 && (get(c.subway_water, lot) > 0 || (get(c.pump_orders, lot) > 0 && get(c.surface_water, lot) > 0))))
@@ -10788,7 +10907,7 @@ mod Ur.Sim do
 
   -- Standing water is measured in quarter metres. Each day the water level
   -- falls by gravity where it has a route to sea, and by absorption and evaporation elsewhere.
-  pfn surface_day(c : City, lot : Int, storm : Bool, evaporation : Int, active : Bool) : City do
+  pfn surface_day(c : City, canals : NativeIntArr, lot : Int, storm : Bool, evaporation : Int, active : Bool) : City do
     if lot >= count() do { c with flood_active: active } else
       let stored = get(c.surface_water, lot)
       let land = get(c.heights, lot)
@@ -10798,7 +10917,7 @@ mod Ur.Sim do
           if incoming > stored do incoming else stored end
         else if stored == 0 do 0 else
           let coast = if land < 16 do shore_level(c, lot % width(), lot / width(), 0, 0) else 0 end
-          let outflow = if coast > 0 do 2 else 0 end
+          let outflow = if coast > 0 || canal_outfall(c, canals, lot) do tidal_outflow(c) else 0 end
           let gravity_drain = if get(c.storm_drains, lot) > 0 do 2 else 0 end
           clamp(stored - outflow - gravity_drain - soil_absorption(c, lot) / 2 - evaporation, 0, 16)
         end end end
@@ -10809,7 +10928,7 @@ mod Ur.Sim do
         else if level == 0 do clamp(previous - (if favor_god(c) == 3 do 2 else 1 end), 0, 10) else previous end end end
       let water = if stored == level do c.surface_water else NativeArray.set_int(c.surface_water, lot, level) end
       let damage = if previous == repairs do c.flood_damage else NativeArray.set_int(c.flood_damage, lot, repairs) end
-      surface_day({ c with surface_water: water, flood_damage: damage }, lot + 1, storm, evaporation, active || level > 0 || repairs > 0)
+      surface_day({ c with surface_water: water, flood_damage: damage }, canals, lot + 1, storm, evaporation, active || level > 0 || repairs > 0)
     end
   end
 
@@ -10994,7 +11113,7 @@ mod Ur.Sim do
     let c = { c with soil_moisture: clamp(c.soil_moisture + recharge - dry, 0, 100) }
     let c = if rain >= 3 do rain_runoff(c, 0, rain - 1) else c end
     let evaporation = if rain >= 2 do 0 else if temperature(c) >= 30 do 2 else 1 end end
-    let c = if rain == 4 || curse_god(c) == 4 || c.flood_active do surface_day(c, 0, rain == 4, evaporation, false) else c end
+    let c = if rain == 4 || curse_god(c) == 4 || c.flood_active do surface_day(c, canal_drains(c), 0, rain == 4, evaporation, false) else c end
     if List.is_empty(sites) do c else
       let c = collect_rain(c, sites, catchment)
       let needs_network = List.any(sites, fn lot -> get(c.rain_tanks, lot) > 0 || (rain < 4 && (get(c.subway_water, lot) > 0 || (get(c.pump_orders, lot) > 0 && get(c.surface_water, lot) > 0))))

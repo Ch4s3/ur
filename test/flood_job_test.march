@@ -1,0 +1,64 @@
+mod FloodJobTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+
+  -- Sea along z 10, low land along z 11 and a street on x 3..5 of it.
+  pfn fixture(cash : Int) : Ur.Sim.City do
+    let c = S.new()
+    let zero = NativeArray.make_int(S.count(), 0)
+    let heights = List.fold_left(List.range(0, S.count()), zero, fn (hs, lot) ->
+      NativeArray.set_int(hs, lot, if lot / S.width() == 10 do 0 else if lot / S.width() == 11 do 4 else 40 end end))
+    let roads = List.fold_left([3, 4, 5], zero, fn (rs, x) -> NativeArray.set_int(rs, S.index(x, 11), 1))
+    { c with heights: heights, harbour: S.index(30, 11), roads: roads, zones: zero, buildings: zero, plants: zero, parks: zero, cash: cash }
+  end
+  pfn at(x : Int, z : Int) : Int do S.index(x, z) end
+
+  fn main() do
+    let c = fixture(100000)
+
+    let drains = Ur.Build.flood_job(c, 99, at(2, 10), at(8, 12), false)
+    Test.assert_true(drains.valid && drains.changed, "a drag over a block drains its streets: " ++ drains.reason)
+    Test.assert_true(List.length(drains.tiles) == 3, "only the streets take drainage")
+    Test.assert_true(drains.cost == 540 && drains.upkeep == 15, "three streets cost $540 and $15 a month")
+    Test.assert_true(drains.city.cash == 100000 - 540, "the price leaves the treasury")
+    let again = Ur.Build.flood_job(drains.city, 99, at(2, 10), at(8, 12), false)
+    Test.assert_true(!again.valid && again.reason == "These streets already have storm drainage.", again.reason)
+
+    let wall = Ur.Build.flood_job(c, 100, at(2, 10), at(6, 10), false)
+    Test.assert_true(wall.valid && List.length(wall.tiles) == 5 && wall.cost == 21000 && wall.upkeep == 130, "a wall follows the water")
+    let shore = Ur.Build.flood_job(c, 100, at(4, 9), at(4, 12), false)
+    Test.assert_true(shore.valid && List.length(shore.tiles) == 1, "a wall skips the land it crosses")
+    Test.assert_true(!(Ur.Build.flood_job(c, 100, at(4, 11), at(4, 11), false)).valid, "no wall stands on land")
+    let poor = Ur.Build.flood_job(fixture(100), 100, at(2, 10), at(3, 10), false)
+    Test.assert_true(!poor.valid && poor.reason == "Costs $8400. The treasury has $100.", poor.reason)
+    Test.assert_true(poor.city.cash == 100, "a refused wall costs nothing")
+
+    -- A wall along the whole shore takes the risk off the land behind it; every parcel it changes is in the sheltered list.
+    let long = Ur.Build.flood_job(fixture(1000000), 100, at(0, 10), at(30, 10), false)
+    let safer = List.filter(List.range(0, S.count()), fn lot -> S.floodplain_depth(long.city, lot) < S.floodplain_depth(c, lot))
+    let near = Ur.Build.sheltered(c, long.tiles)
+    Test.assert_true(!List.is_empty(safer), "the wall protects land")
+    Test.assert_true(List.all(safer, fn lot -> List.any(near, fn other -> other == lot)), "the plan reads every parcel it protects")
+
+    let pumps = Ur.Build.flood_job(c, 101, at(3, 10), at(5, 11), false)
+    Test.assert_true(pumps.valid && pumps.cost == 0 && List.length(pumps.tiles) == 3, "pumps are ordered on land only")
+    let more = Ur.Build.flood_job(pumps.city, 101, at(3, 11), at(6, 11), false)
+    Test.assert_true(List.length(more.tiles) == 1 && S.get(more.city.pump_orders, at(3, 11)) == 1, "ordering again does not cancel")
+    let stopped = Ur.Build.flood_job(more.city, 101, at(3, 11), at(9, 11), true)
+    Test.assert_true(List.length(stopped.tiles) == 4 && S.get(stopped.city.pump_orders, at(3, 11)) == 0, "stopping cancels every order in the area")
+
+    Test.assert_true(Ur.Build.water_site(c, 99, at(3, 11)) == 1 && Ur.Build.water_site(c, 99, at(8, 11)) == 0, "drainage sites are streets")
+    Test.assert_true(Ur.Build.water_site(pumps.city, 101, at(3, 11)) == 2, "an ordered pump can be changed")
+    let canal = (Ur.Build.preview({ c with harbour: at(30, 20) }, 127, at(10, 11), at(12, 11))).city
+    Test.assert_true(S.canal_water(canal, at(10, 11)), "the canal is dug: " ++ canal.message)
+    Test.assert_true(Ur.Build.water_site(canal, 129, at(10, 11)) == 1, "a barrier fits a canal mouth")
+    let gated = S.act(canal, at(10, 11), 129)
+    Test.assert_true(Ur.Build.water_site(gated, 129, at(10, 11)) == 2, "a built barrier is switched")
+    Test.assert_true(Ur.Build.water_site(canal, 130, at(11, 11)) == 1, "a taxi dock fits a canal bank")
+    let first = S.act(canal, at(11, 11), 130)
+    Test.assert_true(Ur.Build.water_site(first, 130, at(11, 11)) == 3, "the first dock waits for its pair")
+    Test.assert_true(Ur.Build.water_site(canal, 132, at(20, 11)) == 0, "nothing to remove on plain land")
+    Authority.must(println("Flood job checks passed"))
+  end
+end

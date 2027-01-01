@@ -15,6 +15,8 @@ import { cameraAction, createHeldKeys, dragZoom, wheelFactor } from './camera-co
 import { createDayGate } from './day-gate.mjs';
 import { createChain } from './road-chain.mjs';
 import { earthworkOf, earthworks, heightKey, heightLabel, planLabel, terrainLayer } from './terrain.mjs';
+import { drawnTide, floodNotice, floodSummary, isFloodMap, isPumping, levelName, outlookLabel, waterCell, waterFamily, waterHelp, waterKey, waterLabel, waterLayer,
+  waterMode, waterPlanLabel, waterSystem } from './flood-tools.mjs';
 import { createCitizenPanel } from './citizen.mjs';
 import { createTruckPopup } from './truck.mjs';
 import { createUtilityInspector } from './utility-inspector.mjs';
@@ -78,6 +80,7 @@ const planClearance = document.querySelector('#plan-clearance');
 const planProfile = document.querySelector('#plan-profile');
 const planOptions = document.querySelector('#plan-options');
 const planMessage = document.querySelector('#plan-message');
+const floodAlert = document.querySelector('#flood-alert');
 const cursorLabel = document.querySelector('#cursor-label');
 const planBuild = document.querySelector('#plan-build');
 const planRemove = document.querySelector('#plan-remove');
@@ -153,6 +156,9 @@ try {
   let chain = createChain(), chainMode = 'straight', chainReport = null, tappedLot = -1, cursorX = 0, cursorY = 0;
   // The terrain tools (terrain.mjs): which one, its settings in metres, and the heights it draws over.
   let earthwork = null, earthAmount = 2, earthHeight = 4, showHeights = true, earthColors = null;
+  // The flood or canal tool in use, its water map (ur_read_water) and the map's colours.
+  let waterTool = 0, waterCells = null, stopPumps = false, showWater = true, waterColors = null, digReport = null, waterRows = [];
+  let waterDay = -1, drawnSea = 0;
   let previewTimer = 0, previewRequest = null;
   let preview = null, layerColors = null, hovered = -1;
   let eruption, eruptionRevision = -1;
@@ -238,6 +244,11 @@ try {
   const volumeWords = core.ur_scene_volume_words();
   const deckWords = core.ur_scene_deck_words();
   render.desktop.configureSun(volumeWords, deckWords);
+  let sceneDrawn = false;
+  function markSceneReady() {
+    sceneDrawn = true;
+    document.documentElement.dataset.sceneReady = 'true';
+  }
   let sceneVersion = 0, sceneUpdating = false, sceneReady = Promise.resolve(true);
   function rebuildScene(relight = false, windowLamps = false, keepReady = false) {
     const version = ++sceneVersion;
@@ -342,10 +353,10 @@ try {
             function settleSun() {
               draw();
               if (--remaining > 0) requestAnimationFrame(settleSun);
-              else document.documentElement.dataset.sceneReady = 'true';
+              else markSceneReady();
             }
             requestAnimationFrame(settleSun);
-          } else document.documentElement.dataset.sceneReady = 'true';
+          } else markSceneReady();
         }
       } catch (error) {
         sceneUpdating = false;
@@ -497,7 +508,7 @@ try {
     updateActions(harbour);
     updateEruptionMap();
     if (inspectedLot >= 0) placeInspection(parcels);
-    render(parcels, harbour, hover, landing, camera, { preview: planMarks(), layerColors: earthColors ?? layerColors, eruption, inspectedLot: detailsSelection() });
+    render(parcels, harbour, hover, landing, camera, { preview: planMarks(), layerColors: earthColors ?? waterColors ?? layerColors, eruption, inspectedLot: detailsSelection() });
   }
 
   function updateEruptionMap() {
@@ -636,7 +647,10 @@ try {
     const light = new Float32Array(memory, core.ur_scene_light(), 12);
     uploadPoses(dynamicFirst, poseCount);
     const sea = new Float32Array(memory, core.ur_sea_state(), 4).slice();
-    render.desktop.sea(sea, waterSeconds);
+    // Ease toward the tide, so a new day or a loaded city does not make the sea jump.
+    const tide = waterDay < 0 ? 0 : drawnTide(waterDay, (clock % day) * 24 / day);
+    drawnSea += Math.max(-0.01, Math.min(0.01, tide - drawnSea));
+    render.desktop.sea([...sea, drawnSea], waterSeconds);
     // Wave exposure follows the wind round the compass.
     const sector = windSector(sea[0], sea[1]);
     if (oceanDrawn && !sceneUpdating && sector !== exposureSector) {
@@ -678,7 +692,7 @@ try {
       try {
         const { stats, parcels } = snapshot();
         render(parcels, stats[0], hovered, landing, camera,
-          { preview: planMarks(), layerColors: earthColors ?? layerColors, eruption, inspectedLot: detailsSelection(), paused: true });
+          { preview: planMarks(), layerColors: earthColors ?? waterColors ?? layerColors, eruption, inspectedLot: detailsSelection(), paused: true });
       } catch (error) {
         console.error(error);
       }
@@ -725,7 +739,7 @@ try {
       updateCaption(stats[1]);
       updateEruptionMap();
       render(parcels, stats[0], hovered, landing, camera,
-        { preview: earthwork ? planMarks() : preview, layerColors: earthColors ?? layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
+        { preview: earthwork ? planMarks() : preview, layerColors: earthColors ?? waterColors ?? layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
       truckPopup.update();
       citizenPanel.update(now);
       if (screenshotPending) saveScreenshot();
@@ -751,6 +765,8 @@ try {
       selected = next;
       if (cardLayer(selected)) showLayer(selected);
     }
+    if (waterTool) readWater();
+    updateFloodNotice();
     details.refresh();
     utilityInspector.refresh();
   }
@@ -1237,6 +1253,7 @@ try {
     if (layout()) return 'Drag out the corners. Drag either corner to resize.';
     if (guided()) return 'Place pins, then choose Build.';
     if (earthwork) return earthworks[earthwork].help;
+    if (waterTool && waterHelp(waterTool)) return waterHelp(waterTool);
     if (dragging()) return 'Drag across parcels and release to build.';
     if (selected?.kind === 5) return 'Choose a sidewalk spot on a straight street.';
     return 'Click a parcel to build.';
@@ -1268,6 +1285,7 @@ try {
     preview = null;
     showPlanDetails(null);
     refreshTerrain();
+    refreshWater();
     updatePlanActions();
     if (selected?.kind < 6) message(instructions());
   }
@@ -1359,6 +1377,7 @@ try {
       }
     }
     if (earthwork) showEarthworkOptions();
+    if (waterTool) showWaterOptions();
     if (chainTool()) planOptions.append(modeBar());
     if (selected.kind === 3 && !chainTool()) {
       for (const indexes of [[5, 6, 7, 8, 0], [1, 2, 3, 4]]) {
@@ -1451,18 +1470,34 @@ try {
     const { parcels } = snapshot();
     return Int32Array.from({ length: width * depth }, (_, lot) => parcels[lot * 3]);
   };
-  function showHeightKey() {
-    if (layerLegend.querySelector('.height-key')) return;
+  // The colours of a map and what they mean, over a line about the whole city if there is one.
+  function showKey(entries, note = '', facts = []) {
+    const name = [...entries.map(({ label }) => label), note, ...facts.flat()].join();
+    if (layerLegend.querySelector('.height-key')?.dataset.key === name) return;
     const key = document.createElement('span');
     key.className = 'height-key';
-    for (const { colors, label } of heightKey) {
+    key.dataset.key = name;
+    for (const { colors, label } of entries) {
       const item = document.createElement('span');
       const swatch = document.createElement('i');
       swatch.style.background = colors.length === 1 ? `rgb(${colors[0]})` : `linear-gradient(90deg, ${colors.map(color => `rgb(${color})`)})`;
       item.append(swatch, label);
       key.append(item);
     }
-    layerLegend.replaceChildren(key);
+    const summary = document.createElement('span');
+    summary.className = 'map-summary';
+    summary.textContent = note;
+    layerLegend.replaceChildren(key, ...note ? [summary] : []);
+    if (!facts.length) return;
+    const list = document.createElement('dl');
+    list.className = 'water-system';
+    for (const [fact, value] of facts) {
+      const term = document.createElement('dt'), detail = document.createElement('dd');
+      term.textContent = fact;
+      detail.textContent = value;
+      list.append(term, detail);
+    }
+    layerLegend.append(list);
   }
   // Draw the height map and the plan over it, with its key. Nothing while another tool is in use.
   function refreshTerrain() {
@@ -1473,8 +1508,82 @@ try {
     const planned = preview?.valid && preview.changed ? preview.heights : null;
     earthColors = terrainLayer(heightsNow(), planned, showHeights);
     layerLegend.hidden = !showHeights && !tunnelCutaway;
-    if (showHeights) showHeightKey();
+    if (showHeights) showKey(heightKey);
     else if (tunnelCutaway) layerLegend.textContent = cutawayLegend;
+  }
+
+  function readWater() {
+    // A map layer has no sites to look for.
+    if (!core.ur_read_water(isFloodMap(selected) ? 0 : waterTool)) return;
+    waterCells = new Int16Array(core.memory.buffer, core.ur_water_cells(), width * depth * 9).slice();
+    waterRows = waterSystem(waterCells, readOutlook(), hour(clock));
+    refreshWater();
+    const outlook = planOptions.querySelector('#water-outlook');
+    if (outlook) outlook.textContent = outlookLabel(readOutlook());
+  }
+  const readOutlook = () => new Int32Array(core.memory.buffer, core.ur_water_outlook(), 8);
+  // Draw the water map, and what a wall or drain would protect, with its key.
+  function refreshWater() {
+    if (!waterTool || !waterCells) {
+      waterColors = null;
+      return;
+    }
+    const after = waterTool !== 127 && preview?.valid && preview.changed ? preview.heights : null;
+    const shown = showWater || isFloodMap(selected);
+    waterColors = shown ? waterLayer(waterTool, waterCells, after, width) : null;
+    layerLegend.hidden = !shown;
+    if (shown) {
+      const canals = waterCells.some((kind, at) => at % 9 === 4 && kind > 0);
+      showKey(waterKey(waterTool, canals), floodSummary(waterTool, waterCells), waterFamily(waterTool) === 'flood' ? waterRows : []);
+    }
+  }
+  function showWaterOptions() {
+    if (isPumping(waterTool)) {
+      const tabs = document.createElement('div');
+      tabs.className = 'route-tabs pump-tabs';
+      for (const [stop, label] of [[false, 'Order pumps'], [true, 'Stop pumps']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.pumps = stop ? 'stop' : 'start';
+        button.textContent = label;
+        button.setAttribute('aria-pressed', String(stop === stopPumps));
+        button.addEventListener('click', () => {
+          stopPumps = stop;
+          clearDraft();
+          showPlanOptions();
+          updatePlanActions();
+          planOptions.querySelector(`[data-pumps="${button.dataset.pumps}"]`)?.focus({ preventScroll: true });
+          queuePreview(hovered);
+        });
+        tabs.append(button);
+      }
+      planOptions.append(tabs);
+    }
+    if (chainTool()) return;
+    planOptions.append(toggle('Show water map', 'water-map', showWater, value => {
+      showWater = value;
+      refreshWater();
+      draw(hovered);
+    }));
+    if (waterFamily(waterTool) === 'flood') {
+      const outlook = document.createElement('span');
+      outlook.id = 'water-outlook';
+      outlook.textContent = outlookLabel(readOutlook());
+      planOptions.append(outlook);
+    }
+  }
+  // Floodwater, repairs or a storm due tomorrow, beside the emergency notices. It opens the flood map.
+  floodAlert.addEventListener('click', () => toolbar.activate(floodAlert.textContent.startsWith('Severe') ? 33 : 42, 7));
+  function updateFloodNotice() {
+    let notice = '';
+    if (founded && !comparison && core.ur_read_water(0)) {
+      const cells = new Int16Array(core.memory.buffer, core.ur_water_cells(), width * depth * 9).slice();
+      const outlook = readOutlook();
+      waterDay = outlook[6];
+      notice = floodNotice(cells, outlook);
+    }
+    floodAlert.hidden = !notice;
+    if (floodAlert.textContent !== notice) floodAlert.textContent = notice;
   }
 
   // The road and canal mode bar: how the next segment is placed, with Upgrade and Advanced for streets.
@@ -1623,7 +1732,8 @@ try {
     const site = !founded && hovered >= 0 && landing(hovered) && !mapDrag;
     const report = chaining() && chain.state === 'chaining' ? chainReport : null;
     const terrain = earthwork && hovered >= 0 && !mapDrag && !(touching && !pointer);
-    cursorLabel.hidden = !report && !site && !terrain;
+    const water = waterTool && waterCells && !report && hovered >= 0 && !mapDrag && !(touching && !pointer);
+    cursorLabel.hidden = !report && !site && !terrain && !water;
     if (cursorLabel.hidden) return;
     if (site) {
       cursorLabel.dataset.invalid = 'false';
@@ -1646,11 +1756,23 @@ try {
       placeCursorLabel();
       return;
     }
+    if (water) {
+      const current = chaining() ? digReport : preview;
+      const plan = current?.target === hovered && (chaining() ? !current.valid : current.changed || !current.valid) ? current : null;
+      const dragged = Boolean(pointer) && pointer.start !== hovered;
+      cursorLabel.dataset.invalid = String(Boolean(plan && !plan.valid));
+      const parts = [dragged ? '' : waterLabel(waterTool, waterCell(waterCells, hovered)), plan ? waterPlanLabel(waterTool, plan, waterCells) : ''];
+      cursorLabel.textContent = [...new Set(parts.filter(Boolean))].join(' · ');
+      cursorLabel.hidden = !cursorLabel.textContent;
+      placeCursorLabel();
+      return;
+    }
     const canal = selected.tool === 127;
+    const level = canal ? Math.max(-1, ...(report.heights ?? []).filter(height => height >= 0)) : -1;
     cursorLabel.dataset.invalid = String(!report.valid);
     cursorLabel.textContent = !report.valid ? report.explanation :
       [`${report.tileCount * 8} m`, `$${report.cost.toLocaleString()}`,
-        canal ? `earthworks ${report.rise / 4} m` : `slope ${report.rise}`].join(' · ');
+        ...canal ? [level >= 0 ? levelName(level) : '', report.rise ? `moves ${report.rise / 4} m of earth` : '', report.exposed ? `opens ${report.exposed} parcels to storm surge` : ''] : [`slope ${report.rise}`]].filter(Boolean).join(' · ');
     placeCursorLabel();
   }
   // Beside the cursor, and on its other side near the right and bottom edges.
@@ -1668,10 +1790,14 @@ try {
     selected = card;
     if (card) closeInspection();
     earthwork = card?.kind === 1 ? earthworkOf(card.tool) : null;
+    waterTool = isFloodMap(card) || (card?.kind < 6 && waterFamily(card.tool)) ? card.tool : 0;
+    waterCells = null;
+    stopPumps = false;
     mode = 0;
     chainMode = 'straight';
     chain = createChain();
     chainReport = null;
+    digReport = null;
     tappedLot = -1;
     spacing = 4;
     rise = card?.rise ?? 0;
@@ -1688,6 +1814,8 @@ try {
     if (cardLayer(card) && !cutawayCard) showLayer(card);
     else hideNetwork();
     refreshTerrain();
+    if (waterTool) readWater();
+    else refreshWater();
     updateCursorLabel();
     showPlanOptions();
     updatePlanActions();
@@ -1702,7 +1830,7 @@ try {
   function planRequest({ anchor, target, path = pins }) {
     const points = selected.kind === 4 ? path.slice(1) : path;
     return {
-      tool: selected.tool, anchor, target, mode: earthwork ? earthworks[earthwork].mode : selected.kind === 3 ? mode : 0,
+      tool: selected.tool, anchor, target, mode: earthwork ? earthworks[earthwork].mode : waterTool && !chaining() ? waterMode(waterTool, stopPumps) : selected.kind === 3 ? mode : 0,
       spacing, rise: !earthwork ? rise : earthworks[earthwork].height ? earthHeight : earthAmount, spot, flags: Number(flip) | (Number(follow) << 1) | (Number(bypassSnap) << 2),
       points: points.map(point => ({ ...point })),
     };
@@ -1710,15 +1838,15 @@ try {
 
   function makePlan(request, commit) {
     if (!commands.plan(request, commit)) return null;
-    const [valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end] = new Int32Array(core.memory.buffer, core.ur_plan_result(), 9);
+    const [valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end, exposed] = new Int32Array(core.memory.buffer, core.ur_plan_result(), 10);
     const explanation = readString(core, core.ur_plan_message());
     const tiles = new Uint8Array(core.memory.buffer, core.ur_plan_tiles(), width * depth).slice();
     const impacts = readString(core, core.ur_plan_impacts());
     const clearance = readString(core, core.ur_plan_clearance());
     const profile = core.ur_plan_profile();
     const samples = profile ? new Float32Array(core.memory.buffer, profile, 46 * 3).slice() : null;
-    const heights = earthwork ? new Int16Array(core.memory.buffer, core.ur_plan_heights(), width * depth).slice() : null;
-    return { start: request.anchor, target: request.target, heights, valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end, explanation, tiles, impacts, clearance, samples };
+    const heights = earthwork || waterTool ? new Int16Array(core.memory.buffer, core.ur_plan_heights(), width * depth).slice() : null;
+    return { start: request.anchor, target: request.target, heights, exposed, valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end, explanation, tiles, impacts, clearance, samples };
   }
 
   function showPlanDetails(report) {
@@ -1746,12 +1874,13 @@ try {
     updatePlanActions();
     showPlanDetails(report);
     refreshTerrain();
-    if (earthwork) updateCursorLabel();
+    refreshWater();
+    if (earthwork || waterTool) updateCursorLabel();
     if (!report) {
       message(instructions());
       return;
     }
-    if (earthwork) {
+    if (earthwork || (waterTool && !chaining())) {
       // The price and heights are beside the cursor; the panel keeps the help unless the plan is refused.
       message(report.valid ? instructions() : report.explanation, !report.valid);
       return;
@@ -1778,7 +1907,7 @@ try {
         refreshToolbar();
         status.textContent = graded || report.explanation || `${name} built.`;
         // The label quotes the next job from here; a finger leaves nothing hovering.
-        if (earthwork) {
+        if (earthwork || waterTool) {
           if (touching) hovered = -1;
           updateCursorLabel();
           queuePreview(hovered);
@@ -1823,6 +1952,9 @@ try {
         if (chaining()) {
           const plan = target >= 0 ? chain.hover(target, { shift: bypassSnap }) : null;
           chainReport = plan ? makePlan(chainRequest(plan, 0), 0) : null;
+          // Before a canal starts, ask whether the parcel under the cursor can be dug, and why not.
+          const asks = !plan && waterTool && waterCells && target >= 0 && waterCell(waterCells, target).land;
+          digReport = asks ? makePlan(chainRequest({ pins: [target], target, mode: 0 }, 0), 0) : null;
           showPlan(chainReport);
           showGhost(chainReport);
           updateCursorLabel();
@@ -1855,7 +1987,8 @@ try {
     const u = (event.clientX - rect.left) / rect.width;
     const v = (event.clientY - rect.top) / rect.height;
     if (comparison || u < 0 || u >= 1 || v < 0 || v >= 1) return -1;
-    if (!document.documentElement.dataset.sceneReady) return -1;
+    // While a scene is rebuilt the last one stays drawn, so its parcels can still be picked.
+    if (!sceneDrawn || isMapLoading()) return -1;
     const aspect = rect.width / rect.height;
     const lot = render.desktop.pick(u, v, camera, aspect);
     if (lot >= 0) return lot;
@@ -2004,7 +2137,7 @@ try {
     if (lot === hovered) return;
     hovered = lot;
     parcel.textContent = lot < 0 ? '' : `Parcel ${lot % width}, ${Math.floor(lot / width)}`;
-    if (!founded || earthwork) updateCursorLabel();
+    if (!founded || earthwork || waterTool) updateCursorLabel();
     if (pointer && pointer.id === event.pointerId && lot >= 0) {
       if (pointer.pin >= 0 && !pendingCut) pins[pointer.pin].lot = lot;
       const last = pointer.stroke.at(-1);
@@ -2018,7 +2151,7 @@ try {
     if (pointer || mapDrag) return;
     hovered = -1;
     parcel.textContent = '';
-    if (!founded || earthwork) updateCursorLabel();
+    if (!founded || earthwork || waterTool) updateCursorLabel();
     queuePreview(-1);
     draw();
   });

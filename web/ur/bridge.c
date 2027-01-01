@@ -303,7 +303,7 @@ enum { TOOLBAR_COMMAND = 9, BUILD_COMMAND = 10, LAYER_COMMAND = 11, REFRESH_COMM
        EMERGENCY_COMMAND = 18, NEW_REGION_COMMAND = 19, SURVEY_REGION_COMMAND = 20, SET_SEA_STORMS_COMMAND = 21,
        ROAD_SNAP_COMMAND = 22, DETAILS_COMMAND = 23, CITY_NAME_COMMAND = 24,
        CITIZEN_PICK_COMMAND = 31, CITIZEN_INSPECT_COMMAND = 32, UTILITY_INSPECT_COMMAND = 33, UTILITY_ALERTS_COMMAND = 34,
-       UTILITY_DETAILS_COMMAND = 35, UTILITY_BADGE_COMMAND = 36 };
+       UTILITY_DETAILS_COMMAND = 35, UTILITY_BADGE_COMMAND = 36, WATER_MAP_COMMAND = 37, WATER_OUTLOOK_COMMAND = 38 };
 
 EXPORT(ur_sea_storms) int ur_sea_storms(void) { return sea_storms; }
 EXPORT(ur_region_seed) double ur_region_seed(void) { return (double)region_seed; }
@@ -599,9 +599,11 @@ EXPORT(ur_toolbar_ptr) uintptr_t ur_toolbar_ptr(void) { return (uintptr_t)toolba
 static struct { int tool, start, target, mode, spacing, rise, spot, flags, commit; } plan;
 static struct { int lot, flip; } pins[PIN_LIMIT];
 static int pin_count;
-static int32_t plan_result[9];
+/* [valid, changed, committed, cost, blocked, upkeep, rise, tiles, end, parcels newly open to an ocean surge]. */
+static int32_t plan_result[10];
 static uint8_t plan_tiles[2640];
-/* The height each parcel of an earthworks plan ends at, or -1 outside it. */
+/* The height each parcel of an earthworks plan ends at, a planned canal's water level, or the flood risk
+ * a wall or drain would leave; -1 elsewhere. */
 static int16_t plan_heights[2640];
 static char plan_message[1024];
 static char plan_impacts[512], plan_clearance[96];
@@ -612,6 +614,7 @@ static void clear_plan_preview(void) {
     memset(plan_tiles, 0, sizeof plan_tiles);
     memset(plan_heights, -1, sizeof plan_heights);
     plan_impacts[0] = plan_clearance[0] = '\0';
+    plan_result[9] = 0;
     plan_profile_count = 0;
 }
 
@@ -635,6 +638,7 @@ void ur_plan_report(int64_t valid, int64_t changed, int64_t committed, int64_t c
     memcpy(plan_result, result, sizeof result);
     copy_text(plan_message, sizeof plan_message, message);
 }
+void ur_plan_exposure(int64_t parcels) { plan_result[9] = (int32_t)parcels; }
 void ur_plan_tile(int64_t lot) { if (lot >= 0 && lot < 2640) plan_tiles[lot] = 1; }
 void ur_plan_height(int64_t lot, int64_t height) { if (lot >= 0 && lot < 2640) plan_heights[lot] = (int16_t)height; }
 void ur_plan_details(void *impacts, void *clearance) {
@@ -746,6 +750,44 @@ EXPORT(ur_read_layer) int ur_read_layer(int id) {
 }
 EXPORT(ur_layer_colors) uintptr_t ur_layer_colors(void) { return (uintptr_t)layer_colors; }
 EXPORT(ur_layer_legend) uintptr_t ur_layer_legend(void) { return (uintptr_t)layer_legend; }
+
+/* Per parcel for the flood and canal tools (Ur.BrowserBuild.water_map): standing water, flood risk, repair days,
+ * works (1 drain, 2 seawall, 4 pump, 8 powered, 16 land, 32 street, 64 dock, 128 footbridge,
+ * 256 drains by a canal), canal kind, canal level, tool site,
+ * and for open water its waves in centimetres and today's surge. */
+enum { WATER_FIELDS = 9 };
+static int water_tool;
+static int16_t water_cells[2640 * WATER_FIELDS];
+static int32_t water_summary[8];
+int64_t ur_water_tool(void) { return water_tool; }
+void ur_water_cell(int64_t lot, int64_t depth, int64_t risk, int64_t repairs, int64_t works, int64_t canal,
+                   int64_t level, int64_t site, int64_t waves, int64_t surge) {
+    if (lot < 0 || lot >= 2640) return;
+    int16_t cell[WATER_FIELDS] = { (int16_t)depth, (int16_t)risk, (int16_t)repairs, (int16_t)works,
+        (int16_t)canal, (int16_t)level, (int16_t)site, (int16_t)waves, (int16_t)surge };
+    memcpy(water_cells + lot * WATER_FIELDS, cell, sizeof cell);
+}
+void ur_water_summary(int64_t raining, int64_t storm_in, int64_t sea_tomorrow, int64_t kind, int64_t soil,
+                      int64_t sea, int64_t day, int64_t noon_tide) {
+    int32_t values[8] = { (int32_t)raining, (int32_t)storm_in, (int32_t)sea_tomorrow, (int32_t)kind, (int32_t)soil,
+        (int32_t)sea, (int32_t)day, (int32_t)noon_tide };
+    memcpy(water_summary, values, sizeof values);
+}
+EXPORT(ur_read_water) int ur_read_water(int id) {
+    if (!has_idle_city() || info[0] < 0 || id < 0 || id > 158) return 0;
+    water_tool = id;
+    overlay_count = 120;
+    for (selected = 0; selected < 2640; selected += overlay_count) run_command(WATER_MAP_COMMAND);
+    return 1;
+}
+EXPORT(ur_water_cells) uintptr_t ur_water_cells(void) { return (uintptr_t)water_cells; }
+/* [severe rain now, days to the next severe rain (0 none within a week), tomorrow's open sea in centimetres,
+ * today's weather 0..4, soil moisture in percent, today's open sea, the absolute day, its noon tide in centimetres]. */
+EXPORT(ur_water_outlook) uintptr_t ur_water_outlook(void) {
+    memset(water_summary, 0, sizeof water_summary);
+    if (has_idle_city() && info[0] >= 0) run_command(WATER_OUTLOOK_COMMAND);
+    return (uintptr_t)water_summary;
+}
 
 EXPORT(ur_undo_count) unsigned ur_undo_count(void) { return undo_count; }
 EXPORT(ur_undo) int ur_undo(void) {

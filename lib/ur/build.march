@@ -222,6 +222,70 @@ mod Ur.Build do
         rise: steepest_step(p.city, tiles) } end end end
     end end
   end
+  doc "Flood protection over a drag from [anchor] to [target], keeping only the parcels the work suits. Storm drainage (99) and pumping (101) cover the rectangle, a seawall (100) the line. [stop] cancels pumping instead of ordering it."
+  fn flood_job(c : Ur.Sim.City, tool : Int, anchor : Int, target : Int, stop : Bool) : Preview do
+    let a = if S.valid(anchor) do anchor else target end
+    let area = if !S.valid(target) do Nil else if tool == 100 do line(a, target) else footprint(6, a, target) end end
+    -- Draft with money to spare, so a job that costs too much still quotes its price.
+    let spare = 1000000000
+    let rich = { c with cash: c.cash + spare, message: "" }
+    let land = fn i -> S.get(c.heights, i) > 0
+    let tiles = List.filter(area, fn i ->
+      if tool == 99 do land(i) && S.get(c.roads, i) > 0 && S.get(c.storm_drains, i) == 0
+      else if tool == 101 do land(i) && (S.get(c.pump_orders, i) > 0) == stop
+      else S.get(c.seawalls, i) == 0 && S.get((S.draft_order(rich, i, tool)).seawalls, i) > 0 end end)
+    if List.is_empty(tiles) do
+      let reason = if tool == 99 do
+          if List.any(area, fn i -> S.get(c.storm_drains, i) > 0) do "These streets already have storm drainage." else "Storm drainage goes under a street on land." end
+        else if tool == 100 do
+          if List.any(area, fn i -> S.get(c.seawalls, i) > 0) do "There is already a seawall here." else "Build seawalls on clear water away from other infrastructure." end
+        else if !List.any(area, land) do "Order emergency pumping on a land parcel."
+        else if stop do "No pumps are ordered here." else "Pumps are already ordered here." end end end end
+      { empty_preview(c, area) with valid: false, blocked: target, reason: reason }
+    else
+      let p = apply(rich, tool, tiles, { empty_preview(c, tiles) with city: rich }, -1)
+      if !p.valid do { p with city: c }
+      else if p.cost > c.cash do
+        { p with city: c, valid: false, changed: false, reason: "Costs $" ++ int_to_string(p.cost) ++ ". The treasury has $" ++ int_to_string(c.cash) ++ "." }
+      else
+        let monthly = List.fold_left(tiles, 0, fn (sum, i) -> sum + S.flood_upkeep(p.city, i) - S.flood_upkeep(c, i))
+        { p with city: { p.city with cash: p.city.cash - spare }, reason: "", upkeep: monthly }
+      end end
+    end
+  end
+  doc "The parcels whose flood risk a seawall, lock or gate on [tiles] could change: low land within reach of the sea they close, or beside a canal the sea can enter."
+  fn sheltered(c : Ur.Sim.City, tiles : List(Int)) : List(Int) do
+    let reach = 9
+    let near = fn lot -> List.any(tiles, fn i ->
+      int_abs(i % S.width() - lot % S.width()) <= reach && int_abs(i / S.width() - lot / S.width()) <= reach)
+    let canals = List.any(List.range(0, S.count()), fn lot -> S.canal_water(c, lot))
+    List.filter(List.range(0, S.count()), fn lot -> S.get(c.heights, lot) > 0 && S.get(c.heights, lot) < 16 && (canals || near(lot)))
+  end
+  doc "How many parcels a canal plan opens to an ocean surge that were out of its reach in [c]."
+  fn surge_exposure(c : Ur.Sim.City, next : Ur.Sim.City) : Int do
+    let before = S.worst_canal_tide(c)
+    let after = S.worst_canal_tide(next)
+    List.fold_left(List.range(0, S.count()), 0, fn (sum, lot) ->
+      if !S.canal_water(next, lot) && S.flood_risk(next, after, lot) > 0 && S.flood_risk(c, before, lot) == 0 do sum + 1 else sum end)
+  end
+  doc "Whether flood or canal tool [tool] works on parcel [lot], whatever it costs: 0 no, 1 it builds here, 2 it changes what stands here, 3 the first dock of a pair waits here."
+  fn water_site(c : Ur.Sim.City, tool : Int, lot : Int) : Int do
+    let canal = S.canal_water(c, lot)
+    let beside = List.any([0, 1, 2, 3], fn side -> S.canal_water(c, S.neighbour(lot, side)))
+    let candidate = if tool == 99 do S.get(c.roads, lot) > 0
+      else if tool == 100 || tool == 101 do true
+      else if tool == 127 do S.get(c.heights, lot) > 0 && !canal
+      else if tool == 128 do canal || beside
+      else if tool == 130 || tool == 131 do canal || lot == c.harbour
+      else canal end end end end end
+    if !candidate do 0
+    else if (tool == 130 || tool == 131) && c.ferry_start == lot do 3
+    else
+      let before = { c with cash: 1000000000, message: "" }
+      if !changed(before, S.draft_order(before, lot, tool), lot) do 0
+      else if tool == 132 || (tool == 101 && S.get(c.pump_orders, lot) > 0) || (tool == 129 && S.get(c.canals, lot) >= 3) do 2 else 1 end end
+    end end
+  end
   pfn stroke_has(tiles : List(Int), i : Int) : Bool do
     match tiles do
       Nil -> false

@@ -225,6 +225,19 @@ low ground. Use **Flood barrier** at the opening to install a gate, then
 click it again with the same tool to close or reopen it. Closing the gate
 blocks both incoming surge and vessels using that reach.
 
+Canals also carry rain to the sea. Runoff that reaches a canal leaves through its
+sea opening, and floodwater within three parcels of the canal drains into it.
+Locks let the water down. A closed gate stops it. So does a storm surge at the
+opening. Rain then collects in the canal, and heavy rain can spill over the
+banks onto low land beside it. Keep gates open in rain, and close them for a surge.
+
+In the browser, the canal tools colour each canal by its water level: blue at
+sea level, then a new colour for each 2 m step. **Dig canal** also tints clear
+land with the level a canal would hold there, so a change of colour shows where
+a lock is needed. The other canal tools mark the parcels they work on in gold.
+Open gates are green, closed gates are red, and the first dock of a pair is
+white. The cursor label gives the price, or the reason a parcel is refused.
+
 ## Founding a city
 
 The default game starts with empty land and a landing survey. Click a cyan
@@ -862,9 +875,43 @@ evaporation, and absorption lower it over time. Deep floodwater closes roads
 and walking paths, takes submerged generators offline, and damages buildings.
 Repairs start after the parcel dries.
 
-**Roads → Flood protection → Toggle emergency pumping** marks any land parcel
+**Roads → Flood protection → Emergency pumping** marks any land parcel
 for pumping once severe rain eases. Removing 25 cm of water costs $2 and one
 unit of spare local electricity. Unpowered pumps wait without charging.
+
+In the browser, the flood protection tools draw a water map. It shows
+floodwater by depth, land at risk, and repairs. Drag **Build seawall** along the
+water and the land it would protect turns green. The cursor label counts those
+parcels, so you can see a gap before you pay. The wall skips any land it
+crosses. Drag **Upgrade storm drainage** over a block to drain every street in
+it. **Emergency pumping** works over an area too, with separate **Order pumps**
+and **Stop pumps** buttons, and counts the parcels that have no power. The
+planner also shows the next severe rain and tomorrow's sea. A notice at the top
+right reports flooding, repairs, or severe rain due tomorrow. Click it to open
+the flood map.
+
+**Layers → Flood depth** uses the depths that matter: streets close at 0.5 m and
+buildings are damaged at 1 m. **Layers → Floodplain** shows how deep a severe
+storm could get on each parcel, and where drainage and seawalls stand. Both maps
+count the parcels they cover, and the cursor label describes each one.
+
+#### How water moves
+
+1. Rain falls on a parcel, and the soil absorbs part of it.
+2. The rest runs downhill. Storm drains, canals and the sea take it away.
+3. Hollows with no way out fill up and flood.
+4. Severe rain at sea raises a storm surge. It floods low coast, and it enters
+   canals with no closed gate.
+5. Tides turn twice a day. Over 15 days they grow to 0.75 m each side of the mean
+   sea at spring tides and shrink to 0.25 m at neap tides. Tides alone never flood
+   land. Spring tides add 0.25 m to a surge and halve coastal and canal drainage.
+   Neap tides take 0.25 m off a surge.
+
+In the browser, both flood maps and the flood tools list today's rain, soil,
+canals, sea and tide in that order. Canals open to the sea are teal and canals
+cut off from it are red. Storm surge uses the same colours on the sea as on land,
+and fades out away from the shore. The sea is drawn rising and falling by a third
+of the real tide, because boats and piers stay at one height.
 
 For a flood and recovery comparison, launch
 `UR_DEMO=22 UR_LAYER=33 ./run.sh`. Add `UR_FLOOD_DAYS=6` to open several days
