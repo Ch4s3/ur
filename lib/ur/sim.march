@@ -242,9 +242,21 @@ mod Ur.Sim do
   fn public_building_tool(tool : Int) : Bool do
     facility_kind(tool) > 0 || tool == 88 || tool == 89
   end
+  doc "The New Game scenario a city belongs to, from [challenge]: 0 none, 1 flood, 2 eruption, 3 pollution."
+  fn scenario(c : City) : Int do
+    match c.challenge / 100000 do
+      0 -> if c.challenge > 0 do 2 else 0 end
+      1 | 2 -> 1
+      _ -> 3
+    end
+  end
+  doc "Whether the scenario's outcome is still open. Ur.LavaGoals and Ur.ScenarioGoals decide it."
+  fn scenario_active(c : City) : Bool do
+    c.challenge == 1 || c.challenge / 100000 == 1 || c.challenge / 100000 == 3
+  end
   fn public_build_days(c : City, i : Int, tool : Int) : Int do
-    -- The eruption scenario's warning is under two days at 1x, so its crews build in one.
-    if c.challenge == 1 do 1 else 3 + cost(c, i, tool) / 600 end
+    -- A scenario's deadline is days away, so its crews build in one.
+    if scenario_active(c) do 1 else 3 + cost(c, i, tool) / 600 end
   end
   pfn work_stage(c : City, work : PublicWork) : Int do
     let days = public_build_days(c, work.lot, work.tool)
@@ -1932,7 +1944,7 @@ mod Ur.Sim do
     let shade = if List.is_empty(blobs) || sy <= 0.02 do Map.empty()
       else
         let plume = solar_shade_map(c, blobs, sun, 0, Map.empty())
-        if c.challenge > 0 do ash_cloud(c, plume, 0) else plume end
+        if scenario(c) == 2 do ash_cloud(c, plume, 0) else plume end
       end
     { c with volcanic_shade: shade }
   end
@@ -8894,6 +8906,40 @@ mod Ur.Sim do
       !building_offline(c, i) && get(c.property_status, i) == 0
   end
   fn reason(c : City, i : Int) : String do reason_with(c, i, stats(c)) end
+  doc "Whether the city's food can support another building, for `zone_wait`."
+  fn spare_food(c : City, st : Stats) : Bool do food_room(c, st.routes, st.people, st.utilities, st.generation) end
+  -- What lets a stalled zone develop: a tool to build with, or a map layer to look at, and 0 for none.
+  pfn zone_fix(s : Development) : (Int, Int) do
+    match s do
+      NoRoad -> (1, 0)
+      NoPowerLine -> (26, 2)
+      NoPower -> (21, 2)
+      PowerBottleneck -> (97, 2)
+      NoWaterLine -> (18, 1)
+      NoWater -> (14, 1)
+      WaterBottleneck -> (98, 1)
+      NoSewer -> (17, 31)
+      SewerBottleneck -> (98, 31)
+      Dirty -> (0, 4)
+      PoorJobAccess -> (0, 3)
+      NoJobs -> (3, 0)
+      NoWorkers -> (2, 0)
+      _ -> (0, 0)
+    end
+  end
+  doc "Why empty zoned land at [i] is not being built on, with the tool and the map layer that help. The text is empty when nothing is wrong."
+  fn zone_wait(c : City, st : Stats, food : Bool, i : Int) : (String, Int, Int) do
+    let status = blocked(c, st.routes, st.commutes, st.civic, st.park_walk, i, st.people, st.work, st.labor, st.project_capacity, food)
+    let (tool, layer) = zone_fix(status)
+    match status do
+      Ready | Full | Market | Unzoned | Flooded -> ("", 0, 0)
+      _ -> (status_text(status), tool, layer)
+    end
+  end
+  doc "Whether the facility at [i] needs a street and has none."
+  fn facility_stranded(c : City, st : Stats, i : Int) : Bool do
+    get(c.plants, i) > 0 && !facility_road_ready(c, st.routes, get(c.plants, i), i)
+  end
   fn reason_with(c : City, i : Int, st : Stats) : String do
     if c.harbour < 0 do (if can_land(c, i) do "Suitable landing. Click to establish the harbour." else "Choose a low shoreline parcel." end)
     else if !valid(i) do "Select a parcel to inspect development"

@@ -1,0 +1,211 @@
+-- What the player should look at next, worst first, and what changed last month.
+mod Ur.Attention do
+  alias Ur.Sim as S
+
+  -- level: 3 urgent, 2 soon, 1 worth knowing. [lot], [layer], [tool] and [tab] say where
+  -- to look and what helps: a parcel (-1 none), a map layer, a build tool and a City details tab (0 none, -1 for the tab).
+  type Item = { level : Int, title : String, detail : String, lot : Int, layer : Int, tool : Int, tab : Int, size : Int }
+  type Found = { count : Int, lot : Int }
+  type Wait = { text : String, tool : Int, layer : Int, count : Int, lot : Int }
+
+  pfn counted(n : Int, one : String, many : String) : String do
+    int_to_string(n) ++ " " ++ (if n == 1 do one else many end)
+  end
+  pfn find(test : Int -> Bool) : Found do
+    List.fold_left(List.range(0, S.count()), { count: 0, lot: -1 }, fn (found, lot) ->
+      if test(lot) do { count: found.count + 1, lot: if found.lot < 0 do lot else found.lot end } else found end)
+  end
+  pfn item(level : Int, found : Found, title : String, detail : String, layer : Int, tool : Int) : List(Item) do
+    if found.count == 0 do Nil
+    else [{ level: level, title: title, detail: detail, lot: found.lot, layer: layer, tool: tool, tab: -1, size: found.count }] end
+  end
+
+  doc "The month's projected result: revenue less running costs, debt payments and incentives."
+  fn projected_net(c : Ur.Sim.City, st : Ur.Sim.Stats) : Int do
+    st.budget.revenue - st.budget.infrastructure - st.budget.operations - Ur.Debt.debt_service(c) -
+      (if c.economy.listing_incentive do Ur.Market.incentive_cost() else 0 end)
+  end
+
+  pfn finance(level : Int, title : String, detail : String) : List(Item) do
+    [{ level: level, title: title, detail: detail, lot: -1, layer: 0, tool: 0, tab: 4, size: 1 }]
+  end
+  pfn money(c : Ur.Sim.City, st : Ur.Sim.Stats) : List(Item) do
+    let net = projected_net(c, st)
+    if c.economy.administrator >= 0 do
+      finance(3, "The city is under administration", "Pay the arrears of $" ++ int_to_string(c.economy.arrears) ++ " to end it.")
+    else if c.cash < 0 do finance(3, "The treasury is empty", "Raise revenue, cut services or borrow before payments are missed.")
+    else if net >= 0 do Nil else
+      let months = c.cash / (0 - net)
+      if months > 12 do Nil
+      else finance(if months <= 3 do 3 else 2 end, "The treasury runs out in " ++ (if months == 0 do "under a month" else counted(months, "month", "months") end),
+        "The city loses $" ++ int_to_string(0 - net) ++ " a month.") end
+    end end end
+  end
+
+  pfn outage(c : Ur.Sim.City, st : Ur.Sim.Stats, alerts : List(Ur.UtilityPlanning.Alert), layer : Int) : List(Item) do
+    let short = List.filter(alerts, fn alert -> alert.layer == layer && alert.resolved < 0)
+    match short do
+      Nil -> Nil
+      Cons(first, _) ->
+        let total = List.fold_left(short, 0, fn (sum, alert) -> sum + alert.count)
+        let worst = List.fold_left(short, first, fn (best, alert) -> if alert.count > best.count do alert else best end)
+        -- The line to lay, the segment to upgrade or the supply to build.
+        let (name, line, upgrade, supply) = match layer do
+          2 -> ("power", 26, 97, 21)
+          1 -> ("water", 18, 98, 9)
+          _ -> ("sewage service", 18, 98, 17)
+        end
+        let found = Ur.UtilityView.inspect(c, st, layer, worst.lot)
+        let tool = if found.tap < 0 do line else if found.limit >= 0 do upgrade else supply end end
+        [{ level: if layer == 31 do 2 else 3 end, title: counted(total, "parcel is", "parcels are") ++ " short of " ++ name,
+          detail: found.reason, lot: worst.lot, layer: layer, tool: tool, tab: -1, size: total }]
+    end
+  end
+
+  pfn water(c : Ur.Sim.City) : List(Item) do
+    let used = fn lot -> S.get(c.buildings, lot) > 0 || S.get(c.plants, lot) > 0 || S.get(c.roads, lot) > 0
+    let wet = find(fn lot -> S.get(c.heights, lot) > 0 && used(lot) && S.ground_closed(c, lot) && S.surface_flood(c, lot) >= 2)
+    let repairs = find(fn lot -> S.flood_repair_days(c, lot) > 0)
+    let days = S.days_per_month()
+    let tomorrow = S.today(c) + 1
+    List.append(item(3, wet, counted(wet.count, "street or building is", "streets and buildings are") ++ " flooded",
+        "Streets close at 0.5 m of water. Buildings are damaged at 1 m.", 42, 101),
+      List.append(if wet.count == 0 do item(2, repairs, counted(repairs.count, "building is", "buildings are") ++ " closed for flood repairs",
+          "Repairs carry on while the ground stays dry.", 42, 0) else Nil end,
+        if !S.severe_now(c) && S.weather_on(c, tomorrow / days, tomorrow % days) == 4 do
+          [{ level: 2, title: "Severe rain is due tomorrow", detail: "The floodplain map shows what it could reach.", lot: -1, layer: 33, tool: 0, tab: -1, size: 1 }]
+        else Nil end))
+  end
+
+  pfn damage(c : Ur.Sim.City, st : Ur.Sim.Stats) : List(Item) do
+    let burned = find(fn lot -> S.fire_offline(c, lot))
+    let stuck = find(fn lot -> S.fire_offline(c, lot) && S.building_access(c, st.routes, lot) < 0)
+    let stranded = find(fn lot -> S.facility_stranded(c, st, lot))
+    List.append(if stuck.count > 0 do item(2, stuck, counted(stuck.count, "burned building has", "burned buildings have") ++ " no road",
+        "Repairs wait for a road connection.", 22, 1)
+      else item(1, burned, counted(burned.count, "building is", "buildings are") ++ " closed after a fire", "Repairs are under way.", 22, 0) end,
+      item(2, stranded, counted(stranded.count, "facility has", "facilities have") ++ " no road",
+        if stranded.lot < 0 do "" else S.facility_name(S.get(c.plants, stranded.lot)) ++ " needs a street to work." end, 0, 1))
+  end
+
+  pfn people(c : Ur.Sim.City, st : Ur.Sim.Stats) : List(Item) do
+    let searching = find(fn lot -> S.homes_at(c, lot) > 0 && !S.building_offline(c, lot) && S.get(c.housing_search, lot) > 0)
+    let closed = find(fn lot -> S.get(c.buildings, lot) > 0 && !S.building_offline(c, lot) && S.get(c.property_status, lot) == 0 && S.business_closed(c, lot))
+    let smog = find(fn lot -> S.homes_at(c, lot) > 0 && S.land_pollution_at(c, lot) >= 65)
+    let trash = if c.waste_live do find(fn lot -> S.waste_overflow(c, lot) > 0) else { count: 0, lot: -1 } end
+    let jobless = st.labor.unemployed
+    List.append(item(2, searching, "Households in " ++ counted(searching.count, "building may", "buildings may") ++ " leave",
+        if searching.lot < 0 do "" else S.home_market_reason(c, st, searching.lot) end, 37, 0),
+      List.append(item(2, smog, "Pollution is high at " ++ counted(smog.count, "home building", "home buildings"),
+          "It stops homes growing and harms health.", 4, 0),
+        List.append(item(1, closed, counted(closed.count, "business has", "businesses have") ++ " closed",
+            if closed.lot < 0 do "" else S.shop_market_reason(c, st, closed.lot) end, 25, 0),
+          List.append(item(1, trash, "Trash is piling up in " ++ counted(trash.count, "place", "places"), "Trucks cannot keep up with these bins.", 30, 0),
+            if st.labor.workforce >= 20 && jobless * 100 / st.labor.workforce >= 15 do
+              [{ level: 1, title: counted(jobless, "person is", "people are") ++ " looking for work", detail: "Zone land for employment near homes.",
+                lot: -1, layer: 0, tool: 3, tab: -1, size: jobless }]
+            else Nil end))))
+  end
+
+  pfn wait(groups : List(Wait), text : String, tool : Int, layer : Int, lot : Int) : List(Wait) do
+    match groups do
+      Nil -> [{ text: text, tool: tool, layer: layer, count: 1, lot: lot }]
+      Cons(group, rest) ->
+        if group.text == text do Cons({ group with count: group.count + 1 }, rest)
+        else Cons(group, wait(rest, text, tool, layer, lot)) end
+    end
+  end
+  pfn zones(c : Ur.Sim.City, st : Ur.Sim.Stats) : List(Item) do
+    let empty = List.filter(List.range(0, S.count()), fn lot -> S.undeveloped_zone(c, lot))
+    if List.is_empty(empty) do Nil else
+      let food = S.spare_food(c, st)
+      let groups = List.fold_left(empty, Nil, fn (groups, lot) ->
+        let (text, tool, layer) = S.zone_wait(c, st, food, lot)
+        if text == "" do groups else wait(groups, text, tool, layer, lot) end)
+      List.map(groups, fn group ->
+        { level: 1, title: counted(group.count, "zoned parcel is", "zoned parcels are") ++ " waiting", detail: group.text,
+          lot: group.lot, layer: group.layer, tool: group.tool, tab: -1, size: group.count })
+    end
+  end
+
+  pfn place(sorted : List(Item), next : Item) : List(Item) do
+    match sorted do
+      Nil -> [next]
+      Cons(head, rest) ->
+        if next.level > head.level || (next.level == head.level && next.size > head.size) do Cons(next, sorted)
+        else Cons(head, place(rest, next)) end
+    end
+  end
+
+  doc "The city's open problems, worst first and then largest first."
+  fn items(c : Ur.Sim.City, st : Ur.Sim.Stats, alerts : List(Ur.UtilityPlanning.Alert)) : List(Item) do
+    if c.harbour < 0 do Nil else
+      let parts = [money(c, st), outage(c, st, alerts, 2), outage(c, st, alerts, 1), outage(c, st, alerts, 31), water(c), damage(c, st), people(c, st), zones(c, st)]
+      let all = List.fold_left(parts, Nil, fn (all, part) -> List.append(all, part))
+      List.take(List.fold_left(all, Nil, fn (sorted, next) -> place(sorted, next)), 12)
+    end
+  end
+
+  -- Last month. [value] and [before] are the month's change and the one before it.
+  type Change = { value : Int, before : Int, cause : String }
+
+  pfn signed(amount : Int) : String do
+    (if amount < 0 do "-$" else "+$" end) ++ int_to_string(int_abs(amount))
+  end
+  -- Expenditures include construction and debt payments.
+  pfn result(month : Ur.Sim.FinanceMonth) : Int do month.revenue - month.expenditures end
+  pfn lines(month : Ur.Sim.FinanceMonth) : List((String, Int)) do
+    let b = month.budget
+    [("property tax", b.property_tax), ("income tax", b.income_tax), ("business tax", b.business_tax), ("trade", b.trade_income), ("tariffs", b.tariffs),
+      ("tolls", b.toll_income), ("parking", b.parking_income), ("fares", b.bus_fares), ("energy sales", b.energy_income), ("property sales", month.property_receipts),
+      ("construction", 0 - month.construction), ("debt payments", 0 - month.debt_service), ("roads and networks", 0 - b.infrastructure),
+      ("services", 0 - b.operations)]
+  end
+
+  pfn net(sample : NativeIntArr) : Int do S.get(sample, 1) + S.get(sample, 3) - S.get(sample, 2) - S.get(sample, 4) end
+  doc "How many people last month added and what most of it was. None before the first month ends."
+  fn people_change(c : Ur.Sim.City) : Option(Change) do
+    match c.population_history do
+      Nil -> None
+      Cons(last, rest) ->
+        let parts = [(S.get(last, 3), "moved in"), (S.get(last, 4), "moved out"), (S.get(last, 1), "born"), (S.get(last, 2), "died")]
+        let said = List.filter(parts, fn part ->
+          let (n, _) = part
+          n > 0)
+        let cause = List.fold_left(said, "", fn (text, part) ->
+          let (n, name) = part
+          text ++ (if text == "" do "" else ", " end) ++ int_to_string(n) ++ " " ++ name)
+        let before = match rest do
+          Cons(earlier, _) -> net(earlier)
+          Nil -> 0
+        end
+        Some({ value: net(last), before: before, cause: cause })
+    end
+  end
+
+  doc "Last month's result, and the line of the accounts that moved it most since the month before."
+  fn money_change(c : Ur.Sim.City) : Option(Change) do
+    match c.finance_history do
+      Nil -> None
+      Cons(last, rest) ->
+        let earlier = List.nth_opt(rest, 0)
+        let prior = match earlier do
+          Some(month) -> lines(month)
+          None -> List.map(lines(last), fn line ->
+            let (name, _) = line
+            (name, 0))
+        end
+        let (name, moved) = List.fold_left(List.zip(lines(last), prior), ("", 0), fn (best, pair) ->
+          let (line, old) = pair
+          let (name, amount) = line
+          let (_, was) = old
+          let (_, most) = best
+          if int_abs(amount - was) > int_abs(most) do (name, amount - was) else best end)
+        let before = match earlier do
+          Some(month) -> result(month)
+          None -> 0
+        end
+        Some({ value: result(last), before: before, cause: if moved == 0 do "" else signed(moved) ++ " " ++ name end })
+    end
+  end
+end

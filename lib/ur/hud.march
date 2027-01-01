@@ -535,10 +535,14 @@ mod Ur.Hud do
   end
   pfn challenge_guide(a : Strata.Ui.Ui, c : Ur.Sim.City, st : Ur.Sim.Stats, x : Float, y : Float, width : Float, paused : Bool) : Strata.Ui.Ui do
     let time = int_to_float(c.volcano_ms) /. 1000.0
-    let (title, instruction, detail) = Ur.LavaGoals.brief(c, st, time)
+    let eruption = Ur.LavaGoals.active(c)
+    let (title, instruction, detail) = if eruption do Ur.LavaGoals.brief(c, st, time) else Ur.ScenarioGoals.brief(c, st) end
     let seconds = int_to_string(Ur.LavaGoals.seconds_left(time))
-    let clock = if Ur.LavaGoals.over(c) do "ERUPTION OVER" else if Ur.Volcano.animating(time) do "ERUPTION  ·  " ++ seconds ++ " s LEFT"
-      else "ERUPTION IN " ++ seconds ++ " s" end end
+    let clock = if !eruption do
+      let name = if S.scenario(c) == 1 do "FLOOD" else "POLLUTION" end
+      if Ur.ScenarioGoals.over(c) do name ++ " OVER" else name ++ "  ·  " ++ int_to_string(Ur.ScenarioGoals.days_left(c)) ++ " DAYS LEFT" end
+    else if Ur.LavaGoals.over(c) do "ERUPTION OVER" else if Ur.Volcano.animating(time) do "ERUPTION  ·  " ++ seconds ++ " s LEFT"
+      else "ERUPTION IN " ++ seconds ++ " s" end end end
     let a = Theme.frame(a, x, y, width, 108.0, 47.0, Theme.accent())
     let a = label(a, x +. 12.0, y +. 8.0, 10.0, clock, false)
     let a = label(a, x +. 12.0, y +. 25.0, 17.0, title, true)
@@ -2760,7 +2764,7 @@ mod Ur.Hud do
     else a end
     let a = if st.startup_step > 0 && !sidebar_visible && !utility_open do
       starter_guide(a, st.startup_step, 18.0, 207.0, 402.0, paused)
-    else if Ur.LavaGoals.active(c) && !sidebar_visible && !utility_open do
+    else if S.scenario(c) > 0 && !sidebar_visible && !utility_open do
       challenge_guide(a, c, st, 18.0, 207.0, 402.0, paused)
     else a end end
     let a = sidebar(a, c, st, w, U.height(u), sidebar_visible, sidebar_tab, finance_view, crime_focus, council_focus, religion_site, religion_choice, layer, parcel_focus, reason, mx, my, paused, activity)

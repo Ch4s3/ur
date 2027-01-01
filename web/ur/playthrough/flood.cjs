@@ -1,4 +1,4 @@
-// Flood and canal checks: the flood notice and maps, the flood tools' plans, and a water taxi pair across a lock.
+// Flood and canal checks: the flood news and maps, the flood tools' plans, and a water taxi pair across a lock.
 // Usage: UR_PLAYWRIGHT=/path/to/node_modules/playwright [UR_SHOTS=dir] node flood.cjs <site url>
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.UR_PLAYWRIGHT ?? 'playwright');
@@ -46,8 +46,10 @@ async function play(browser, query, run) {
 }
 
 async function flood({ page, cash, shot, tool, reads }) {
-  await reads('#flood-alert', /^Flooding · \d+ parcels/);
-  await page.click('#flood-alert');
+  await reads('#news-open', /^\d+ streets and buildings are flooded/);
+  await page.click('#news-open');
+  await page.click('.news-go');
+  await page.click('[data-news="close"]');
   await reads('#layer-legend', /streets close.*buildings damaged.*flooded · deepest/);
   await page.mouse.move(330, 400);
   await reads('#cursor-label', /m of floodwater/);

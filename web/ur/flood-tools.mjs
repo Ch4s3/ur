@@ -282,15 +282,3 @@ export function floodSummary(tool, cells) {
   const water = flooded ? [`${count(flooded, 'parcel')} flooded`, `deepest ${metres(deepest)}`, `${count(streets, 'street')} closed`] : ['No floodwater'];
   return [...water, repairs ? `${repairs} under repair` : ''].filter(Boolean).join(' · ');
 }
-
-// The flood notice for the whole city, or '' when there is nothing to say.
-export function floodNotice(cells, [raining, stormIn]) {
-  let flooded = 0, repairs = 0;
-  for (let at = 0; at < cells.length; at += fields) {
-    if (cells[at]) flooded++;
-    if (cells[at + 2]) repairs++;
-  }
-  if (flooded) return [`Flooding · ${count(flooded, 'parcel')}`, repairs ? `${repairs} under repair` : ''].filter(Boolean).join(' · ');
-  if (repairs) return `Flood repairs · ${count(repairs, 'parcel')}`;
-  return !raining && stormIn === 1 ? 'Severe rain tomorrow' : '';
-}

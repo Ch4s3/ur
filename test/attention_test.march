@@ -1,0 +1,79 @@
+mod AttentionTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+  alias Ur.Attention as A
+
+  pfn show(items : List(Ur.Attention.Item)) : Unit needs IO.Console do
+    List.each(items, fn item -> Authority.must(println("  " ++ int_to_string(item.level) ++ " " ++ item.title ++ " | " ++ item.detail ++
+      " | lot " ++ int_to_string(item.lot) ++ " layer " ++ int_to_string(item.layer) ++ " tool " ++ int_to_string(item.tool) ++ " tab " ++ int_to_string(item.tab))))
+  end
+  pfn city(scenario : Int) : Ur.Sim.City do
+    match Ur.Scenario.challenge(scenario) do
+      Some(game) -> game.city
+      None -> S.new()
+    end
+  end
+  pfn items(c : Ur.Sim.City) : List(Ur.Attention.Item) do
+    let st = S.stats(c)
+    A.items(c, st, Ur.UtilityPlanning.alerts(Nil, st.utilities, 0))
+  end
+  pfn has(items : List(Ur.Attention.Item), text : String) : Bool do List.any(items, fn item -> String.contains(item.title, text)) end
+  pfn weight(item : Ur.Attention.Item) : Int do item.level * 10000 + item.size end
+  pfn ordered(items : List(Ur.Attention.Item)) : Bool do
+    let (sorted, _) = List.fold_left(items, (true, 90000), fn (seen, item) ->
+      let (sorted, last) = seen
+      (sorted && weight(item) <= last, weight(item)))
+    sorted
+  end
+
+  pfn sample(month : Int, births : Int, deaths : Int, arrived : Int, left : Int) : NativeIntArr do
+    let a = NativeArray.set_int(NativeArray.set_int(NativeArray.make_int(6, 0), 0, month), 1, births)
+    NativeArray.set_int(NativeArray.set_int(NativeArray.set_int(a, 2, deaths), 3, arrived), 4, left)
+  end
+  pfn month(budget : Ur.Sim.Budget, revenue : Int, expenditures : Int, construction : Int) : Ur.Sim.FinanceMonth do
+    { month: 1, revenue: revenue, expenditures: expenditures, budget: budget, construction: construction, property_receipts: 0, debt_service: 0 }
+  end
+
+  fn main() : Unit needs IO do
+    Test.assert_true(List.is_empty(items(S.new())), "an empty region needs nothing")
+
+    let flood = items(city(1))
+    show(flood)
+    Test.assert_true(has(flood, "flooded"), "the flood leads to flooded parcels")
+    Test.assert_true(ordered(flood), "the worst comes first")
+    let bay = items(city(3))
+    show(bay)
+    Test.assert_true(List.any(bay, fn item -> String.contains(item.title, "short of water") && item.tool == 9), "the bay needs a new water supply")
+    Test.assert_true(ordered(bay), "the worst comes first")
+
+    let town = city(3)
+    Test.assert_true(has(items({ town with cash: -5 }), "treasury is empty"), "an empty treasury is a problem")
+    Test.assert_true(!has(items({ town with cash: 90000000 }), "treasury"), "a full one is not")
+    let zoned = S.act(town, S.index(20, 19), 2)
+    Test.assert_true(S.undeveloped_zone(zoned, S.index(20, 19)), "a plot far from the street can be zoned")
+    let waiting = List.filter(items(zoned), fn item -> item.lot == S.index(20, 19))
+    show(waiting)
+    Test.assert_true(List.any(waiting, fn item -> item.tool == 1), "a plot with no street offers the street tool")
+
+    Test.assert_true(match A.people_change(town) do
+      None -> true
+      Some(_) -> false
+    end, "no month, no change")
+    match A.people_change({ town with population_history: [sample(2, 1, 0, 9, 2), sample(1, 0, 0, 3, 5)] }) do
+      None -> Test.assert_true(false, "two months have a change")
+      Some(change) ->
+        Test.assert_eq_int(change.value, 8, "last month's people")
+        Test.assert_eq_int(change.before, -2, "the month before")
+        Test.assert_eq_str(change.cause, "9 moved in, 2 moved out, 1 born", "what moved them")
+    end
+    let budget = (S.stats(town)).budget
+    match A.money_change({ town with finance_history: [month(budget, 100, 900, 700), month(budget, 100, 200, 0)] }) do
+      None -> Test.assert_true(false, "two months of accounts have a change")
+      Some(change) ->
+        Test.assert_eq_int(change.value, -800, "last month's result")
+        Test.assert_eq_int(change.before, -100, "the month before")
+        Test.assert_eq_str(change.cause, "-$700 construction", "the line that moved it")
+    end
+  end
+end

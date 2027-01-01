@@ -1,3 +1,4 @@
+import { hudPixels, screenSize } from './ui-scale.mjs';
 import { layoutDetailsText, readString } from './core.mjs?v=9';
 
 const names = ['Overview', 'Parcel', 'Services', 'Policy', 'Finance', 'Livability', 'Safety', 'Activity', 'Council', 'Market'];
@@ -21,8 +22,7 @@ function button(className, text) {
 }
 
 function viewport(compact) {
-  const screenWidth = document.documentElement.clientWidth;
-  const screenHeight = document.documentElement.clientHeight;
+  const { width: screenWidth, height: screenHeight } = screenSize();
   // Keep the desktop's full set of controls at readable sizes. Narrow
   // phones scroll a 588-pixel panel instead of scaling its text down.
   const w = Math.min(4096, compact ? Math.max(620, screenWidth) : screenWidth);
@@ -35,7 +35,7 @@ function viewport(compact) {
 }
 
 function paint(context, canvas, core, layout) {
-  const ratio = Math.min(devicePixelRatio || 1, 3);
+  const ratio = Math.min((devicePixelRatio || 1) / hudPixels(1), 3);
   const width = layout.width + shadow;
   const height = panelHeight + shadow;
   const pixelWidth = Math.round(width * ratio);
@@ -214,7 +214,7 @@ export function makeDetails(host, core, { draw, click, selectTab, close, pick, c
 
   function coordinates(event) {
     const rect = canvas.getBoundingClientRect();
-    return { x: layout.x + event.clientX - rect.left, y: layout.y + event.clientY - rect.top };
+    return { x: layout.x + hudPixels(event.clientX - rect.left), y: layout.y + hudPixels(event.clientY - rect.top) };
   }
 
   function dispatchAt(x, y, keyboard = false) {

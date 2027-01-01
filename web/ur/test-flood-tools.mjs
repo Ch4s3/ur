@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { floodNotice, tideAt, waterSystem, floodSummary, isFloodMap, outlookLabel, protection, waterCell, waterFamily, waterKey, waterLabel, waterLayer, waterMode,
+import { tideAt, waterSystem, floodSummary, isFloodMap, outlookLabel, protection, waterCell, waterFamily, waterKey, waterLabel, waterLayer, waterMode,
   waterPlanLabel } from './flood-tools.mjs';
 
 assert.equal(waterFamily(100), 'flood');
@@ -77,7 +77,4 @@ for (const tool of [33, 42, 99, 100, 101, 127, 128, 129, 130, 131, 132, 133, 156
 
 assert.equal(outlookLabel([0, 1, 236]), 'Severe rain tomorrow · Sea tomorrow 2.4 m');
 assert.equal(outlookLabel([0, 0, 80]), 'No severe rain for a week · Sea tomorrow 0.8 m');
-assert.equal(floodNotice(cells, [0, 0, 0]), 'Flooding · 1 parcel · 1 under repair');
-assert.equal(floodNotice(new Int16Array(9), [0, 1, 0]), 'Severe rain tomorrow');
-assert.equal(floodNotice(new Int16Array(9), [0, 3, 0]), '');
 console.log('Flood and canal tool checks passed');

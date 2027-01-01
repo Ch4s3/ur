@@ -56,14 +56,13 @@ suggestion. Choose **New island region** to enter a seed and set region options,
 or **Load city** from the title menu to choose a browser save. New Game also
 offers three paused scenarios in both the desktop and browser builds:
 
-- **Catastrophic flooding** starts during a coastal flood. Reconnect hilltop
-  power to the subway pumps and check access to the uphill school shelter.
+- **Catastrophic flooding** starts during a coastal flood. Get every household
+  home within 10 days. See [The flood and pollution scenarios](#the-flood-and-pollution-scenarios).
 - **Erupting volcano** gives a solar town 45 seconds before an eruption. Dig
   a trench to turn the lava into the sea, and back up the solar arrays before
   the ash cloud covers them. See [Volcanoes](#volcanoes).
 - **Extreme pollution** starts with smog over homes, failing fisheries and a
-  contaminated well. Inspect the fishing grounds and the water network to
-  see how the pollution affects catches and usable water supply.
+  contaminated well. You have 25 days to clean all three up.
 
 Drag to build or zone parcels. For planned streets
 and crossings, place pins and choose **Build** or press **Enter**. The layer
@@ -74,8 +73,28 @@ The inspector also lets you pause or resume eligible operations and adjust
 staffing targets. In 3D, choose **Tunnel cutaway** in Layers or press **T** to
 see beneath the terrain and water along road tunnels.
 
+### City news
+
+In the browser, the button at the top right names the worst problem in the city.
+Choose it or press **C** to open the list: red is urgent, amber is soon, and the
+rest can wait. It covers money running out, power, water and sewage shortages,
+flooding, fire damage, facilities with no road, pollution over homes, households
+about to leave, closed businesses, trash, unemployment, and zoned land that
+waits for something. Choose a row to go there and see the map that explains it.
+Many rows also have a button for the tool that helps. `Ur.Attention` decides
+what is on the list.
+
+Below it, **What changed** shows the change in people and money since yesterday
+and last month, with the main cause, demand that moved by 10 points or more in
+the month, and recent events.
+
+**Game menu / Text and sound** makes the text and panels up to 50% larger and
+sets the sound volume. Short sounds mark building, refused clicks, undo and new
+urgent problems.
+
 **Undo** or **Z** restores one of the last 16 building or facility edits, including the
-city's date before that edit. Open **Game menu** and choose **Save city** or
+city's date before that edit. In the browser, **Shift+Z** or the redo button puts back what you
+undid, until you make another edit or a day ends. The desktop game has no redo. Open **Game menu** and choose **Save city** or
 **Load city** to use one of three slots. Each snapshot includes the camera and
 date. New saves show the city name, a screenshot from the camera, the region seed, the
 treasury, the city date, and the local time they were saved. Choose an occupied
@@ -590,6 +609,32 @@ channel around the fully grown cone, aiming for 24 metres of open water
 and allowing about 19 metres where the map is tight. A region with no
 suitable site skips the submarine vent.
 
+### The flood and pollution scenarios
+
+Both start paused, and a goals panel shows the days left. Each goal gives its
+status and a remedy, with buttons that move the camera and pick the tool. You
+win when all goals are met at the end of a day. If the days run out first, the
+panel says what was left undone and you can keep playing. Crews finish any
+public building in one day until then. `Ur.ScenarioGoals` holds the rules.
+
+**Catastrophic flooding** gives you 10 days:
+
+1. **Pump out the subway.** Its pumps have no power. Drag a power line from the
+   solar array on the hill to the street, over the gold parcels.
+2. **Drain the flooded blocks.** Drag **Emergency pumping** over them.
+3. **Bring every household home.** Repairs start once the ground is dry.
+
+Left alone, the town takes 11 days to recover, and you lose.
+
+**Extreme pollution** gives you 25 days:
+
+1. **Give every building clean water.** The well stands in contaminated soil.
+   Build another source and pipe it to the main.
+2. **Clear the smog.** Fit the gas station with an exhaust filter or replace it.
+3. **Keep sewage away from the fishing docks.** The sea carries sewage 8 parcels.
+   Build a water recycling plant and clear the outfall, or move the outfall
+   further away.
+
 ### The eruption scenario
 
 **New game / Erupting volcano** starts paused. The town stands on the shore at
@@ -929,9 +974,8 @@ parcels, so you can see a gap before you pay. The wall skips any land it
 crosses. Drag **Upgrade storm drainage** over a block to drain every street in
 it. **Emergency pumping** works over an area too, with separate **Order pumps**
 and **Stop pumps** buttons, and counts the parcels that have no power. The
-planner also shows the next severe rain and tomorrow's sea. A notice at the top
-right reports flooding, repairs, or severe rain due tomorrow. Click it to open
-the flood map.
+planner also shows the next severe rain and tomorrow's sea. [City news](#city-news)
+reports flooding, repairs, and severe rain due tomorrow.
 
 **Layers → Flood depth** uses the depths that matter: streets close at 0.5 m and
 buildings are damaged at 1 m. **Layers → Floodplain** shows how deep a severe

@@ -1,3 +1,4 @@
+import { hudPixels, screenSize } from './ui-scale.mjs';
 import { readString } from './core.mjs?v=3';
 
 // Ur.Hud.truck_popup for the browser: the trash truck's popup beside the truck,
@@ -105,18 +106,18 @@ export function createTruckPopup({ core, canvas, host, camera }) {
       field('meter').value = truck.load;
       field('status').textContent = truck.status;
       field('destination').textContent = truck.destination;
-      const page = document.documentElement.clientWidth, tall = document.documentElement.clientHeight;
-      const x = rect.left + truck.x, y = rect.top + truck.y;
+      const { width: page, height: tall } = screenSize();
+      const x = hudPixels(rect.left + truck.x), y = hudPixels(rect.top + truck.y);
       const width = page < 350 ? page - 16 : 326;
       popup.style.left = `${Math.max(8, x + width + 20 <= page ? x + 10 : page - width - 8)}px`;
       popup.style.top = `${Math.max(125, Math.min(tall - 303, y))}px`;
       popup.style.visibility = x >= 0 && x <= page + 40 && y >= -40 && y <= tall && page > 240 && tall > 337 ? '' : 'hidden';
       popup.hidden = false;
       overlay.setAttribute('viewBox', `0 0 ${w} ${h}`);
-      overlay.style.left = `${rect.left}px`;
-      overlay.style.top = `${rect.top}px`;
-      overlay.style.width = `${w}px`;
-      overlay.style.height = `${h}px`;
+      overlay.style.left = `${hudPixels(rect.left)}px`;
+      overlay.style.top = `${hudPixels(rect.top)}px`;
+      overlay.style.width = `${hudPixels(w)}px`;
+      overlay.style.height = `${hudPixels(h)}px`;
       overlay.replaceChildren(...truckLegs(core, w, h, view).map(([ax, ay, bx, by, colour]) => {
         const line = document.createElementNS(svgNamespace, 'line');
         line.setAttribute('x1', ax); line.setAttribute('y1', ay); line.setAttribute('x2', bx); line.setAttribute('y2', by);

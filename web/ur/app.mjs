@@ -16,13 +16,22 @@ import { cameraAction, createHeldKeys, dragZoom, wheelFactor } from './camera-co
 import { createDayGate } from './day-gate.mjs';
 import { createChain } from './road-chain.mjs';
 import { earthworkOf, earthworks, heightKey, heightLabel, planLabel, terrainLayer } from './terrain.mjs';
-import { drawnTide, floodNotice, floodSummary, isFloodMap, isPumping, levelName, outlookLabel, waterCell, waterFamily, waterHelp, waterKey, waterLabel, waterLayer,
+import { drawnTide, floodSummary, isFloodMap, isPumping, levelName, outlookLabel, waterCell, waterFamily, waterHelp, waterKey, waterLabel, waterLayer,
   waterMode, waterPlanLabel, waterSystem } from './flood-tools.mjs';
 import { goalMark, goalTools, heading as lavaHeading, lavaKey, lavaLayer, lavaPhase, planNote, plantSite, readLava, trenchLots,
   trenchSites } from './lava-goals.mjs';
+import { createCityNews, dayChange, demandChange, moneyLine, monthLine, newlyUrgent, peopleLine } from './city-news.mjs';
+import { goalSites, goalsHeading, readAttention, readGoals, readNews } from './report.mjs';
+import { createSound, volumeNames } from './sound.mjs';
+import { hudPixels, scaleChoice, scaleNames, screenSize, setScale, startScale } from './ui-scale.mjs';
 import { createCitizenPanel } from './citizen.mjs';
 import { createTruckPopup } from './truck.mjs';
 import { createUtilityInspector } from './utility-inspector.mjs';
+
+// Reading localStorage throws where the browser blocks it.
+function safeStorage() {
+  try { return window.localStorage; } catch { return null; }
+}
 
 const canvas = document.querySelector('#world');
 const status = document.querySelector('#status');
@@ -44,7 +53,7 @@ const starterDetail = document.querySelector('#starter-detail');
 const starterProgress = document.querySelector('#starter-progress');
 const starterTools = document.querySelector('#starter-tools');
 const starterPaused = document.querySelector('#starter-paused');
-const lavaPanel = document.querySelector('#lava-goals');
+const goalsPanel = document.querySelector('#scenario-goals');
 const cameraHint = document.querySelector('#camera-controls');
 const starterDismiss = document.querySelector('#starter-dismiss');
 const parcel = document.querySelector('#parcel');
@@ -84,7 +93,9 @@ const planClearance = document.querySelector('#plan-clearance');
 const planProfile = document.querySelector('#plan-profile');
 const planOptions = document.querySelector('#plan-options');
 const planMessage = document.querySelector('#plan-message');
-const floodAlert = document.querySelector('#flood-alert');
+const redoButton = document.querySelector('#redo');
+const newsButton = document.querySelector('#news-open');
+startScale();
 const cursorLabel = document.querySelector('#cursor-label');
 const planBuild = document.querySelector('#plan-build');
 const planRemove = document.querySelector('#plan-remove');
@@ -167,6 +178,9 @@ try {
   let preview = null, layerColors = null, hovered = -1;
   // The eruption scenario, the same with the previewed plan built, and the map it is drawn on.
   let lava = null, lavaPlan = null, lavaSecond = -1, lavaMap = null;
+  // The flood or pollution scenario's goals (report.mjs). A city has these, the eruption's, or neither.
+  let town = null;
+  const sound = createSound(safeStorage());
   let eruption, eruptionRevision = -1;
   let inspectedLot = -1, inspectedHour = -1, timedInspection = false;
   let bypassSnap = false, snap = true;
@@ -471,6 +485,7 @@ try {
     updateEmergencyActions();
     if (!comparison) {
       undoButton.disabled = locked || saving || loading || core.ur_undo_count() === 0;
+      redoButton.disabled = locked || saving || loading || core.ur_redo_count() === 0;
       loadButton.disabled = Boolean(demo) || locked || saving || loading;
       webMenu.disabled = loadButton.disabled;
       saveButton.disabled = locked || Boolean(demo) || saving || loading;
@@ -527,11 +542,26 @@ try {
     return lavaMap.colors;
   }
   function refreshLava() {
+    const open = goalsOpen();
     lava = comparison ? null : readLava(core);
+    town = comparison || lava ? null : readGoals(core);
     lavaPlan = null;
     lavaSecond = lava?.seconds ?? -1;
-    if (founded) render.desktop.sites?.(trenchSites(lava));
-    showLavaGoals();
+    if (founded) render.desktop.sites?.(lava ? trenchSites(lava) : goalSites(town, width * depth));
+    showGoals();
+    // The scenario ended while it was being played.
+    if (open && goalsOpen() === false) sound.play(goalsView().goals.some(goal => goal.met === 2) ? 'warn' : 'done');
+  }
+  // True while a scenario is being played, false after its end, and null in any other city.
+  const goalsOpen = () => lava ? lava.phase !== lavaPhase.over : town ? !town.over : null;
+  // What the goals panel shows, for whichever scenario this is.
+  function goalsView() {
+    if (lava) {
+      const over = lava.phase === lavaPhase.over;
+      return { heading: lavaHeading(lava), phase: lava.phase, over,
+        goals: lava.goals.map((goal, index) => ({ ...goal, lot: plantSite(lava), tools: goalTools[over ? 0 : index] })) };
+    }
+    return town && { heading: goalsHeading(town), phase: town.over ? lavaPhase.over : lavaPhase.erupting, over: town.over, goals: town.goals };
   }
   // What the previewed plan would do to the lava.
   function planLava(report) {
@@ -539,19 +569,22 @@ try {
     lavaPlan = report?.valid && report.changed ? readLava(core, true) : null;
     render.desktop.sites?.(trenchSites(lavaPlan ?? lava));
   }
-  function showLavaGoals() {
-    lavaPanel.hidden = !lava;
-    if (!lava) return;
+  function showGoals() {
+    const view = goalsView();
+    goalsPanel.hidden = !view;
+    if (!view) return;
     const text = (element, value) => { if (element.textContent !== value) element.textContent = value; };
-    text(lavaPanel.querySelector('summary'), lavaHeading(lava));
-    lavaPanel.dataset.phase = lava.phase;
-    const list = lavaPanel.querySelector('ol');
-    if (list.childElementCount !== lava.goals.length || list.dataset.phase !== String(lava.phase === lavaPhase.over)) {
-      list.dataset.phase = String(lava.phase === lavaPhase.over);
-      list.replaceChildren(...lava.goals.map((_, index) => makeLavaGoal(lava.phase === lavaPhase.over ? 0 : index)));
+    text(goalsPanel.querySelector('summary'), view.heading);
+    goalsPanel.dataset.phase = view.phase;
+    const list = goalsPanel.querySelector('ol');
+    const tools = JSON.stringify([view.over, view.goals.map(goal => goal.tools)]);
+    if (list.dataset.tools !== tools) {
+      list.dataset.tools = tools;
+      list.replaceChildren(...view.goals.map((goal, index) => makeGoal(goal.tools, index)));
     }
-    const current = lava.goals.findIndex(goal => goal.met === 0);
-    lava.goals.forEach((goal, index) => {
+    const current = view.goals.findIndex(goal => goal.met === 0);
+    const trench = lava && trenchLots(lava).length > 0;
+    view.goals.forEach((goal, index) => {
       const item = list.children[index];
       item.dataset.met = goal.met;
       item.dataset.current = String(index === current);
@@ -559,27 +592,27 @@ try {
       text(item.querySelector('strong'), goal.title);
       text(item.querySelector('.goal-status'), goal.status);
       text(item.querySelector('.goal-remedy'), goal.remedy);
-      const trench = trenchLots(lava).length > 0;
       for (const button of item.querySelectorAll('button')) {
-        button.hidden = button.dataset.goalTool === 'trench' ? !trench : goal.met !== 0;
+        button.hidden = button.dataset.goalTool === 'trench' ? !trench : goal.met !== 0 && !view.over;
       }
     });
-    const key = lavaPanel.querySelector('.lava-key');
+    const key = goalsPanel.querySelector('.lava-key');
+    key.hidden = !lava;
     if (!key.childElementCount) key.append(...lavaKey.map(({ colors: [color], label }) => {
       const item = document.createElement('span'), swatch = document.createElement('i');
       swatch.style.background = `rgb(${color})`;
       item.append(swatch, label);
       return item;
     }));
-    const paused = lavaPanel.querySelector('.goal-paused');
+    const paused = goalsPanel.querySelector('.goal-paused');
     paused.hidden = activeSpeed() > 0;
     text(paused, `Paused. You can build now. ${narrow.matches ? 'Tap 1x' : 'Press Space'} to start time.`);
   }
-  function makeLavaGoal(index) {
+  function makeGoal(tools, index) {
     const item = document.createElement('li');
     item.innerHTML = '<span class="goal-mark" aria-hidden="true"></span><div><strong></strong><p class="goal-status"></p><p class="goal-remedy"></p><div class="goal-tools"></div></div>';
     const names = new Map(readCatalog(core).filter(row => row.kind < 6).map(row => [row.tool, row.name]));
-    for (const tool of goalTools[index]) {
+    for (const tool of tools) {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.goalTool = tool;
@@ -587,14 +620,17 @@ try {
       if (!button.textContent) continue;
       button.addEventListener('click', () => {
         if (tool === 'trench') return digTrench();
-        const site = plantSite(lava);
-        if (site >= 0) focusDetailsLot(site);
-        toolbar.close();
-        toolbar.pickTool(tool);
+        pickToolAt(tool, goalsView()?.goals[index]?.lot ?? -1);
       });
       item.querySelector('.goal-tools').append(button);
     }
     return item;
+  }
+  // Look at a parcel with a tool ready and the drawer out of the way.
+  function pickToolAt(tool, lot) {
+    if (lot >= 0) focusDetailsLot(lot);
+    toolbar.close();
+    toolbar.pickTool(tool);
   }
   // Show the ridge with the terrain tool ready: Set height at 1 m.
   function digTrench() {
@@ -658,8 +694,9 @@ try {
   }
 
   function placeInspection(parcels) {
-    const w = document.documentElement.clientWidth, h = document.documentElement.clientHeight;
-    const rect = canvas.getBoundingClientRect();
+    const { width: w, height: h } = screenSize();
+    const box = canvas.getBoundingClientRect();
+    const rect = { left: hudPixels(box.left), top: hudPixels(box.top), width: hudPixels(box.width), height: hudPixels(box.height) };
     const col = inspectedLot % width, row = Math.floor(inspectedLot / width);
     const dx = col * 8 + 4 - camera.cx, dz = row * 8 + 4 - camera.cz;
     const height = parcels[inspectedLot * 3] * 0.25 - 3;
@@ -869,7 +906,8 @@ try {
       if (cardLayer(selected)) showLayer(selected);
     }
     if (waterTool) readWater();
-    updateFloodNotice();
+    refreshTide();
+    refreshNews();
     details.refresh();
     utilityInspector.refresh();
   }
@@ -940,7 +978,7 @@ try {
     } else refreshLava();
   }
   function updateStarterPause() {
-    if (lava) showLavaGoals();
+    if (lava || town) showGoals();
     starterPaused.hidden = !founded || activeSpeed() > 0;
     starterPaused.textContent = narrow.matches ? 'Paused. Tap 1x to start time.' : 'Paused. Press Space to start time.';
   }
@@ -1082,7 +1120,11 @@ try {
       const [cx, cz, zoom, yaw] = new Float64Array(core.memory.buffer, core.ur_saved_camera(), 4);
       resetCity({ cx, cz, zoom, yaw }, briefing, name);
       // Open on the goals, with no tool over the town.
-      if (lava) toolbar.close();
+      if (lava || town) {
+        toolbar.close();
+        // The panel says it all, and more.
+        status.textContent = '';
+      }
       return true;
     } catch (error) {
       stopSimulation(error);
@@ -1152,13 +1194,17 @@ try {
     }
   }
 
-  function undoCity() {
-    if (failed || settling || saving || loading || !core.ur_undo_count()) return;
+  // Undo, or redo with [forward].
+  function undoCity(forward = false) {
+    if (failed || settling || saving || loading || !(forward ? core.ur_redo_count() : core.ur_undo_count())) return;
     try {
       const previousMonth = snapshot().stats[1];
-      if (!commands.undo()) return;
-      // Undo took back the chain's last segment: it carries on from the end before it.
-      if (chaining() && chain.segments > 0) chain.undo();
+      if (!(forward ? commands.redo() : commands.undo())) return;
+      sound.play(forward ? 'redo' : 'undo');
+      // Undo took back the chain's last segment: it carries on from the end before it. Redo can't say where
+      // the chain stood, so the next click starts a new one.
+      if (chaining() && forward) chain.cancel();
+      else if (chaining() && chain.segments > 0) chain.undo();
       tappedLot = -1;
       truckPopup.close();
       citizenPanel.close();
@@ -1178,7 +1224,8 @@ try {
         Object.assign(camera, initialCamera);
         status.textContent = 'Harbour founding undone.';
       } else {
-        status.textContent = month < previousMonth ? `City restored to month ${month}.` : 'Last city edit undone.';
+        status.textContent = forward ? 'Last undone edit is back.' :
+          month < previousMonth ? `City restored to month ${month}.` : 'Last city edit undone.';
       }
       rebuildScene();
       draw();
@@ -1216,9 +1263,12 @@ try {
       settling = false;
       clock = core.ur_initial_clock() / 1000 + remaining;
       core.ur_set_street_clock(clock);
+      calendar = readCalendar(core);
+      daySettled();
       refreshToolbar();
       refreshInspection();
-      const settled = monthly ? `Month ${snapshot().stats[1]} settled.` : previousStatus;
+      const moved = monthly ? monthLine(readNews(core)) : '';
+      const settled = monthly ? `Month ${snapshot().stats[1]} settled.${moved ? ` ${moved}.` : ''}` : previousStatus;
       status.textContent = core.ur_sand_day() > sandDay ? 'A coastal storm passed.' : settled;
       if (core.ur_day_scene_changed()) rebuildScene(false, false, true);
       draw(hovered);
@@ -1259,9 +1309,11 @@ try {
     try {
       if (!commands.found(lot)) {
         status.textContent = 'Choose a gold shoreline parcel.';
+        sound.play('refuse');
         return;
       }
       const { stats } = snapshot();
+      sound.play('build');
       clock = core.ur_initial_clock() / 1000;
       focusOnHarbour(stats[0]);
       refreshToolbar();
@@ -1697,18 +1749,82 @@ try {
       planOptions.append(outlook);
     }
   }
-  // Floodwater, repairs or a storm due tomorrow, beside the emergency notices. It opens the flood map.
-  floodAlert.addEventListener('click', () => toolbar.activate(floodAlert.textContent.startsWith('Severe') ? 33 : 42, 7));
-  function updateFloodNotice() {
-    let notice = '';
-    if (founded && !comparison && core.ur_read_water(0)) {
-      const cells = new Int16Array(core.memory.buffer, core.ur_water_cells(), width * depth * 9).slice();
-      const outlook = readOutlook();
-      waterDay = outlook[6];
-      notice = floodNotice(cells, outlook);
-    }
-    floodAlert.hidden = !notice;
-    if (floodAlert.textContent !== notice) floodAlert.textContent = notice;
+  // The sea is drawn at the tide of this day.
+  function refreshTide() {
+    if (founded && !comparison && core.ur_read_water(0)) waterDay = readOutlook()[6];
+  }
+
+  // The City news panel: open problems, and what the last day and month changed.
+  const toolNames = new Map();
+  const cityNews = createCityNews({
+    button: newsButton, panel: document.querySelector('#city-news'),
+    toolName: tool => toolNames.get(tool) ?? '',
+    onOpen() {
+      if (details.isOpen()) closeDetails();
+      closeInspection();
+    },
+    onGo(item) {
+      if (narrow.matches) cityNews.close();
+      if (item.tab >= 0) {
+        cityNews.close();
+        showDetails(item.tab);
+        return;
+      }
+      if (item.layer > 0) {
+        if (!(selected?.kind === 6 && selected.tool === item.layer)) toolbar.activate(item.layer, 7);
+      } else if (buildingTool()) toolbar.clear();
+      if (item.lot < 0) return;
+      focusDetailsLot(item.lot);
+      if (utilityLayer()) utilityInspector.open(item.lot);
+      else if (!cityNews.isOpen) refreshInspection(item.lot);
+      draw(hovered);
+    },
+    onTool(item) {
+      if (narrow.matches) cityNews.close();
+      pickToolAt(item.tool, item.lot);
+    },
+  });
+  // Readings at the last day and month that settled, kept only while the page is open. A reading from any
+  // other day, after an undo or a load, is not compared.
+  let dayReading = null, monthReading = null, settledDay = null, settledMonth = [];
+  function cityReading() {
+    const { residents, housing, shops, work } = readOverview(core);
+    const { stats } = snapshot();
+    return { date: stats[1] * calendar.daysPerMonth + calendar.day, month: stats[1], cash: stats[2], residents, housing, shops, work };
+  }
+  function daySettled() {
+    const now = cityReading();
+    settledDay = dayReading?.date === now.date - 1 ? { date: now.date, text: dayChange(dayReading, now) } : null;
+    dayReading = now;
+    if (monthReading?.month === now.month) return;
+    settledMonth = monthReading?.month === now.month - 1 ? demandChange(monthReading, now) : [];
+    monthReading = now;
+  }
+  let newsRead = false;
+  function forgetNews() {
+    dayReading = monthReading = settledDay = null;
+    settledMonth = [];
+    newsRead = false;
+    cityNews.close();
+  }
+  function refreshNews() {
+    newsButton.hidden = !founded || comparison;
+    if (newsButton.hidden) return cityNews.close();
+    toolNames.clear();
+    for (const row of readCatalog(core)) if (row.kind < 6 && !row.lock) toolNames.set(row.tool, row.name);
+    const items = readAttention(core), { people, money, events } = readNews(core);
+    const now = cityReading();
+    dayReading ??= now;
+    monthReading ??= now;
+    if (newsRead && newlyUrgent(cityNews.items, items).length) sound.play('warn');
+    newsRead = true;
+    const changes = [];
+    if (settledDay?.date === now.date) changes.push(['Since yesterday', settledDay.text]);
+    if (people) changes.push(['People last month', peopleLine(people)]);
+    if (money) changes.push(['Money last month', moneyLine(money)]);
+    if (settledMonth.length) changes.push(['Demand', settledMonth.join(' ')]);
+    if (!changes.length) changes.push(['First day', 'Changes show here after each day and month.']);
+    cityNews.update(items, changes, events.slice(0, 4));
   }
 
   // The road and canal mode bar: how the next segment is placed, with Upgrade and Advanced for streets.
@@ -1788,6 +1904,7 @@ try {
   }
   // A click that can't build: show why and shake the label.
   function refuse() {
+    sound.play('refuse');
     updateCursorLabel();
     if (cursorLabel.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     cursorLabel.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(0)' }],
@@ -1824,6 +1941,7 @@ try {
         refuse();
         return;
       }
+      sound.play(selected.icon === 'clear' ? 'clear' : 'build');
       chain.built(report.end >= 0 ? report.end : plan.target, { metres: report.tileCount * 8, cost: report.cost });
       tappedLot = -1;
       chainReport = null;
@@ -1953,9 +2071,9 @@ try {
   // Beside the cursor, and on its other side near the right and bottom edges.
   function placeCursorLabel() {
     const { offsetWidth: w, offsetHeight: h } = cursorLabel;
-    const { clientWidth, clientHeight } = document.documentElement;
-    const x = cursorX + 18 + w <= clientWidth ? cursorX + 18 : cursorX - 18 - w;
-    const y = cursorY + 18 + h <= clientHeight ? cursorY + 18 : cursorY - 18 - h;
+    const screen = screenSize(), left = hudPixels(cursorX), top = hudPixels(cursorY);
+    const x = left + 18 + w <= screen.width ? left + 18 : left - 18 - w;
+    const y = top + 18 + h <= screen.height ? top + 18 : top - 18 - h;
     cursorLabel.style.left = `${Math.max(0, x)}px`;
     cursorLabel.style.top = `${Math.max(0, y)}px`;
   }
@@ -1963,6 +2081,8 @@ try {
   function chooseTool(card, retainPins = false) {
     const previousPins = retainPins && selected?.kind === 2 ? pins : [];
     selected = card;
+    // The plan panel opens where the news is.
+    if (buildingTool()) cityNews.close();
     if (card) closeInspection();
     earthwork = card?.kind === 1 ? earthworkOf(card.tool) : null;
     waterTool = isFloodMap(card) || (card?.kind < 6 && waterFamily(card.tool)) ? card.tool : 0;
@@ -2077,6 +2197,7 @@ try {
       const report = makePlan(request, commit);
       if (!report) return;
       if (report.committed) {
+        sound.play(selected.icon === 'clear' ? 'clear' : 'build');
         const name = selected.name;
         // Say what was graded, from the heights before the plan was built.
         const graded = earthwork ? `${name}: ${planLabel({ ...report, explanation: '' }, before, earthwork)}.` : '';
@@ -2097,7 +2218,7 @@ try {
       } else {
         if (commit === 1 && report.valid && report.changed && report.explanation && [19, 27].includes(selected.tool)) {
           pendingCut = request;
-        }
+        } else if (commit && !report.valid) sound.play('refuse');
         showPlan(report);
         updatePlanActions();
       }
@@ -2565,7 +2686,16 @@ try {
       else rebuildScene(true, true);
     },
     changed: () => { lastFrame = undefined; },
+    settings: [
+      { name: 'Text and panel size', choices: scaleNames, value: scaleChoice(), change: setScale },
+      { name: 'Sound volume', choices: volumeNames, value: sound.volume, change(value) {
+        sound.setVolume(value);
+        sound.unlock();
+        sound.play('build');
+      } },
+    ],
   });
+  for (const kind of ['pointerdown', 'keydown']) window.addEventListener(kind, () => sound.unlock(), { capture: true });
   for (const button of speedButtons) {
     button.addEventListener('click', event => {
       setSpeed(Number(button.dataset.speed));
@@ -2578,7 +2708,8 @@ try {
     if (status.textContent === foundedNotice) status.textContent = '';
   });
   document.addEventListener('visibilitychange', () => { lastFrame = undefined; });
-  undoButton.addEventListener('click', undoCity);
+  undoButton.addEventListener('click', () => undoCity());
+  redoButton.addEventListener('click', () => undoCity(true));
   gameMenuButton.addEventListener('click', () => gameMenu.open());
   detailsButton.addEventListener('click', () => {
     if (details.isOpen()) {
@@ -2652,7 +2783,7 @@ try {
     redrawCamera();
   }
   function placeUndo() {
-    (narrow.matches ? toolDock : desktopActions).append(undoButton);
+    (narrow.matches ? toolDock : desktopActions).append(undoButton, redoButton);
     planBuild.textContent = narrow.matches ? 'Build' : 'Build [Enter]';
     planSnap.textContent = narrow.matches ? 'Snap' : 'Snap [N]';
     if (!planHelp.hidden) planHelp.textContent = instructions();
@@ -2693,7 +2824,7 @@ try {
     // A focused button still takes its own keys: its click waits in the gate.
     const command = event.ctrlKey || event.metaKey;
     const own = event.target.closest?.('button, [role="button"], a');
-    if (command ? !['z', 's'].includes(event.key.toLowerCase())
+    if (command ? !['z', 'y', 's'].includes(event.key.toLowerCase())
       : !(event.key.length === 1 || ['Escape', 'Enter', 'Backspace'].includes(event.key) ||
         (document.activeElement === canvas && (event.key === 'F5' || (event.key === 'Tab' && !event.shiftKey))))) return;
     if (own && [' ', 'Enter'].includes(event.key)) return;
@@ -2725,9 +2856,10 @@ try {
 
   function pressKey(event) {
     if (failed || saving || loading || gameMenu.isOpen()) return;
-    if (event.key.toLowerCase() === 'z' && !event.shiftKey && !undoButton.disabled) {
+    const pressed = event.key.toLowerCase(), command = event.ctrlKey || event.metaKey;
+    if (pressed === 'z' || (pressed === 'y' && command)) {
       event.preventDefault();
-      undoCity();
+      undoCity(pressed === 'y' || event.shiftKey);
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.shiftKey) {
@@ -2767,6 +2899,11 @@ try {
     if (key === 'v' && chainTool()) {
       event.preventDefault();
       nextChainMode();
+      return;
+    }
+    if (key === 'c' && !newsButton.hidden) {
+      event.preventDefault();
+      newsButton.click();
       return;
     }
     if (key === 'n' && !planSnap.hidden) {

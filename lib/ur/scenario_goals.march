@@ -1,0 +1,247 @@
+-- The goals of the flood and pollution scenarios. Ur.LavaGoals has the eruption's.
+--
+-- A city's [challenge] holds the scenario and its state (see Ur.Sim.scenario):
+-- 100000 + the day it must be settled by while the flood is being fought, and
+-- 200000 + the result afterwards; 300000 and 400000 are the same for pollution.
+-- A result is the days taken, or 100 + what was left undone when time ran out.
+mod Ur.ScenarioGoals do
+  alias Ur.Sim as S
+
+  -- met: 0 to do, 1 done, 2 failed. [lot] is where to look and [tools] what helps.
+  type Goal = { met : Int, title : String, status : String, remedy : String, lot : Int, tools : List(Int) }
+  type Report = { scenario : Int, over : Bool, days : Int, goals : List(Goal) }
+
+  fn flood_days() : Int do 10 end
+  fn pollution_days() : Int do 25 end
+  pfn limit(c : Ur.Sim.City) : Int do if S.scenario(c) == 1 do flood_days() else pollution_days() end end
+
+  fn start_flood(c : Ur.Sim.City) : Ur.Sim.City do { c with challenge: 100000 + S.absolute_day(c) + flood_days() } end
+  fn start_pollution(c : Ur.Sim.City) : Ur.Sim.City do { c with challenge: 300000 + S.absolute_day(c) + pollution_days() } end
+
+  fn active(c : Ur.Sim.City) : Bool do S.scenario(c) == 1 || S.scenario(c) == 3 end
+  fn over(c : Ur.Sim.City) : Bool do active(c) && !S.scenario_active(c) end
+  fn days_left(c : Ur.Sim.City) : Int do if over(c) do 0 else c.challenge % 100000 - S.absolute_day(c) end end
+
+  pfn counted(n : Int, one : String, many : String) : String do
+    int_to_string(n) ++ " " ++ (if n == 1 do one else many end)
+  end
+  pfn lots(test : Int -> Bool) : List(Int) do List.filter(List.range(0, S.count()), test) end
+  pfn first(found : List(Int), other : Int) : Int do
+    match found do
+      Cons(lot, _) -> lot
+      Nil -> other
+    end
+  end
+  pfn metres(quarters : Int) : String do
+    let part = match quarters % 4 do
+      1 -> ".25"
+      2 -> ".5"
+      3 -> ".75"
+      _ -> ""
+    end
+    int_to_string(quarters / 4) ++ part ++ " m"
+  end
+
+  -- The flood: the array on the hill, the station its power should reach, and the homes by the water.
+
+  doc "The hilltop solar array that a power line should join to the street."
+  fn backup() : Int do S.index(7, 19) end
+  fn street() : Int do S.index(9, 19) end
+  doc "The first and last parcel of the blocks to pump."
+  fn flooded_blocks() : (Int, Int) do (S.index(8, 19), S.index(10, 21)) end
+
+  pfn joined(c : Ur.Sim.City) : Bool do S.get(c.grid, backup()) > 0 && S.get(c.grid, S.index(8, 19)) > 0 end
+
+  pfn flood_goals(c : Ur.Sim.City) : List(Goal) do
+    let station = first(lots(fn lot -> S.get(c.subway_water, lot) > 0), -1)
+    let deep = List.fold_left(List.range(0, S.count()), 0, fn (sum, lot) -> sum + S.get(c.subway_water, lot))
+    let subway = if station < 0 do
+      { met: 1, title: "Pump out the subway", status: "The station is dry.", remedy: "", lot: -1, tools: Nil }
+    else if joined(c) do
+      { met: 0, title: "Pump out the subway", status: "The solar array runs the pumps. They start when the severe rain stops.",
+        remedy: "Let time run.", lot: station, tools: Nil }
+    else
+      { met: 0, title: "Pump out the subway", status: "The station is flooded and its pumps have no power.",
+        remedy: "Drag a power line from the solar array on the hill to the street.", lot: S.index(8, 19), tools: [26] }
+    end end
+    let wet = lots(fn lot -> S.get(c.buildings, lot) > 0 && S.surface_flood(c, lot) > 0)
+    let worst = List.fold_left(wet, 0, fn (most, lot) -> Math.max_int(most, S.surface_flood(c, lot)))
+    let unpumped = List.filter(wet, fn lot -> S.get(c.pump_orders, lot) == 0)
+    let blocks = if List.is_empty(wet) do
+      { met: 1, title: "Drain the flooded blocks", status: "No building stands in water.", remedy: "", lot: -1, tools: Nil }
+    else
+      let status = counted(List.length(wet), "building stands", "buildings stand") ++ " in up to " ++ metres(worst) ++ " of water."
+      if List.is_empty(unpumped) do
+        { met: 0, title: "Drain the flooded blocks", status: status ++ " Pumps are ordered.",
+          remedy: if joined(c) do "They start when the severe rain stops." else "They need power. Join the solar array to the street." end,
+          lot: first(wet, -1), tools: Nil }
+      else
+        { met: 0, title: "Drain the flooded blocks", status: status,
+          remedy: "Order emergency pumping over the flooded blocks. Repairs start once the ground is dry.", lot: first(unpumped, -1), tools: [101] }
+      end
+    end
+    let away = displaced(c)
+    let home = { met: if away == 0 do 1 else 0 end, title: "Bring every household home",
+      status: if away == 0 do "Every household is home." else counted(away, "household is", "households are") ++ " out of their homes until repairs finish." end,
+      remedy: "", lot: first(lots(fn lot -> S.displaced_homes(c, lot) > 0), -1), tools: Nil }
+    [subway, blocks, home]
+  end
+  fn displaced(c : Ur.Sim.City) : Int do
+    List.fold_left(List.range(0, S.count()), 0, fn (sum, lot) -> sum + S.displaced_homes(c, lot))
+  end
+
+  -- Pollution: short of clean water, smog from the gas station, and sewage beside the fishing docks.
+
+  fn smog_limit() : Int do 30 end
+  pfn docks(c : Ur.Sim.City) : List(Int) do lots(fn lot -> S.get(c.plants, lot) == 6) end
+  pfn apart(a : Int, b : Int) : Int do
+    int_abs(a % S.width() - b % S.width()) + int_abs(a / S.width() - b / S.width())
+  end
+  -- The sea carries pollution 8 parcels (Ur.Sim.pollution_at).
+  pfn beside_docks(c : Ur.Sim.City) : List(Int) do
+    let docks = docks(c)
+    lots(fn lot -> S.get(c.plants, lot) == 11 && List.any(docks, fn dock -> apart(lot, dock) <= 8))
+  end
+  pfn water_short(c : Ur.Sim.City, report : Ur.Sim.UtilityReport) : List(Int) do
+    lots(fn lot ->
+      let (need, got) = Ur.UtilityView.parcel_delivery(report, 1, lot)
+      S.get(c.buildings, lot) > 0 && got < need)
+  end
+  pfn sewage_short(c : Ur.Sim.City, report : Ur.Sim.UtilityReport) : List(Int) do
+    lots(fn lot ->
+      let (need, got) = Ur.UtilityView.parcel_delivery(report, 31, lot)
+      S.get(c.buildings, lot) > 0 && got < need)
+  end
+  pfn ordered(c : Ur.Sim.City, tools : List(Int)) : Bool do
+    List.any(c.public_works, fn work -> List.any(tools, fn tool -> tool == work.tool))
+  end
+
+  -- A water works that is built and gives nothing: why, what to do and the tool for it.
+  pfn blocked(c : Ur.Sim.City, report : Ur.Sim.UtilityReport, layer : Int, lot : Int) : (String, String, List(Int)) do
+    let why = S.utility_site_status(c, report, S.access(c), layer, lot)
+    let (remedy, tools) = if String.contains(why, "staff") do ("Hiring trained workers can take a few days. Let time run.", Nil)
+      else if String.contains(why, "road") do ("Build a street to it.", [1])
+      else if String.contains(why, "pipe") do ("Lay a pipe from it to the main under the street.", [18])
+      else if String.contains(why, "ower") do
+        if Ur.UtilitiesNetwork.tap(report.electric.flow, lot, 0) < 0 do ("Run a power line to it from the street.", [26])
+        else ("The town needs more power for it. Build a solar array.", [21]) end
+      else ("Let time run.", Nil) end end end end
+    (why ++ ".", remedy, tools)
+  end
+  pfn goal(title : String, status : String, remedy : String, lot : Int, tools : List(Int)) : Goal do
+    { met: 0, title: title, status: status, remedy: remedy, lot: lot, tools: tools }
+  end
+
+  pfn clean_water(c : Ur.Sim.City, report : Ur.Sim.UtilityReport) : Goal do
+    let title = "Give every building clean water"
+    let short = water_short(c, report)
+    let sources = lots(fn lot -> S.utility_endpoint(c, 1, lot))
+    let foul = List.filter(sources, fn lot -> S.get(c.plants, lot) == 3 && S.groundwater_pollution(c, lot) >= 50)
+    let fresh = List.filter(sources, fn lot -> !(S.get(c.plants, lot) == 3 && S.groundwater_pollution(c, lot) >= 50))
+    let idle = first(List.filter(fresh, fn lot -> S.get(report.water.sites, lot) == 0), -1)
+    let missing = counted(List.length(short), "building is", "buildings are") ++ " short of water."
+    if List.is_empty(short) do { met: 1, title: title, status: "Every building has enough water.", remedy: "", lot: -1, tools: Nil }
+    else if ordered(c, [9, 14, 15, 16]) do goal(title, missing, "A new supply is being built. Let time run.", first(short, -1), [18, 26])
+    else if idle >= 0 do
+      let (why, remedy, tools) = blocked(c, report, 1, idle)
+      goal(title, why, remedy, idle, tools)
+    else if !List.is_empty(fresh) do
+      goal(title, missing ++ " The sources give too little for the whole town.", "Build another well, a rain collector or an import terminal.", first(short, -1), [9, 14, 15])
+    else
+      goal(title, missing ++ (if List.is_empty(foul) do "" else " The soil around the well is contaminated." end),
+        "Build a well on clean ground, behind the homes. Run a pipe and a power line from it to the street.", first(foul, first(short, -1)), [9, 18, 26])
+    end end end end
+  end
+
+  pfn clean_bay(c : Ur.Sim.City, report : Ur.Sim.UtilityReport) : Goal do
+    let title = "Keep sewage away from the fishing docks"
+    let outfalls = beside_docks(c)
+    let works = lots(fn lot -> S.get(c.plants, lot) == 10 || S.get(c.plants, lot) == 11)
+    let plants = List.filter(works, fn lot -> S.get(c.plants, lot) == 10)
+    let idle = first(List.filter(works, fn lot -> S.get(report.sewer.sites, lot) == 0), -1)
+    let short = sewage_short(c, report)
+    if ordered(c, [16]) do goal(title, if List.is_empty(outfalls) do "The town has nowhere to send sewage." else "An outfall empties into the fishing grounds." end,
+      "The recycling plant is being built. It needs a pipe and a power line to the street.", first(outfalls, -1), [18, 26])
+    else if idle >= 0 do
+      let (why, remedy, tools) = blocked(c, report, 31, idle)
+      goal(title, why, remedy, idle, tools)
+    else if !List.is_empty(outfalls) do
+      if List.is_empty(plants) do goal(title, "An outfall empties into the fishing grounds.",
+        "Build a water recycling plant beside the street, with a pipe and a power line. Then clear the outfall.", first(outfalls, -1), [16, 18, 26])
+      else goal(title, "The recycling plant runs, but the outfall still empties into the fishing grounds.", "Clear the outfall.", first(outfalls, -1), [7]) end
+    -- Dry buildings send no sewage, so a town without water or a works would look served.
+    else if List.is_empty(works) || !List.is_empty(short) do
+      goal(title, if List.is_empty(works) do "The outfall is gone, but the town has nowhere to send sewage."
+          else "Sewage backs up at " ++ counted(List.length(short), "building", "buildings") ++ "." end,
+        "Build a water recycling plant on the main, or an outfall more than 8 parcels from the docks.", first(short, -1), [16, 17, 18])
+    else { met: 1, title: title, status: "The fishing grounds are clearing. Fish return as they do.", remedy: "", lot: -1, tools: Nil } end end end end
+  end
+
+  pfn pollution_goals(c : Ur.Sim.City, report : Ur.Sim.UtilityReport) : List(Goal) do
+    let homes = lots(fn lot -> S.homes_at(c, lot) > 0)
+    let worst = List.fold_left(homes, 0, fn (most, lot) -> Math.max_int(most, S.get(c.air_pollution, lot)))
+    let burning = lots(fn lot -> S.get(c.plants, lot) == 1 && S.get(c.facility_expansion, lot) != 3 && !S.facility_paused(c, lot))
+    let air = if worst < smog_limit() && List.is_empty(burning) do
+      { met: 1, title: "Clear the smog", status: "The air over the homes is clean.", remedy: "", lot: -1, tools: Nil }
+    else
+      { met: 0, title: "Clear the smog",
+        status: if worst >= smog_limit() do "Smog over the homes reaches " ++ int_to_string(worst) ++ "%." ++
+            (if List.is_empty(burning) do " It is blowing away." else " The gas station adds to it." end)
+          else "The wind has thinned the smog, but the gas station still burns without a filter." end,
+        remedy: if List.is_empty(burning) do "" else if ordered(c, [111]) do "The filter is being fitted. Let time run."
+          else "Install an exhaust filter on the gas station, or replace it with solar arrays." end end,
+        lot: first(burning, first(homes, -1)), tools: if List.is_empty(burning) do Nil else [111, 21] end }
+    end
+    [clean_water(c, report), air, clean_bay(c, report)]
+  end
+
+  -- Judged at noon, so a night's dip in power decides nothing.
+  pfn goals(c : Ur.Sim.City) : List(Goal) do
+    if S.scenario(c) == 1 do flood_goals(c) else pollution_goals(c, S.utility_snapshot({ c with hour: 12 })) end
+  end
+  pfn undone(goals : List(Goal)) : Int do List.length(List.filter(goals, fn goal -> goal.met != 1)) end
+
+  doc "The city at the start of a day: the scenario ends once every goal is met, or its days run out."
+  fn settle(c : Ur.Sim.City) : Ur.Sim.City do
+    if !active(c) || over(c) do c else
+      let left = days_left(c)
+      let undone = undone(goals(c))
+      let base = (c.challenge / 100000 + 1) * 100000
+      if undone == 0 do { c with challenge: base + S.clamp(limit(c) - left, 0, 99) }
+      else if left <= 0 do { c with challenge: base + 100 + (if S.scenario(c) == 1 do displaced(c) else undone end) }
+      else c end end
+    end
+  end
+
+  pfn outcome(c : Ur.Sim.City) : Goal do
+    let result = c.challenge % 100000
+    let flood = S.scenario(c) == 1
+    let days = counted(result, "day", "days")
+    if result < 100 do
+      { met: 1, title: if flood do "The town recovered from the flood" else "The bay is clean" end,
+        status: if flood do "Every household is home after " ++ days ++ "." else "All three goals were met in " ++ days ++ "." end,
+        remedy: if flood do "The next storm will come. Seawalls and storm drains keep it out."
+          else "Fish return to the grounds as the water clears." end, lot: -1, tools: if flood do [100, 99] else Nil end }
+    else
+      let left = result - 100
+      { met: 2, title: if flood do "The flood lasted too long" else "The cleanup ran out of time" end,
+        status: if flood do (if left == 0 do "The subway was still flooded after " else counted(left, "household was", "households were") ++ " still away after " end) ++
+            counted(flood_days(), "day", "days") ++ "."
+          else counted(left, "goal was", "goals were") ++ " not met in " ++ counted(pollution_days(), "day", "days") ++ "." end,
+        remedy: "You can keep building, or start the scenario again from the game menu.", lot: -1, tools: Nil }
+    end
+  end
+
+  doc "The goal to work on, or the result, for the desktop's panel: a title, its status and its remedy."
+  fn brief(c : Ur.Sim.City, st : Ur.Sim.Stats) : (String, String, String) do
+    let goals = if over(c) do [outcome(c)] else if S.scenario(c) == 1 do flood_goals(c) else pollution_goals(c, st.utilities) end end
+    match List.append(List.filter(goals, fn goal -> goal.met != 1), goals) do
+      Cons(goal, _) -> (goal.title, goal.status, goal.remedy)
+      Nil -> ("", "", "")
+    end
+  end
+
+  fn report(c : Ur.Sim.City) : Report do
+    { scenario: S.scenario(c), over: over(c), days: days_left(c), goals: if over(c) do [outcome(c)] else goals(c) end }
+  end
+end
