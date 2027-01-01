@@ -49,6 +49,34 @@ mod GradeAreaTest do
     let blocked = Ur.Build.preview(built, S.level_land_tool(), a, b)
     Test.assert_true(!blocked.valid, "a building in the way stops the grading")
     Test.assert_eq_int(blocked.blocked, a + 1, "and the preview marks it")
+
+    let deep = Ur.Build.earthworks(c, S.raise_land_tool(), a, b, Ur.Build.by_metres(), 6)
+    Test.assert_true(heights(deep.city, cells) == List.map(before, fn h -> Math.min_int(176, h + 24)), "Raise land can move several steps at once")
+    Test.assert_eq_int(deep.cost, 6 * 3 * S.cost(c, a, 6), "for the price of those steps")
+    Test.assert_eq_int(deep.city.construction_spend - c.construction_spend, deep.cost, "recorded as construction")
+
+    let fixed = Ur.Build.earthworks(c, S.level_land_tool(), a, b, Ur.Build.to_height(), 7)
+    Test.assert_true(List.all(heights(fixed.city, cells), fn h -> h == 28), "Level land can bring every parcel to a chosen height")
+
+    let row = NativeArray.set_int(NativeArray.set_int(NativeArray.set_int(c.heights, a, 10), a + 1, 90), a + 2, 40)
+    let hill = { c with heights: row }
+    let slope = Ur.Build.earthworks(hill, S.level_land_tool(), a, a + 2, Ur.Build.ramp(), 0)
+    Test.assert_true(heights(slope.city, [a, a + 1, a + 2]) == [10, 25, 40], "a ramp slopes evenly between its ends")
+    Test.assert_eq_int(slope.rise, 15, "and reports its steepest step")
+    let back = Ur.Build.earthworks(hill, S.level_land_tool(), a + 2, a, Ur.Build.ramp(), 0)
+    Test.assert_true(heights(back.city, [a, a + 1, a + 2]) == [10, 25, 40], "in either direction")
+
+    let low = { c with heights: NativeArray.set_int(c.heights, a, 4) }
+    let mixed = Ur.Build.preview(low, 6, a, b)
+    Test.assert_true(mixed.valid && S.get(mixed.city.heights, a) == 4, "a parcel already at the lowest height does not stop the rest")
+    let bottom = Ur.Build.preview(low, 6, a, a)
+    Test.assert_true(!bottom.valid && bottom.reason != "", "but on its own it is refused")
+
+    let poor = { c with cash: 200 }
+    let dear = Ur.Build.preview(poor, 6, a, b)
+    Test.assert_true(!dear.valid && dear.city.cash == 200, "a job the treasury cannot pay for is refused")
+    Test.assert_eq_int(dear.cost, 6 * S.cost(c, a, 6), "with its full price")
+    Test.assert_eq_int(dear.blocked, -1, "and no parcel to blame")
     Authority.must(println("Grade area checks passed"))
   end
 end

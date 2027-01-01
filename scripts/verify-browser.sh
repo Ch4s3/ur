@@ -59,6 +59,11 @@ generate_emergency_fixtures() (
 run native-emergency-fixtures generate_emergency_fixtures
 
 wasm="$logs/wasm/core.wasm"
+run controls node "$tests/test-controls.mjs"
+run terrain node "$tests/test-terrain.mjs"
+run flood-tools node "$tests/test-flood-tools.mjs"
+run road-tools node "$tests/test-road-tools.mjs"
+run lava-goals node "$tests/test-lava-goals.mjs"
 run save-preview node "$tests/test-save-preview.mjs"
 run command-abi node "$tests/test-command-abi.mjs" "$wasm"
 run inspector node "$tests/test-inspector.mjs" "$wasm" "$logs/native-commands.log"

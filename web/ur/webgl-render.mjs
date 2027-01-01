@@ -24,6 +24,7 @@ uniform vec4 camera[3];
 uniform highp sampler2D poses;
 uniform int draw;
 uniform vec4 cloudPose[2];
+uniform vec4 sea[15];
 out vec3 world;
 out vec2 uv;
 out vec3 normal;
@@ -105,6 +106,8 @@ void main() {
       world = body.xyz + rotate(rotation, (local + xyz) * body.w);
       normal = rotate(rotation, normal);
     }
+    // The sea, and the canals open to it, stand at the tide.
+    if (draw == ${draws.water} && (quad.y >> 24u) == 249u) world.y += sea[2].w;
     uv = vec2(u, face < 2u ? v : height - up);
     material = quad.y & 65535u;
     // 1: a parcel's top face, which takes planning tints. 2: the seabed.
@@ -312,7 +315,7 @@ vec4 rainOver(float day) {
 
 vec3 tint(vec3 color, vec4 layer, uint mark) {
   color = mix(color, layer.rgb, layer.a);
-  if ((mark & 64u) != 0u) color = mix(color, vec3(0.35, 0.75, 0.71), 0.62);
+  if ((mark & 64u) != 0u) color = mix(color, vec3(1.0, 0.70, 0.10), 0.78);
   if ((mark & 32u) != 0u) color = mix(color, vec3(0.83, 0.95, 0.88), 0.26);
   if ((mark & 16u) != 0u) color = mix(color, vec3(0.96, 0.33, 0.12), 0.68);
   uint plan = mark & 7u;
@@ -388,7 +391,7 @@ void main() {
     return;
   }
   if (draw == ${draws.farSea}) {
-    at = groundAt(0.0);
+    at = groundAt(sea[2].w);
     vec2 far = vec2(textureSize(marks, 0)) * 8.0 + ${seaRing * 8}.0;
     float depth = dot(camera[2], vec4(at, 1));
     // The near sea's quads draw this water, except where clipping cuts them away.
@@ -702,6 +705,7 @@ export function webglRenderer(canvas, width, depth, atlasLayers) {
         gl.RGBA, gl.FLOAT, poseData.subarray(row * wordsPerRow, end * wordsPerRow));
       if (first === 0) staticPoses = poseData.subarray(0, values.length);
     },
+    sites(lots) { overlay.landings(lots); },
     replace(batches, landingLots) {
       overlay.landings(landingLots);
       terrainRanges = indexSceneBatches(parcels, width, batches, pickState);

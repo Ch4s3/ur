@@ -52,6 +52,22 @@ mod SegmentRouteTest do
     let road = (Build.planned(c, 1, draft(5, [S.index(19, 27)], S.index(25, 27)), true)).city
     let joined = Build.planned(road, 1, draft(9, [S.index(22, 27)], S.index(22, 32)), false)
     Test.assert_true(joined.valid && joined.changed, "a segment starting on an existing street joins it: " ++ joined.reason)
+
+    let crossed = Build.planned(canal.city, 1, draft(9, [S.index(22, 28)], S.index(22, 24)), false)
+    Test.assert_false(crossed.valid, "a street can't run through a canal")
+    Test.assert_eq_int(crossed.blocked, S.index(22, 25), "the canal is what stops it")
+    Test.assert_eq_int(crossed.reached, S.index(22, 26), "and it could be built up to the parcel before")
+    Test.assert_true(String.contains(crossed.reason, "overpass or a bridge"), "the reason says how to cross: " ++ crossed.reason)
+    Test.assert_eq_int((Build.planned(canal.city, 1, draft(9, [S.index(22, 25)], S.index(22, 28)), false)).reached, -1, "a street starting in the canal builds nothing")
+    let street = (Build.planned(c, 1, draft(9, [S.index(19, 27)], S.index(25, 27)), false)).city
+    let dug = Build.planned(street, 127, draft(9, [S.index(22, 24)], S.index(22, 29)), false)
+    Test.assert_true(!dug.valid && dug.blocked == S.index(22, 27) && String.contains(dug.reason, "A street is in the way"), "a canal says a street stops it: " ++ dug.reason)
+    let poor = { c with cash: 100 }
+    let dear = Build.planned(poor, 1, draft(9, [a], S.index(25, 25)), false)
+    Test.assert_true(!dear.valid && dear.cost == 420, "a street over budget quotes its whole price: " ++ dear.reason)
+    Test.assert_eq_int(dear.city.cash, 100, "and charges nothing")
+    let paid = Build.planned({ c with cash: 420 }, 1, draft(9, [a], S.index(25, 25)), false)
+    Test.assert_true(paid.valid && paid.city.cash == 0, "a street that takes the last of the treasury is built")
     Authority.must(println("Segment route checks passed"))
   end
 end

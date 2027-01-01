@@ -99,6 +99,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, #world:focus-vi
   cursor: crosshair;
   touch-action: none;
 }
+#world[data-cursor="look"] { cursor: grab; }
+#world[data-dragging] { cursor: grabbing; }
 
 .hud {
   --hud-top-height: 80px;
@@ -116,7 +118,7 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 #status a { color: var(--accent); }
 
 .hud-topbar, .hud-brand, .hud-time, .hud-actions, .hud-view, .hud-emergency,
-.city-metrics, #city-demand, #starter-guide, #inspector, #truck-popup, #citizen-panel, #utility-inspector, #utility-alerts, #layer-legend {
+.city-metrics, #city-demand, #starter-guide, #lava-goals, #inspector, #truck-popup, #citizen-panel, #utility-inspector, #utility-alerts, #layer-legend {
   position: absolute;
 }
 
@@ -219,7 +221,7 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 #city-shop-demand { --demand-color: #5eabe3; }
 #city-job-demand { --demand-color: #db9e52; }
 
-#starter-guide, #inspector, #truck-popup, #citizen-panel, #utility-inspector, #utility-alerts, #layer-legend, #plan-controls {
+#starter-guide, #lava-goals, #inspector, #truck-popup, #citizen-panel, #utility-inspector, #utility-alerts, #layer-legend, #plan-controls {
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--edge), 3px 4px var(--frame-shadow);
 }
@@ -238,6 +240,43 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 #starter-instruction { margin-top: 3px; font-size: 12px; }
 #starter-detail { margin-top: 4px; color: var(--muted); font-size: 11px; }
 #starter-detail:empty { display: none; }
+#starter-progress { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
+#starter-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+#starter-tools[hidden] { display: none; }
+#starter-tools button { min-height: 28px; padding: 0 10px; font-size: 11px; }
+#starter-tools button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
+#starter-paused { margin-top: 8px; color: var(--amber); font-size: 11px; }
+
+/* The eruption scenario's goals. They fold down to the countdown. */
+#lava-goals {
+  top: min(207px, 34dvh);
+  left: 18px;
+  width: min(380px, 44vw);
+  max-height: calc(100dvh - min(207px, 34dvh) - 190px);
+  overflow-y: auto;
+  padding: 8px 12px 10px;
+  border-top: 2px solid var(--amber);
+  font-size: 12px;
+}
+#lava-goals[hidden] { display: none; }
+#lava-goals summary { color: var(--amber); font-size: 15px; font-weight: 600; cursor: pointer; font-variant-numeric: tabular-nums; }
+#lava-goals ol { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+#lava-goals li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px; }
+#lava-goals li p { margin: 2px 0 0; }
+#lava-goals li strong { color: var(--ink); font-size: 13px; }
+#lava-goals .goal-mark { font-size: 14px; line-height: 18px; }
+#lava-goals [data-met="1"] .goal-mark { color: var(--accent); }
+#lava-goals [data-met="2"] .goal-mark { color: #ff7a66; }
+#lava-goals .goal-remedy { color: var(--muted); font-size: 11px; }
+#lava-goals .goal-remedy:empty, #lava-goals .goal-tools:not(:has(button:not([hidden]))) { display: none; }
+#lava-goals .goal-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#lava-goals .goal-tools button { min-height: 28px; padding: 0 10px; font-size: 11px; }
+#lava-goals .goal-tools [data-goal-tool="trench"] { border-color: var(--amber); color: var(--amber); }
+/* Leave room for an open tool drawer. */
+.hud:has(#tool-drawer:not([hidden])) #lava-goals { max-height: calc(100dvh - min(207px, 34dvh) - 320px); }
+.hud:has(#tool-drawer:not([hidden])) #lava-goals li:not([data-current="true"]) :is(.goal-status, .goal-remedy, .goal-tools) { display: none; }
+#lava-goals .goal-paused { margin: 8px 0 0; color: var(--amber); font-size: 11px; }
+#lava-goals .lava-key { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
 
 #layer-legend {
   top: 116px;
@@ -251,6 +290,7 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
   font-size: 11px;
   white-space: pre-line;
 }
+#layer-legend:has(.water-system) { max-height: 40dvh; }
 
 #inspector {
   --inspector-accent: var(--accent);
@@ -510,6 +550,22 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 .street-tabs { grid-template-columns: 72fr 88fr 75fr 85fr 94fr; }
 .layout-tabs { grid-template-columns: 91fr 74fr 72fr 90fr 87fr; }
 .crossing-tabs { grid-template-columns: 66fr repeat(5, 70fr); }
+.terrain-planner #plan-tool { display: none; }
+.terrain-planner #plan-options { width: 100%; justify-content: space-between; }
+.terrain-planner #plan-actions { position: absolute; right: 8px; top: 38px; }
+.earthwork-tabs { width: 100%; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.terrain-planner #plan-options label { min-height: 27px; }
+#flood-alert { min-height: 27px; padding: 5px 8px; font-size: inherit; }
+.pump-tabs { width: 100%; grid-template-columns: 1fr 1fr; }
+#water-outlook { color: var(--muted); font-size: 11px; }
+/* Rain to sea, in the order the water runs. */
+.water-system { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin: 6px 0 0; }
+.water-system dt { color: var(--muted); }
+.water-system dd { margin: 0; }
+.map-summary { display: block; margin-top: 5px; }
+.height-key { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.height-key > span { display: inline-flex; align-items: center; gap: 6px; }
+.height-key i { width: 26px; height: 10px; border-radius: 2px; }
 .route-tabs button { min-width: 0; min-height: 25px; padding: 3px 1px; font-size: 11px; }
 .route-tabs button[aria-pressed="true"], #plan-snap[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
 .road-planner #plan-actions { gap: 2px; width: 100%; }
@@ -542,7 +598,7 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 
 #game-menu {
   --menu-width: 344px;
-  --menu-height: 512px;
+  --menu-height: 556px;
   --menu-padding: 22px;
   --header-height: 92px;
   --menu-bottom: 22px;
@@ -562,7 +618,8 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
   box-shadow: inset 0 0 0 1px var(--edge), 3px 4px var(--frame-shadow);
 }
 
-#game-menu[data-boot="true"] { --menu-height: 362px; }
+#game-menu[data-boot="true"] { --menu-height: 406px; }
+#game-menu[data-boot="true"]:has(#menu-continue:not([hidden])) { --menu-height: 462px; }
 #game-menu::backdrop { background: rgb(4 9 11 / var(--dim)); }
 
 .menu-header {
@@ -600,12 +657,15 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 }
 
 #menu-notice, #menu-region-code { position: absolute; inset-inline: var(--menu-padding); color: var(--muted); }
-#menu-notice { top: 334px; font-size: 12px; }
-#game-menu[data-boot="true"] #menu-notice { top: 206px; }
-#menu-region-code { top: 396px; font-size: 11px; }
+#menu-notice { top: 378px; font-size: 12px; }
+#game-menu[data-boot="true"] #menu-notice { top: 250px; }
+#game-menu[data-boot="true"]:has(#menu-continue:not([hidden])) #menu-notice { top: 306px; }
+#menu-region-code { top: 440px; font-size: 11px; }
+#menu-continue { height: 50px; }
+#menu-continue small { display: block; overflow: hidden; margin-top: 2px; color: var(--muted); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
 :is(#menu-notice, #menu-region-code):empty { display: none; }
 
-#game-menu:is([data-page="setup"], [data-page="lighting"], [data-page="challenges"]) {
+#game-menu:is([data-page="setup"], [data-page="lighting"], [data-page="challenges"], [data-page="controls"]) {
   --u: min(1px, calc((100vw - 16px) / 520), calc((100dvh - 16px) / var(--settings-height)));
   --menu-width: calc(520 * var(--u));
   --menu-height: calc(var(--settings-height) * var(--u));
@@ -618,11 +678,12 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 
 #game-menu[data-page="setup"] { --settings-height: 710; --dim: .65; }
 #game-menu[data-page="lighting"] { --settings-height: 570; --dim: .25; }
+#game-menu[data-page="controls"] { --settings-height: 600; --dim: .65; }
 #game-menu[data-page="challenges"] { --settings-height: 600; --dim: .65; }
 #game-menu:not([data-page="main"]) .menu-header { padding-top: calc(14 * var(--u)); }
 #game-menu:not([data-page="main"]) #menu-title { font-size: calc(25 * var(--u)); line-height: 1.32; }
 
-#menu-setup, #menu-lighting, #menu-challenges {
+#menu-setup, #menu-lighting, #menu-challenges, #menu-controls {
   padding: calc(11 * var(--u)) var(--menu-padding) var(--menu-bottom);
   font-size: calc(14 * var(--u));
 }
@@ -768,6 +829,7 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
   font-size: calc(11 * var(--u));
 }
 
+#menu-controls .menu-settings-hint { font-size: max(11px, calc(11 * var(--u))); }
 #menu-setup .menu-settings-hint { margin-top: calc(-7 * var(--u)); }
 .menu-settings-actions { display: flex; justify-content: space-between; margin-top: calc(13 * var(--u)); }
 #menu-lighting .menu-settings-actions { margin-top: calc(7 * var(--u)); }
@@ -777,6 +839,12 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 @media (pointer: coarse) {
   .menu-settings-actions button { height: 44px; }
 }
+
+/* The font has a floor, so a small screen scrolls the list and does not shrink it. */
+.menu-controls-list { margin: 0 0 12px; font-size: max(12px, calc(13 * var(--u))); }
+.menu-controls-list > div { display: grid; grid-template-columns: 38% 1fr; gap: 10px; padding: calc(5 * var(--u)) 0; }
+.menu-controls-list dt { color: var(--muted); }
+.menu-controls-list dd { margin: 0; }
 
 .noscript {
   position: fixed;
@@ -848,6 +916,8 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
   .hud { --hud-top-height: 108px; }
   .hud:has(#city-overview[hidden]) { --hud-top-height: 64px; }
   .hud:has(#city-overview[hidden]) .city-metrics { display: none; }
+  /* Before founding, keep the guide clear of the islands in the middle of the screen. */
+  .hud:has(#city-overview[hidden]) #starter-guide { top: 124px; }
   .hud-brand { top: 7px; left: 12px; }
   .hud-brand h1 { font-size: 26px; line-height: 31px; }
   .hud-time { top: 6px; right: 12px; width: 182px; }
@@ -874,8 +944,17 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
   .hud-actions button, .hud-view button { font-size: 11px; }
   .hud-emergency { top: calc(var(--hud-top-height) + 48px); right: 12px; }
   #layer-legend { top: calc(var(--hud-top-height) + 48px); left: 12px; }
+  /* Below the flood notice. */
+  #layer-legend:has(.water-system) { top: calc(var(--hud-top-height) + 88px); max-height: 40dvh; }
   #inspect { display: none; }
   .hud:has(#tool-drawer:not([hidden])) #starter-guide { visibility: hidden; }
+  /* On a small screen only the goal to work on shows in full, and nothing but the countdown while a tool is open. */
+  #lava-goals { top: calc(var(--hud-top-height) + 48px); left: 12px; width: min(270px, 62vw); max-height: 40dvh; }
+  #lava-goals li:not([data-current="true"]) :is(.goal-status, .goal-remedy, .goal-tools) { display: none; }
+  #lava-goals .lava-key { display: none; }
+  /* Keep flood news clear of the panel. */
+  .hud:has(#lava-goals:not([hidden])) .hud-emergency > * { max-width: calc(38vw - 32px); white-space: normal; }
+  .hud:has(#tool-drawer:not([hidden]), #plan-controls:not([hidden])) #lava-goals > :not(summary) { display: none; }
   #starter-dismiss { width: 36px; height: 36px; }
   #tool-categories { flex: 1; min-width: 0; }
   .tool-dock #undo {
@@ -902,7 +981,7 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 #cursor-label {
   position: fixed; z-index: 30; pointer-events: none; margin: 0; padding: 4px 8px;
   border-radius: 4px; background: rgb(8% 14% 16% / .88); color: var(--text, #e6f2ef);
-  font-size: 12px; white-space: nowrap; box-shadow: 0 2px 6px rgb(0 0 0 / .35);
+  font-size: 12px; width: max-content; max-width: min(360px, calc(100vw - 16px)); box-shadow: 0 2px 6px rgb(0 0 0 / .35);
 }
 #cursor-label[data-invalid="true"] { color: #ffb4a8; }
 

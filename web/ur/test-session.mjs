@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { bindCommands, bindSaves, dayProgress, instantiateUr } from './core.mjs';
 import { readInspector } from './inspector.mjs';
 import { buildLockDemo, taxiSlot } from './lock-demo.mjs';
+import { lavaPhase, readLava, threatened, trenchLots } from './lava-goals.mjs';
 import { createChain } from './road-chain.mjs';
 
 const wasm = readFileSync(process.argv[2] ?? '.march/browser-preview/build/core.wasm');
@@ -197,29 +198,52 @@ assert.ok(flood.surface_water[19 * 60 + 10] > 0, 'the flood starts with water at
 assert.ok(flood.subway_water[16 * 60 + 9] > 0, 'the subway begins flooded');
 assert.ok(scenarios.ur_active_emergencies() & 1, 'the flooded households start evacuating');
 
-const threatenedHome = 15 * 60 + 5;
-const connectedHome = 13 * 60 + 5;
-const trench = 15 * 60 + 6;
-const inlet = 16 * 60 + 6;
-const solar = 8 * 60 + 8;
+// The eruption: a solar town has a warning before the lava and ash come. Left alone it loses homes; one trench saves it.
+const at = (x, z) => z * 60 + x;
+const homes = [at(11, 26), at(11, 27), at(11, 28), at(11, 29), at(9, 26), at(9, 27), at(9, 29), at(9, 30)];
+const connectedHome = at(9, 29), solar = at(12, 30);
+const trench = [at(10, 24), at(9, 24)], inlet = at(8, 24);
 const scenarioCommands = bindCommands(scenarios);
+const standing = () => homes.filter(lot => save(scenarios).game.city.buildings[lot] > 0).length;
 for (const divert of [false, true]) {
   assert.equal(scenarios.ur_start_scenario(2), 1);
   assert.equal(scenarios.ur_game_paused(), 1);
-  assert.ok(scenarios.ur_active_emergencies() & 4, 'the land eruption is active');
-  assert.ok(save(scenarios).game.city.volcanic, 'the scenario starts at a land volcano');
-  assert.equal(readInspector(scenarios, solar, 7)['Power output'], '0', 'dense ash shuts down the solar array in daylight');
-  assert.match(readInspector(scenarios, connectedHome, 7)['Power received'], /^0 \/ /, 'ash cuts power to the connected homes');
+  assert.equal(scenarios.ur_active_emergencies() & 6, 2, 'the volcano is quiet at the start');
+  assert.equal(standing(), homes.length);
+  const opening = readLava(scenarios);
+  assert.equal(opening.phase, lavaPhase.before);
+  assert.equal(opening.seconds, 45);
+  assert.equal(scenarios.ur_lava_seconds(), 45);
+  assert.deepEqual(opening.goals.map(goal => goal.met), [0, 0, 0]);
+  assert.ok(threatened(opening) >= 3, 'the forecast shows buildings in the way');
+  assert.deepEqual(trenchLots(opening).sort(), [...trench].sort(), 'the trench is marked');
+  assert.ok(Number(readInspector(scenarios, solar, 9)['Power output']) > 0, 'the arrays work before the ash');
   if (divert) {
-    assert.equal(build(scenarios, 6, trench)[2], 1, 'Grade Land digs the trench while paused');
+    // Set height at 1 m, dragged across the ridge. The forecast follows the preview.
+    scenarios.ur_clear_pins();
+    const dig = commit => assert.equal(scenarios.ur_plan(158, ...trench, 2, 4, 1, 0, 0, commit), 1);
+    dig(0);
+    assert.equal(threatened(readLava(scenarios, true)), 0, 'the plan turns the lava away');
+    assert.ok(threatened(readLava(scenarios)) > 0, 'a preview digs nothing');
+    dig(1);
+    const dug = readLava(scenarios);
+    assert.equal(dug.goals[0].met, 1);
+    assert.deepEqual(trenchLots(dug), []);
+    assert.equal(build(scenarios, 4, at(11, 32))[2], 1, 'a gas plant fits beside the street');
+    assert.match(readLava(scenarios).goals[1].status, /being built: 1 work day left/);
     assert.equal(scenarios.ur_game_paused(), 1);
   }
   scenarios.ur_set_game_speed(1);
-  let clockMs = 540;
-  for (let i = 0; i < 390; i++) {
+  let clockMs = 720, ashen = 0, backedUp = false;
+  for (let i = 0; i < 990; i++) {
     clockMs += 7.5;
     scenarios.ur_set_street_clock(Math.min(1799, clockMs) / 1000);
     scenarios.ur_step_emergencies(100, 0);
+    if (scenarios.ur_active_emergencies() & 4 && clockMs > 800 && clockMs < 1200 && i % 20 === 0) {
+      const inspected = readInspector(scenarios, solar, 12);
+      if (Number(inspected['Power output']) < 10) ashen++;
+    }
+    if (i === 400) backedUp = readLava(scenarios).goals[1].met === 1;
     if (clockMs < 1800) continue;
     assert.equal(scenarioCommands.beginDay(), 1);
     let progress;
@@ -227,14 +251,23 @@ for (const divert of [false, true]) {
     assert.equal(progress, dayProgress.settled);
     clockMs -= 1800;
   }
+  assert.equal(backedUp, divert, 'gas backs up the arrays before the eruption');
+  assert.ok(ashen > 2, 'ash shuts the arrays down in daylight');
+  const over = readLava(scenarios);
+  assert.equal(over.phase, lavaPhase.over);
+  assert.equal(over.goals.length, 1);
+  assert.equal(over.goals[0].met, divert ? 1 : 2, over.goals[0].title);
+  const bytes = encoder.encode(JSON.stringify(save(scenarios)));
+  assert.equal(load(scenarios, bytes), 1, 'the scenario loads again');
+  assert.equal(readLava(scenarios).goals[0].met, divert ? 1 : 2, 'a save keeps the result');
   const cooled = save(scenarios).game.city;
-  assert.equal(cooled.buildings[threatenedHome], divert ? 1 : 0, 'the trench diverts lava away from homes');
   if (divert) assert.ok(cooled.heights[inlet] > 0, 'lava reaches the inlet and leaves a basalt shelf');
-  scenarios.ur_set_street_clock(0.54);
+  scenarios.ur_set_street_clock(0.9);
   scenarios.ur_step_emergencies(100, 0);
-  assert.ok(Number(readInspector(scenarios, solar, 7)['Power output']) > 0, 'the solar array recovers in daylight when ash clears');
-  assert.match(readInspector(scenarios, connectedHome, 7)['Power received'], /^[1-9]\d* \/ /, 'the grid delivers solar power to homes again');
+  assert.ok(Number(readInspector(scenarios, solar, 12)['Power output']) > 10, 'the arrays recover in daylight when the ash clears');
+  assert.match(readInspector(scenarios, connectedHome, 12)['Power received'], /^[1-9]\d* \/ /, 'the grid delivers power to homes');
 }
+assert.equal(readLava(city), null, 'other cities have no lava goals');
 
 assert.equal(scenarios.ur_start_scenario(3), 1);
 assert.equal(scenarios.ur_game_paused(), 1);
@@ -298,7 +331,6 @@ const buildSegment = (core, plan) => {
   return new Int32Array(core.memory.buffer, core.ur_plan_result(), 8).slice();
 };
 const chain = createChain();
-const at = (x, z) => z * 60 + x;
 assert.equal(chain.click(at(43, 7)).action, 'start');
 const counts = [roadsOf(chained)];
 for (const end of [at(47, 7), at(47, 8), at(44, 8)]) {

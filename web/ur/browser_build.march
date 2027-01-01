@@ -20,7 +20,11 @@ mod Ur.BrowserBuild do
     fn plan_draft(next : Ur.Sim.City) : Unit = "ur_plan_draft"
     fn plan_details(impacts : String, clearance : String) : Unit = "ur_plan_details"
     fn plan_sample(i : Int, ground_y : Float, deck_y : Float, ground : Int) : Unit = "ur_plan_sample"
-    fn plan_tile(lot : Int) : Unit = "ur_plan_tile"
+    fn plan_tile(lot : Int, kind : Int) : Unit = "ur_plan_tile"
+    fn plan_height(lot : Int, height : Int) : Unit = "ur_plan_height"
+    fn water_cell(lot : Int, depth : Int, risk : Int, repairs : Int, works : Int, canal : Int, level : Int, site : Int, waves : Int, surge : Int) : Unit = "ur_water_cell"
+    fn plan_exposure(parcels : Int) : Unit = "ur_plan_exposure"
+    fn water_summary(raining : Int, storm_in : Int, sea_tomorrow : Int, weather : Int, soil : Int, sea : Int, day : Int, noon_tide : Int) : Unit = "ur_water_summary"
     fn plan_store(next : Ur.Sim.City) : Unit = "ur_plan_store"
     fn layer_cell(lot : Int, material : Int) : Unit = "ur_layer_cell"
     fn layer_caption(caption : String) : Unit = "ur_layer_caption"
@@ -32,7 +36,7 @@ mod Ur.BrowserBuild do
     else if Ur.Sim.sidewalk_tool(tool) do 5
     else if Ur.Sim.area_policy_tool(tool) || Ur.Sim.fishing_policy_tool(tool) || Ur.Sim.timed_street_tool(tool) ||
       tool == 2 || tool == 3 || tool == 7 || tool == 28 || (tool >= 29 && tool <= 32) ||
-      (tool >= 34 && tool <= 36) || tool == 53 || tool == 99 || tool == 100 || tool == 117 ||
+      (tool >= 34 && tool <= 36) || tool == 53 || (tool >= 99 && tool <= 101) || tool == 117 ||
       tool == 127 || tool == 155 || Ur.Sim.earthworks_tool(tool) do 1 else 0 end end end end end
   end
 
@@ -111,13 +115,15 @@ mod Ur.BrowserBuild do
       let to = Ur.Build.utility_snap(c, tool, target, bypass)
       Ur.Build.utility_preview(c, tool, from, to, points, flip, int_and(flags, 2) != 0)
     else if tool == 53 && !List.is_empty(points) do Ur.Build.park_preview(c, park_tiles(points, -1, Nil))
+    else if Ur.Sim.earthworks_tool(tool) && c.harbour >= 0 do Ur.Build.earthworks(c, tool, anchor, target, mode, plan_rise())
+    else if tool >= 99 && tool <= 101 && mode > 0 do Ur.Build.flood_job(c, tool, anchor, target, mode == 2)
     else if Ur.Build.guided(tool, mode) do
       let initial = Ur.Build.new_draft()
       let d = { initial with points: points, target: target, mode: mode, spacing: plan_spacing(), bridge_rise: plan_rise(), flip: flip }
       if commit > 0 && List.length(points) < Ur.Build.confirm_points(tool, mode) do
         { Ur.Build.planned(c, tool, d, false) with valid: false, changed: false, reason: "Finish placing the pins before building." }
       else Ur.Build.planned(c, tool, d, commit > 0) end
-    else Ur.Build.preview(c, tool, anchor, target) end end end end
+    else Ur.Build.preview(c, tool, anchor, target) end end end end end end
   end
 
   -- Where a chain segment ends: a snapped straight segment (mode 9) at its snapped parcel, others at their target
@@ -157,6 +163,16 @@ mod Ur.BrowserBuild do
     else plan_details(impacts, "") end
   end
 
+  -- The parcels of a plan in route order: [kind] up to [reached], and 2 past it.
+  pfn plan_route(tiles : List(Int), kind : Int, reached : Int) : Unit do
+    match tiles do
+      Nil -> ()
+      Cons(lot, rest) ->
+        plan_tile(lot, kind)
+        plan_route(rest, if lot == reached do 2 else kind end, reached)
+    end
+  end
+
   fn plan(c : Ur.Sim.City) : Unit do
     let tool = plan_tool()
     let commit = plan_commit()
@@ -165,7 +181,17 @@ mod Ur.BrowserBuild do
     let apply = commit > 0 && Ur.Command.available(c, command)
     let critical = apply && commit == 1 && (tool == 19 || tool == 27) && critical_cut(c, draft.city, tool)
     let edit = if apply && !critical do Ur.Session.apply(c, command) else None end
-    List.each(draft.tiles, fn lot -> plan_tile(lot))
+    plan_route(draft.tiles, if draft.valid || (draft.reached >= 0 && Ur.Build.guided(tool, plan_mode())) do 1 else 2 end, if draft.valid do -1 else draft.reached end)
+    let _ = if Ur.Sim.earthworks_tool(tool) do List.each(draft.tiles, fn lot -> plan_height(lot, Ur.Sim.get(draft.city.heights, lot))) else () end
+    -- A water plan reports levels: each canal parcel's water, or the flood risk a wall, drain, lock or gate would leave.
+    let _ = if !draft.valid || !draft.changed do ()
+      else if tool == 127 do
+        List.each(draft.tiles, fn lot -> if Ur.Sim.canal_water(draft.city, lot) do plan_height(lot, Ur.Sim.canal_level(draft.city, lot)) else () end)
+        if commit == 0 do plan_exposure(Ur.Build.surge_exposure(c, draft.city)) else () end
+      else if (tool == 99 || tool == 100 || tool == 128 || tool == 129 || tool == 133) && commit == 0 do
+        let tide = Ur.Sim.worst_canal_tide(draft.city)
+        List.each(if tool == 99 do draft.tiles else Ur.Build.sheltered(c, draft.tiles) end, fn lot -> plan_height(lot, Ur.Sim.flood_risk(draft.city, tide, lot)))
+      else () end end end
     let message = match edit do
       Some(receipt) ->
         let city = receipt.city
@@ -210,5 +236,43 @@ mod Ur.BrowserBuild do
     let rain = if layer == 38 do Ur.Layers.rain_strength(c) else c.heights end
     List.each(List.range(first, first + count), fn lot ->
       if Ur.Sim.valid(lot) do layer_cell(lot, layer_material(c, st, layer, lot, rain)) else () end)
+  end
+
+  -- What the flood and canal tools show of each parcel. [tool] asks where that tool works, or 0 for none.
+  fn water_map(c : Ur.Sim.City, st : Ur.Sim.Stats, tool : Int, first : Int, count : Int) : Unit do
+    let tide = Ur.Sim.worst_canal_tide(c)
+    let drains = Ur.Sim.canal_drains(c)
+    List.each(List.range(first, first + count), fn lot ->
+      if Ur.Sim.valid(lot) do
+        let land = Ur.Sim.get(c.heights, lot) > 0
+        let canal = Ur.Sim.get(c.canals, lot)
+        let site = if tool > 0 do Ur.Build.water_site(c, tool, lot) else 0 end
+        let level = if canal > 0 do Ur.Sim.canal_level(c, lot)
+          else if tool == 127 && site == 1 do
+            match Ur.Sim.stroke_canal_level(c, lot) do Ok(level) -> level | Err(_) -> -1 end
+          else -1 end end
+        let electric = st.utilities.electric
+        let powered = Ur.Layers.served(electric, lot)
+        let works = (if Ur.Sim.get(c.storm_drains, lot) > 0 do 1 else 0 end) + (if Ur.Sim.get(c.seawalls, lot) > 0 do 2 else 0 end) +
+          (if Ur.Sim.get(c.pump_orders, lot) > 0 do 4 else 0 end) + (if powered do 8 else 0 end) + (if land do 16 else 0 end) +
+          (if Ur.Sim.get(c.roads, lot) > 0 do 32 else 0 end) + (if Ur.Sim.get(c.canal_docks, lot) > 0 do 64 else 0 end) +
+          (if Ur.Sim.canal_footbridge(c, lot) > 0 do 128 else 0 end) +
+          (if land && Ur.Sim.canal_outfall(c, drains, lot) do 256 else 0 end)
+        water_cell(lot, if land do Ur.Sim.surface_flood(c, lot) else 0 end, Ur.Sim.flood_risk(c, tide, lot),
+          Ur.Sim.flood_repair_days(c, lot), works, canal, level, site,
+          if land do 0 else Ur.Sim.sea_at(c, lot) end, if land do 0 else Ur.Sim.surge_at(c, lot) end)
+      else () end)
+  end
+  -- The whole water system today: the rain, when severe rain is next due this week (0 for not), the soil, the open sea
+  -- in centimetres today and tomorrow, the absolute day, and its noon tide in centimetres.
+  fn water_outlook(c : Ur.Sim.City) : Unit do
+    let today = Ur.Sim.today(c)
+    let days = Ur.Sim.days_per_month()
+    let storm = match List.find([1, 2, 3, 4, 5, 6, 7], fn i -> Ur.Sim.weather_on(c, (today + i) / days, (today + i) % days) == 4) do
+      Some(i) -> i
+      None -> 0
+    end
+    water_summary(if Ur.Sim.severe_now(c) do 1 else 0 end, storm, Ur.Sea.counted_on(c, today + 1), Ur.Sim.current_weather(c), c.soil_moisture,
+      Ur.Sea.counted_on(c, today), today, float_to_int(Math.floor(Ur.Sim.tide_at(today, 12.0) *. 100.0 +. 0.5)))
   end
 end

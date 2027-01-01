@@ -307,7 +307,7 @@ let wildVoxels = 0, wildModels = 0;
 for (let f = 0; f < 600; f++) {
   const count = bay.ur_scene_frame(f * 0.02, 0.02, 1.2, 0, 0.05);
   const words = new Uint32Array(bay.memory.buffer, bay.ur_scene_ptr(), count * 8);
-  for (let i = 7; i < words.length; i += 8) if (words[i] > 14200 && words[i] <= 14392) { wildVoxels++; break; }
+  for (let i = 7; i < words.length; i += 8) if (words[i] > 17704 && words[i] <= 17896) { wildVoxels++; break; }
   if (bay.ur_scene_model_count()) wildModels++;
 }
 assert.ok(wildVoxels > 100, `wildlife bodies were shown on ${wildVoxels} frames`);
@@ -326,13 +326,15 @@ const erupting = await instantiateUr(readFileSync(path));
 assert.equal(erupting.ur_step(-1, 0), 1);
 assert.equal(erupting.ur_start_scenario(2), 1);
 erupting.ur_pause_emergencies(0);
+// The scenario gives 45 s of warning first.
+for (let i = 0; i < 450; i++) erupting.ur_step_emergencies(100, 0);
 let lavaQuads = 0, glow = 0, ashFrames = 0;
 for (let f = 0; f < 1200; f++) {
   if (f % 2 === 0) erupting.ur_step_emergencies(100, 0);
   const count = erupting.ur_scene_frame(f * 0.05, 0.05, 0.9, 0, 0.05);
   const words = new Uint32Array(erupting.memory.buffer, erupting.ur_scene_ptr(), count * 8);
   let kept = 0;
-  for (let i = 7; i < words.length; i += 8) if (words[i] > 14200 && words[i] <= 15224) kept++;
+  for (let i = 7; i < words.length; i += 8) if (words[i] > 17704 && words[i] <= 19240) kept++;
   lavaQuads = Math.max(lavaQuads, kept);
   const light = new Float32Array(erupting.memory.buffer, erupting.ur_scene_light(), 12);
   glow = Math.max(glow, light[10]);

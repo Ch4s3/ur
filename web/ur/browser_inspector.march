@@ -132,6 +132,10 @@ mod Ur.BrowserInspector do
     end
   end
 
+  pfn water_metres(depth : Int) : String do
+    int_to_string(depth / 4) ++ (match depth % 4 do 0 -> "" | 1 -> ".25" | 2 -> ".5" | _ -> ".75" end) ++ " m"
+  end
+
   fn inspect(city : Ur.Sim.City, stats : Ur.Sim.Stats, lot : Int, hour : Int) : Unit do
     let city = { city with hour: hour }
     let title = Ur.ParcelDetails.parcel_title(city, lot)
@@ -162,7 +166,13 @@ mod Ur.BrowserInspector do
       let fish = Ur.Fish.inspect(city, lot)
       emit_inspection_row("Conditions", if fish == "" do "Open water" else fish end)
       let waves = Ur.Sim.sea_at(city, lot)
-      if waves > 0 || Ur.Sim.absolute_day(city) > 0 do emit_inspection_row("Waves", Ur.Sea.metres(waves)) else () end
+      let _ = if waves > 0 || Ur.Sim.absolute_day(city) > 0 do emit_inspection_row("Waves", Ur.Sea.metres(waves)) else () end
+      let surge = Ur.Sim.surge_at(city, lot)
+      let _ = if surge > 0 do emit_inspection_row("Storm surge", water_metres(surge)) else () end
+      emit_inspection_row("Tides", match Ur.Sim.tide_offset(Ur.Sim.today(city)) do
+        1 -> "Spring tides · Surges stand higher"
+        -1 -> "Neap tides · Surges stand lower"
+        _ -> "Average tides" end)
     else if Ur.Sim.undeveloped_zone(city, lot) || Ur.Sim.get(city.construction, lot) > 0 do
       emit_inspection_row("Development", Ur.Sim.reason_with(city, lot, stats))
     else if title != "Parcel" || Ur.Sim.get(city.pipes, lot) > 0 do
@@ -183,6 +193,24 @@ mod Ur.BrowserInspector do
         2 -> emit_inspection_row("Intersection", "Traffic lights")
         _ -> ()
       end
+    else () end
+    let _ = if canal do
+      let level = Ur.Sim.canal_level(city, lot)
+      let _ = emit_inspection_row("Water level", if level == 0 do "Sea level" else water_metres(level) ++ " above the sea" end)
+      emit_inspection_row("Drainage", if Ur.Sim.get(Ur.Sim.canal_drains(city), lot) > 0 do "Carries rain to the sea"
+        else "Cut off from the sea · Heavy rain can overflow it" end)
+    else () end
+    let flood = if height > 0 do Ur.Sim.surface_flood(city, lot) else 0 end
+    let risk = Ur.Sim.flood_risk(city, Ur.Sim.worst_canal_tide(city), lot)
+    let _ = if flood > 0 do emit_inspection_row("Flooding", water_metres(flood) ++ " of standing water")
+    else if risk > 0 && !canal do emit_inspection_row("Flood risk", "Up to " ++ water_metres(risk) ++ " of water in a severe storm") else () end end
+    let repairs = Ur.Sim.flood_repair_days(city, lot)
+    let _ = if repairs > 0 do emit_inspection_row("Flood repairs", int_to_string(repairs) ++ (if repairs == 1 do " day" else " days" end)) else () end
+    let _ = if Ur.Sim.get(city.storm_drains, lot) > 0 do emit_inspection_row("Storm drainage", "Takes 2.5 m off a flood here") else () end
+    let _ = if Ur.Sim.get(city.seawalls, lot) > 0 do emit_inspection_row("Seawall", "Holds back the sea · " ++ monthly(Ur.Sim.flood_upkeep(city, lot))) else () end
+    let _ = if Ur.Sim.get(city.pump_orders, lot) > 0 do
+      emit_inspection_row("Emergency pumps", if !Ur.Layers.served(stats.utilities.electric, lot) do "Ordered · No power here"
+        else if flood > 0 do "Ordered · Drains after severe rain stops" else "Standing by" end end)
     else () end
     let power = Ur.Sim.power_use(city, stats, lot)
     let received = if power > 0 do Ur.Sim.power_received(city, stats, lot) else 0 end

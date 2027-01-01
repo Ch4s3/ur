@@ -1,0 +1,67 @@
+mod WaterCycleTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+
+  -- Flat land 2.25 m high beside open sea at x 0..2, with a sea-level canal along row 10 from the shore.
+  pfn plain() : Ur.Sim.City do
+    let c = S.new()
+    let zero = NativeArray.make_int(S.count(), 0)
+    let heights = List.fold_left(List.range(0, S.count()), zero, fn (hs, lot) ->
+      NativeArray.set_int(hs, lot, if lot % S.width() < 3 do 0 else 9 end))
+    { c with heights: heights, harbour: S.index(30, 30), roads: zero, zones: zero, buildings: zero, plants: zero, parks: zero, cash: 1000000,
+      sea_heights: zero }
+  end
+  pfn at(x : Int, z : Int) : Int do S.index(x, z) end
+  pfn canal(c : Ur.Sim.City) : Ur.Sim.City do (Ur.Build.preview(c, 127, at(3, 10), at(12, 10))).city end
+  pfn rain_on(lots : List(Int), units : Int) : NativeIntArr do
+    List.fold_left(lots, NativeArray.make_int(S.count(), 0), fn (a, lot) -> NativeArray.set_int(a, lot, units))
+  end
+  pfn banks() : List(Int) do List.fold_left(List.range(3, 13), Nil, fn (out, x) -> Cons(at(x, 9), Cons(at(x, 11), out))) end
+  pfn conserved(r : Ur.Sim.Runoff) : Bool do r.rained == r.absorbed + r.drained + r.to_sea + r.pooled + r.canals end
+
+  fn main() do
+    let open = canal(plain())
+    Test.assert_true(S.canal_water(open, at(12, 10)) && S.canal_level(open, at(12, 10)) == 0, "the canal is dug at sea level: " ++ open.message)
+    let drains = S.canal_drains(open)
+    Test.assert_true(S.get(drains, at(12, 10)) == 1, "its far end drains to the sea")
+    Test.assert_true(S.canal_outfall(open, drains, at(8, 12)) && !S.canal_outfall(open, drains, at(8, 16)), "land close to it drains into it")
+
+    let (wet, flow) = S.route_runoff(open, rain_on(banks(), 200))
+    Test.assert_true(flow.canals > 0 && conserved(flow), "rain on the banks runs into the canal")
+    Test.assert_true(S.get(wet.surface_water, at(8, 10)) == 0 && S.get(wet.surface_water, at(8, 9)) == 0, "an open canal carries it to the sea")
+
+    let shut = S.act(S.act(open, at(3, 10), 129), at(3, 10), 129)
+    Test.assert_true(S.canal_gate_closed(shut, at(3, 10)) && S.get(S.canal_drains(shut), at(12, 10)) == 0, "a closed barrier cuts it off")
+    let (backed, held) = S.route_runoff(shut, rain_on(banks(), 200))
+    Test.assert_true(conserved(held) && S.get(backed.surface_water, at(8, 10)) > 0, "rain backs up behind a closed barrier")
+    Test.assert_true(S.surface_flood(backed, at(8, 10)) < 2, "but runs off over the banks, so boats keep running")
+    let low = NativeArray.set_int(shut.heights, at(8, 9), 4)
+    let (spilt, _) = S.route_runoff({ shut with heights: low }, rain_on(banks(), 200))
+    Test.assert_true(S.get(spilt.surface_water, at(8, 9)) > 0, "and spills onto low banks")
+    let (calm, _) = S.route_runoff(shut, rain_on(banks(), 12))
+    Test.assert_true(S.get(calm.surface_water, at(8, 10)) == 0, "the banks hold a little rain")
+
+    -- Standing water drains faster beside an open canal.
+    let standing = NativeArray.set_int(NativeArray.make_int(S.count(), 0), at(12, 12), 12)
+    let flooded = { open with surface_water: standing, flood_active: true }
+    let beside = S.get((S.night_drain(flooded)).surface_water, at(12, 12))
+    let apart = S.get((S.night_drain({ plain() with surface_water: standing, flood_active: true })).surface_water, at(12, 12))
+    Test.assert_eq_int(apart - beside, 2, "a canal takes half a metre off a flood each day")
+
+    -- Surge at the mouth stops the canal draining and rides the tide.
+    let rough = { open with sea_heights: NativeArray.make_int(S.count(), 300) }
+    Test.assert_true(S.get(S.canal_drains(rough), at(8, 10)) == 0, "a surge holds the canal's water back")
+    let days = List.range(0, 15)
+    let spring = Option.unwrap_or(List.find(days, fn d -> S.tide_offset(d) == 1), -1)
+    let neap = Option.unwrap_or(List.find(days, fn d -> S.tide_offset(d) == -1), -1)
+    Test.assert_true(spring >= 0 && neap >= 0, "the cycle has spring and neap tides")
+    let surge = fn (sea, d) -> S.surge_at({ rough with sea_heights: NativeArray.make_int(S.count(), sea), month: 0, calendar_day: d }, at(1, 10))
+    Test.assert_eq_int(surge(300, spring) - surge(300, neap), 2, "a surge stands half a metre higher on a spring tide")
+    Test.assert_eq_int(surge(100, spring), 0, "a spring tide alone drives no surge")
+    let heights = List.map(List.range(0, 1440), fn i -> S.tide_at(i / 96, int_to_float(i % 96) /. 4.0))
+    Test.assert_true(List.all(heights, fn h -> h < 0.76 && h > -0.76), "no tide reaches the land")
+    Test.assert_true(List.any(heights, fn h -> h > 0.7) && List.any(heights, fn h -> h < -0.7), "spring tides swing 0.75 m each way")
+    Authority.must(println("Water cycle checks passed"))
+  end
+end

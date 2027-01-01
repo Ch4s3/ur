@@ -8,23 +8,32 @@ From the Ur root, run:
 
 Open [Ur](http://127.0.0.1:8765/) and choose **New game** or **Load city**.
 New regions use the desktop seed and setup options. Click a
-highlighted shoreline parcel to found a harbour. The desktop toolbar provides
-Roads, Zoning, Transit, Utilities, Civic, Terrain, and Layers. Use the tool
+gold shoreline parcel to found a harbour. When the browser holds a save,
+**Continue** on the title menu loads the newest one. The desktop toolbar
+provides Roads, Zoning, Transit, Utilities, Civic, Terrain, and Layers. Use the tool
 preview to see costs and placement rules. Drag for quick building or use pins
 and **Build** for planned routes and crossings. Choose **Pause**, **1x**,
-**2x**, **3x**, or **4x** in the top bar. At 1x, a day takes 1.8 seconds.
+**2x**, **3x**, or **4x** in the top bar. At 1x, a day takes 24 seconds.
 Days and months settle automatically as the clock advances. Space toggles
 pause from anywhere on the page.
 
-Keys, as on the desktop: with the map focused, W A S D or the arrow keys pan,
-Q and E orbit, and Tab cycles the speed (Tab resumes at the current speed when
-paused, and moves focus as usual anywhere but the map). `[` and `]` lower and
+With the mouse, drag to pan the map. With a building tool selected, drag with
+the right button instead. Drag with the middle button to orbit. The wheel zooms
+about the cursor. Right-click steps back: it stops a road, removes the last pin,
+then puts the tool away. **Escape** cancels a draft, closes an open panel, puts
+the tool away, and then opens the game menu. Press **?** for the list of controls and **Ctrl+S** or **⌘S** for the save slots.
+
+Keys, as on the desktop: W A S D or the arrow keys pan and Q and E orbit for as
+long as they are held. With the map focused, Tab cycles the speed (Tab resumes
+at the current speed when paused, and moves focus as usual anywhere but the
+map). `[` and `]` lower and
 raise income tax, `;` and `'` lower and raise the energy price, and Z undoes.
 With the map focused, F5 saves a PNG of the 3D view instead of reloading the
 page. Reload from the browser's own controls. Safari limits the frame rate to
 60 fps unless the user raises it in its settings.
 The city overview uses Ur's shared startup guide and shows residents, jobs
-filled, and development demand. Use the × on the starter guide to hide tips
+filled, and development demand. Each step of the guide has buttons that pick
+the tools it needs. Use the × on the starter guide to hide tips
 for the current play session.
 
 Choose **Show details** to open the ten desktop Details tabs. The date opens
@@ -63,6 +72,13 @@ On desktop, choose **Inspect** and click a parcel to see its simulation
 details. Eligible facilities show controls for their operations or staffing.
 The selection stays highlighted until you close the inspector or choose a
 planning tool.
+The Terrain tools share one planner: **Lower**, **Raise**, **Level**, **Set height**
+and **Ramp**. Drag over the land and release to build. Before you release, the map
+shows cuts in red and fills in blue, and a label beside the cursor gives the
+new height and the price. **Show heights** colours the land by height: mint to
+yellow can be built on, purple is above the 7 m limit. Ramp makes an even slope
+from the first parcel to the last, and says when it is too steep for streets.
+In **Set height**, Shift-click a parcel to copy its height.
 **Undo** or **Z** restores the city and street clock from before the most
 recent building or facility edit. The preview keeps up to 16 edits in the
 current session.
@@ -77,6 +93,9 @@ Active evacuations and eruptions use the game speed. Select a speed when
 loading a paused save. Orange parcels show the active eruption footprint in
 both views. Browser saves retain evacuation trips and active lava routes.
 The calendar and emergency clocks hold while a day's settlement finishes.
+The camera keeps moving in that time. Clicks and keys that change the city wait
+in `day-gate.mjs` and run in order when the day is done. The autosave is written
+in the background.
 Preset pages open their own fixtures.
 
 March's tracing heap reclaims unreachable blocks between commands and reuses them.

@@ -58,9 +58,9 @@ offers three paused scenarios in both the desktop and browser builds:
 
 - **Catastrophic flooding** starts during a coastal flood. Reconnect hilltop
   power to the subway pumps and check access to the uphill school shelter.
-- **Erupting volcano** starts paused with lava coming down the western flank
-  and dense ash shutting down solar power. Use **Grade Land** at **6, 15**
-  to dig through the sill and divert the flow into the inlet before resuming.
+- **Erupting volcano** gives a solar town 45 seconds before an eruption. Dig
+  a trench to turn the lava into the sea, and back up the solar arrays before
+  the ash cloud covers them. See [Volcanoes](#volcanoes).
 - **Extreme pollution** starts with smog over homes, failing fisheries and a
   contaminated well. Inspect the fishing grounds and the water network to
   see how the pollution affects catches and usable water supply.
@@ -164,6 +164,21 @@ to existing streets and alignment guides. Hold **Shift** to bypass snapping,
 or press **N** to toggle it.
 
 The preview shows the proposed street footprint and flags blocked parcels.
+
+In the browser, streets and canals are built segment by segment. Click to
+start, and each click builds a segment and carries on from its end. **Straight**,
+**Curve** and **Freeform** shape the next segment, and **V** steps through the
+modes without ending the road. Click the last end, press **Escape** or right-click
+to stop. The label beside the cursor says where a road can start, then gives the
+segment's length, price and steepest slope, or why it can't be built. On a refused
+route the clear part is teal, the parcel that stops it is red and the rest is
+orange. Click within the teal part to build up to there. Nothing is charged for a
+refused click. The panel adds up what the chain has built, and **Z** takes back
+its last segment.
+
+A street can't run through a canal. Build a street on each bank, then join the
+two with an overpass or a bridge.
+
 Surface dead ends have rounded turning areas kept clear of curb parking.
 Extending a dead end turns it into a through street or junction.
 
@@ -224,6 +239,19 @@ Storm surge can enter through a sea-level opening and spill onto nearby
 low ground. Use **Flood barrier** at the opening to install a gate, then
 click it again with the same tool to close or reopen it. Closing the gate
 blocks both incoming surge and vessels using that reach.
+
+Canals also carry rain to the sea. Runoff that reaches a canal leaves through its
+sea opening, and floodwater within three parcels of the canal drains into it.
+Locks let the water down. A closed gate stops it. So does a storm surge at the
+opening. Rain then collects in the canal, and heavy rain can spill over the
+banks onto low land beside it. Keep gates open in rain, and close them for a surge.
+
+In the browser, the canal tools colour each canal by its water level: blue at
+sea level, then a new colour for each 2 m step. **Dig canal** also tints clear
+land with the level a canal would hold there, so a change of colour shows where
+a lock is needed. The other canal tools mark the parcels they work on in gold.
+Open gates are green, closed gates are red, and the first dock of a pair is
+white. The cursor label gives the price, or the reason a parcel is refused.
 
 ## Founding a city
 
@@ -562,6 +590,34 @@ channel around the fully grown cone, aiming for 24 metres of open water
 and allowing about 19 metres where the map is tight. A region with no
 suitable site skips the submarine vent.
 
+### The eruption scenario
+
+**New game / Erupting volcano** starts paused. The town stands on the shore at
+the far end of a valley that carries lava down from the southern vent. Its
+power comes from three solar arrays and one battery. At 1x the volcano erupts
+after 45 seconds, and the eruption lasts 53 seconds.
+
+The goals panel counts down and tracks three goals:
+
+1. **Turn the lava away from the town.** The map shows where the lava will run
+   in orange and the buildings in its way in red. The two gold parcels are a
+   ridge between the valley and the sea. **Dig the trench** moves the camera
+   there and picks **Set height** at 1 m. Drag across the gold parcels. While
+   you drag, the forecast redraws and the label says whether the lava will miss
+   the town. Any other earthwork that turns the lava also counts.
+2. **Back up the solar arrays.** Ash cuts every array by 90% during the
+   eruption. A gas plant covers the whole town. Wind turbines work too. The
+   battery only lasts a few hours. Until the eruption ends, emergency crews
+   finish any public building in one day, because the warning lasts less than
+   two days at 1x.
+3. **Keep every home until the eruption ends.** The result stays in the panel
+   and in saves. The volcano keeps erupting afterwards.
+
+The desktop game shows the same goals one at a time, without the forecast.
+`Ur.LavaGoals` holds the layout of the town, the goals and the forecast. Lava in
+this region runs up to 114 steps of a metre instead of 52, so that the town can
+stand well clear of the mountain.
+
 Run `UR_VOLCANO_VIEW=1 ./run.sh` to see an active eruption,
 `UR_VOLCANO_VIEW=2 ./run.sh` to see the deposits after three eruptions, and
 `UR_VOLCANO_VIEW=3 ./run.sh` for a close-up of steam at the coast.
@@ -862,9 +918,42 @@ evaporation, and absorption lower it over time. Deep floodwater closes roads
 and walking paths, takes submerged generators offline, and damages buildings.
 Repairs start after the parcel dries.
 
-**Roads → Flood protection → Toggle emergency pumping** marks any land parcel
+**Roads → Flood protection → Emergency pumping** marks any land parcel
 for pumping once severe rain eases. Removing 25 cm of water costs $2 and one
 unit of spare local electricity. Unpowered pumps wait without charging.
+
+In the browser, the flood protection tools draw a water map. It shows
+floodwater by depth, land at risk, and repairs. Drag **Build seawall** along the
+water and the land it would protect turns green. The cursor label counts those
+parcels, so you can see a gap before you pay. The wall skips any land it
+crosses. Drag **Upgrade storm drainage** over a block to drain every street in
+it. **Emergency pumping** works over an area too, with separate **Order pumps**
+and **Stop pumps** buttons, and counts the parcels that have no power. The
+planner also shows the next severe rain and tomorrow's sea. A notice at the top
+right reports flooding, repairs, or severe rain due tomorrow. Click it to open
+the flood map.
+
+**Layers → Flood depth** uses the depths that matter: streets close at 0.5 m and
+buildings are damaged at 1 m. **Layers → Floodplain** shows how deep a severe
+storm could get on each parcel, and where drainage and seawalls stand. Both maps
+count the parcels they cover, and the cursor label describes each one.
+
+#### How water moves
+
+1. Rain falls on a parcel, and the soil absorbs part of it.
+2. The rest runs downhill. Storm drains, canals and the sea take it away.
+3. Hollows with no way out fill up and flood.
+4. Severe rain at sea raises a storm surge. It floods low coast, and it enters
+   canals with no closed gate.
+5. Tides turn twice a day. Over 15 days they grow to 0.75 m each side of the mean
+   sea at spring tides and shrink to 0.25 m at neap tides. Tides alone never flood
+   land. Spring tides add 0.25 m to a storm surge, and neap tides take 0.25 m off.
+
+In the browser, both flood maps and the flood tools list today's rain, soil,
+canals, sea and tide in that order. Canals open to the sea are teal and canals
+cut off from it are red. Storm surge uses the same colours on the sea as on land,
+and fades out away from the shore. The sea is drawn rising and falling by a third
+of the real tide, because boats and piers stay at one height.
 
 For a flood and recovery comparison, launch
 `UR_DEMO=22 UR_LAYER=33 ./run.sh`. Add `UR_FLOOD_DAYS=6` to open several days

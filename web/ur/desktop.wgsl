@@ -22,7 +22,7 @@ struct Weather {
 struct Sea {
   wind: vec4f,   // direction x, z, wave height in metres, whitecaps
   clock: vec4f,  // seconds, exposure grid width and depth, cell metres
-  corner: vec4f, // exposure grid low corner x, z; 1 once the near sea is meshed
+  corner: vec4f, // exposure grid low corner x, z; 1 once the near sea is meshed; the tide in metres
   waves: array<vec4f, 9>,
   amps: array<vec4f, 3>,
   field: vec4f,      // swell field low corner x, z, cell metres, angular frequency
@@ -676,7 +676,8 @@ fn tintPlan(base: vec3f, world: vec3f, marks: u32) -> vec3f {
     let layer = textureLoad(selectedLayer, lot, 0);
     color = mix(color, layer.rgb, layer.a);
   }
-  if (marks & 64u) != 0u { color = mix(color, vec3f(0.35, 0.75, 0.71), 0.62); }
+  // Founding sites: gold, which stands out from both the sea and the beach.
+  if (marks & 64u) != 0u { color = mix(color, vec3f(1.0, 0.70, 0.10), 0.78); }
   if (marks & 32u) != 0u { color = mix(color, vec3f(0.83, 0.95, 0.88), 0.26); }
   if (marks & 16u) != 0u { color = mix(color, vec3f(0.96, 0.33, 0.12), 0.68); }
   let mark = marks & 7u;
@@ -769,7 +770,9 @@ struct WaterVertex {
     shelter = quad.words.x >> 28u;
     quad.words.x &= 0x0fffffffu;
   }
-  let s = surface(v, quad);
+  var s = surface(v, quad);
+  // The sea, and the canals open to it, stand at the tide.
+  if (quad.words.y >> 24u) == 249u { s.world.y += sea.corner.w; }
   let size = vec2f(f32(1u + ((quad.words.x >> 15u) & 31u)), f32(1u + ((quad.words.x >> 20u) & 31u)));
   return WaterVertex(project(s.world), s.world, s.uv, quad.words.y, size, shelter);
 }
@@ -1168,9 +1171,10 @@ struct FarFragment {
 fn farSea(v: FarVertex) -> FarFragment {
   let x = view.cameraX;
   let z = view.cameraY;
-  let rhs = v.clip - vec2f(x.w, z.w);
+  let tide = sea.corner.w;
+  let rhs = v.clip - vec2f(x.w + x.y * tide, z.w + z.y * tide);
   let det = x.x * z.z - x.z * z.x;
-  let world = vec3f((rhs.x * z.z - x.z * rhs.y) / det, 0, (x.x * rhs.y - rhs.x * z.x) / det);
+  let world = vec3f((rhs.x * z.z - x.z * rhs.y) / det, tide, (x.x * rhs.y - rhs.x * z.x) / det);
   let px = max(length(fwidth(world.xz)), 1e-5);
   let far = vec2f(view.map.xy * 8) + nearSea;
   let depth = dot(view.cameraZ, vec4f(world, 1));

@@ -65,7 +65,7 @@ mod Ur.Session do
 
   fn edit_eruption(city : Ur.Sim.City, eruption : Eruption) : EruptionStep do
     let time = eruption.time
-    let flow = if Ur.Volcano.spreading(time) do Ur.Volcano.layout(city, Ur.Volcano.site(city)) else eruption.flow end
+    let flow = if Ur.Volcano.spreading(city, time) do Ur.Volcano.layout(city, Ur.Volcano.site(city)) else eruption.flow end
     let (next, burns) = Ur.Volcano.burn_hits(city, flow, time)
     let flow = if List.is_empty(burns) do flow else Ur.Volcano.regrade(next, flow, burns) end
     { city: next, eruption: { time: time, flow: flow }, burns: burns, settled: false }
@@ -95,8 +95,9 @@ mod Ur.Session do
       Some(field) -> Ur.Subsea.settle(land, field, before, after)
       None -> (land, false)
     end
-    { city: next, eruption: { time: Ur.Volcano.phase(after), flow: if active do flow else Nil end },
-      burns: burns, settled: land_settled || sea_settled }
+    let finished = Ur.LavaGoals.finish(next, before, after)
+    { city: finished, eruption: { time: Ur.Volcano.phase(after), flow: if active do flow else Nil end },
+      burns: burns, settled: land_settled || sea_settled || finished.challenge != city.challenge }
   end
 
   fn starter_guide(step : Int, wait_instruction : String) : (String, String, String) do

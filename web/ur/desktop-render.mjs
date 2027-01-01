@@ -4,7 +4,7 @@ import { archVertexWords, joinWords, seaWaves } from './water.mjs';
 import { farToNear, rains, weatherFloats } from './weather.mjs';
 
 // Posed bodies, the bridge's POSE_LIMIT + 1 (ur_scene_pose_count).
-export const poseCount = 17705;
+export const poseCount = 19241;
 
 // Desktop Ur emits two Strata quad words and a chunk origin in quarter metres.
 export const wordsPerQuad = 8;
@@ -86,12 +86,12 @@ export const seaUniformFloats = 68;
 // The sea state as the shaders read it: wind, clock, exposure grid and waves.
 // [field] is the refracted swell's grid [w, h, x0, z0, cell, omega, dx, dz], or none.
 export function seaUniform(state, seconds, width, depth, nearReady, field) {
-  const [windX, windZ, height, whitecaps] = state;
+  const [windX, windZ, height, whitecaps, tide = 0] = state;
   const values = new Float32Array(seaUniformFloats);
   const { waves, amplitudes } = seaWaves(windX, windZ, height);
   const corner = -seaRing * 8;
   values.set([windX, windZ, height, whitecaps, seconds, width + 2 * seaRing, depth + 2 * seaRing, 8,
-    corner, corner, Number(nearReady), 0]);
+    corner, corner, Number(nearReady), tide]);
   values.set(waves, 12);
   values.set(amplitudes, 48);
   if (field) values.set([field[2], field[3], field[4], field[5], field[0], field[1], field[6], field[7]], 60);
@@ -105,7 +105,7 @@ export function makeParcelOverlay(width, depth, uploadMarks, uploadLayer) {
 
   function refreshMarks() {
     for (let i = 0; i < marks.length; i++) {
-      let mark = report?.tiles[i] ? (report.valid ? 1 : 2) : 0;
+      let mark = report?.tiles[i] ?? 0;
       if (report?.blocked === i) mark = 3;
       if (inspectedLot === i) mark = 4;
       marks[i] = mark | (cutMask?.[i] ? 8 : 0) | (eruption?.[i] ? 16 : 0) |
@@ -836,6 +836,7 @@ export async function desktopRenderer(device, format, waterFormat, viewBuffer, w
       }
       pass.end();
     },
+    sites(lots) { overlay.landings(lots); },
     replace(batches, landingLots) {
       const wordCount = batches.reduce((total, words) => total + words.length, 0);
       if (wordCount / wordsPerQuad > maxQuads) throw new Error('Ur scene exceeds the browser mesh capacity.');

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { instantiateUr } from './core.mjs';
+import { tideAt } from './flood-tools.mjs';
 
 const [path = '.march/browser-preview/build/core.wasm'] = process.argv.slice(2);
 const core = await instantiateUr(readFileSync(path));
@@ -30,10 +31,10 @@ function toolbar() {
   });
 }
 
-function plan(tool, target, { start = -1, mode = 0, spot = 0, flags = 0, pins = [], commit = 0 } = {}) {
+function plan(tool, target, { start = -1, mode = 0, metres = 4, spot = 0, flags = 0, pins = [], commit = 0 } = {}) {
   core.ur_clear_pins();
   for (const pin of pins) assert.equal(core.ur_add_pin(pin, 0), 1);
-  assert.equal(core.ur_plan(tool, start, target, mode, 4, 4, spot, flags, commit), 1, `tool ${tool}`);
+  assert.equal(core.ur_plan(tool, start, target, mode, 4, metres, spot, flags, commit), 1, `tool ${tool}`);
   const [valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end] = ints(core.ur_plan_result(), 9);
   const mask = bytes(core.ur_plan_tiles(), count);
   const tiles = [];
@@ -148,6 +149,42 @@ const grade = lot(49, 8);
 const oldHeight = parcel(grade)[0];
 build(6, grade);
 assert.equal(parcel(grade)[0], Math.max(4, oldHeight - 8));
+// Earthworks modes: by metres (1), to a height (2) and a ramp (3). A plan reports each parcel's new height.
+const heightsOf = () => new Int16Array(core.memory.buffer, core.ur_plan_heights(), count);
+const raised = build(157, grade, { mode: 1, metres: 4 });
+const gradeStart = parcel(grade)[0];
+assert.equal(raised.applied.cost, 360, 'two steps of 2 m');
+assert.equal(gradeStart, Math.max(4, oldHeight - 8) + 16);
+build(158, grade, { mode: 2, metres: 6 });
+assert.equal(parcel(grade)[0], 24, 'Level land sets a height in metres');
+const slopeEnd = lot(51, 8);
+const slope = plan(158, slopeEnd, { start: grade, mode: 3 });
+assert.ok(slope.valid, slope.message);
+assert.deepEqual([...heightsOf()].flatMap((height, i) => height >= 0 ? [i] : []), slope.tiles, 'only planned parcels have heights');
+assert.equal(heightsOf()[grade], 24, 'a ramp starts at its first parcel');
+assert.equal(plan(1, roadEnd, { start: roadStart }).valid, 1);
+assert.ok(heightsOf().every(height => height === -1), 'other tools report no heights');
+
+// The water map: where a flood tool works, what stands there, and the risk a plan would leave.
+const waterAt = index => [...new Int16Array(core.memory.buffer, core.ur_water_cells() + index * 18, 9)];
+assert.equal(core.ur_read_water(99), 1);
+assert.equal(waterAt(roadStart)[6], 1, 'an undrained street takes drainage');
+assert.equal(waterAt(harbour)[3] & 16, 16, 'the harbour is land');
+const drains = build(99, roadEnd, { start: lot(roadStart % 60, Math.floor(roadStart / 60) - 1), mode: 1 });
+assert.equal(drains.applied.cost, 180 * drains.applied.tiles.length);
+assert.equal(drains.preview.upkeep, 5 * drains.applied.tiles.length);
+assert.ok(drains.applied.tiles.every(index => parcel(index)[1] > 0), 'only streets are drained');
+core.ur_read_water(99);
+assert.deepEqual([waterAt(roadStart)[3] & 1, waterAt(roadStart)[6]], [1, 0], 'a drained street needs no more');
+const pumps = build(101, roadEnd, { start: roadStart, mode: 1 });
+assert.equal(plan(101, roadEnd, { start: roadStart, mode: 1 }).valid, 0, 'ordering again does not cancel');
+assert.deepEqual(build(101, roadEnd, { start: roadStart, mode: 2 }).applied.tiles, pumps.applied.tiles);
+assert.equal(core.ur_read_water(-1), 0);
+const [raining, stormIn, seaTomorrow, weather, soil, , today, noonTide] = ints(core.ur_water_outlook(), 8);
+assert.ok(weather >= 0 && weather <= 4 && soil >= 0 && soil <= 100);
+assert.ok(Math.abs(noonTide / 100 - tideAt(today, 12)) < 0.006, 'the page draws the tide the city counts');
+assert.ok(raining === 0 || raining === 1);
+assert.ok(stormIn >= 0 && stormIn <= 7 && seaTomorrow > 0);
 
 const cable = build(26, roadEnd, { start: harbour, pins: [lot(45, 7)], flags: 6 });
 assert.ok(cable.preview.upkeep > 0);

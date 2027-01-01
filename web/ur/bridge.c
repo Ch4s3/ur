@@ -303,7 +303,8 @@ enum { TOOLBAR_COMMAND = 9, BUILD_COMMAND = 10, LAYER_COMMAND = 11, REFRESH_COMM
        EMERGENCY_COMMAND = 18, NEW_REGION_COMMAND = 19, SURVEY_REGION_COMMAND = 20, SET_SEA_STORMS_COMMAND = 21,
        ROAD_SNAP_COMMAND = 22, DETAILS_COMMAND = 23, CITY_NAME_COMMAND = 24,
        CITIZEN_PICK_COMMAND = 31, CITIZEN_INSPECT_COMMAND = 32, UTILITY_INSPECT_COMMAND = 33, UTILITY_ALERTS_COMMAND = 34,
-       UTILITY_DETAILS_COMMAND = 35, UTILITY_BADGE_COMMAND = 36 };
+       UTILITY_DETAILS_COMMAND = 35, UTILITY_BADGE_COMMAND = 36, WATER_MAP_COMMAND = 37, WATER_OUTLOOK_COMMAND = 38,
+       LAVA_COMMAND = 39 };
 
 EXPORT(ur_sea_storms) int ur_sea_storms(void) { return sea_storms; }
 EXPORT(ur_region_seed) double ur_region_seed(void) { return (double)region_seed; }
@@ -599,8 +600,12 @@ EXPORT(ur_toolbar_ptr) uintptr_t ur_toolbar_ptr(void) { return (uintptr_t)toolba
 static struct { int tool, start, target, mode, spacing, rise, spot, flags, commit; } plan;
 static struct { int lot, flip; } pins[PIN_LIMIT];
 static int pin_count;
-static int32_t plan_result[9];
+/* [valid, changed, committed, cost, blocked, upkeep, rise, tiles, end, parcels newly open to an ocean surge]. */
+static int32_t plan_result[10];
 static uint8_t plan_tiles[2640];
+/* The height each parcel of an earthworks plan ends at, a planned canal's water level, or the flood risk
+ * a wall or drain would leave; -1 elsewhere. */
+static int16_t plan_heights[2640];
 static char plan_message[1024];
 static char plan_impacts[512], plan_clearance[96];
 static float plan_profile[46][3];
@@ -608,7 +613,9 @@ static unsigned plan_profile_count;
 
 static void clear_plan_preview(void) {
     memset(plan_tiles, 0, sizeof plan_tiles);
+    memset(plan_heights, -1, sizeof plan_heights);
     plan_impacts[0] = plan_clearance[0] = '\0';
+    plan_result[9] = 0;
     plan_profile_count = 0;
 }
 
@@ -632,7 +639,10 @@ void ur_plan_report(int64_t valid, int64_t changed, int64_t committed, int64_t c
     memcpy(plan_result, result, sizeof result);
     copy_text(plan_message, sizeof plan_message, message);
 }
-void ur_plan_tile(int64_t lot) { if (lot >= 0 && lot < 2640) plan_tiles[lot] = 1; }
+void ur_plan_exposure(int64_t parcels) { plan_result[9] = (int32_t)parcels; }
+/* 1 for a parcel the plan builds, or could build before the one that stops a refused route; 2 for the rest. */
+void ur_plan_tile(int64_t lot, int64_t state) { if (lot >= 0 && lot < 2640) plan_tiles[lot] = (uint8_t)state; }
+void ur_plan_height(int64_t lot, int64_t height) { if (lot >= 0 && lot < 2640) plan_heights[lot] = (int16_t)height; }
 void ur_plan_details(void *impacts, void *clearance) {
     copy_text(plan_impacts, sizeof plan_impacts, impacts);
     copy_text(plan_clearance, sizeof plan_clearance, clearance);
@@ -687,7 +697,7 @@ EXPORT(ur_add_pin) int ur_add_pin(int lot, int flip) {
 static int plan_allowed(int id, int start, int target, int mode, int spacing, int rise, int spot, int flags, int commit) {
     return has_idle_city() && info[0] >= 0 && id >= 1 && id <= 158 && start >= -1 && start < 2640 &&
            target >= -1 && target < 2640 && mode >= 0 && mode <= 10 && spacing >= 2 && spacing <= 16 &&
-           rise >= 2 && rise <= 32 && spot >= 0 && spot <= 3 && flags >= 0 && flags <= 7 && commit >= 0 && commit <= 2;
+           rise >= 1 && rise <= 44 && spot >= 0 && spot <= 3 && flags >= 0 && flags <= 7 && commit >= 0 && commit <= 2;
 }
 
 EXPORT(ur_plan) int ur_plan(int id, int start, int target, int mode, int spacing, int rise, int spot, int flags, int commit) {
@@ -709,6 +719,7 @@ EXPORT(ur_plan) int ur_plan(int id, int start, int target, int mode, int spacing
 }
 EXPORT(ur_plan_result) uintptr_t ur_plan_result(void) { return (uintptr_t)plan_result; }
 EXPORT(ur_plan_tiles) uintptr_t ur_plan_tiles(void) { return (uintptr_t)plan_tiles; }
+EXPORT(ur_plan_heights) uintptr_t ur_plan_heights(void) { return (uintptr_t)plan_heights; }
 EXPORT(ur_plan_message) uintptr_t ur_plan_message(void) { return (uintptr_t)plan_message; }
 EXPORT(ur_plan_impacts) uintptr_t ur_plan_impacts(void) { return (uintptr_t)plan_impacts; }
 EXPORT(ur_plan_clearance) uintptr_t ur_plan_clearance(void) { return (uintptr_t)plan_clearance; }
@@ -741,6 +752,84 @@ EXPORT(ur_read_layer) int ur_read_layer(int id) {
 }
 EXPORT(ur_layer_colors) uintptr_t ur_layer_colors(void) { return (uintptr_t)layer_colors; }
 EXPORT(ur_layer_legend) uintptr_t ur_layer_legend(void) { return (uintptr_t)layer_legend; }
+
+/* Per parcel for the flood and canal tools (Ur.BrowserBuild.water_map): standing water, flood risk, repair days,
+ * works (1 drain, 2 seawall, 4 pump, 8 powered, 16 land, 32 street, 64 dock, 128 footbridge,
+ * 256 drains by a canal), canal kind, canal level, tool site,
+ * and for open water its waves in centimetres and today's surge. */
+enum { WATER_FIELDS = 9 };
+static int water_tool;
+static int16_t water_cells[2640 * WATER_FIELDS];
+static int32_t water_summary[8];
+int64_t ur_water_tool(void) { return water_tool; }
+void ur_water_cell(int64_t lot, int64_t depth, int64_t risk, int64_t repairs, int64_t works, int64_t canal,
+                   int64_t level, int64_t site, int64_t waves, int64_t surge) {
+    if (lot < 0 || lot >= 2640) return;
+    int16_t cell[WATER_FIELDS] = { (int16_t)depth, (int16_t)risk, (int16_t)repairs, (int16_t)works,
+        (int16_t)canal, (int16_t)level, (int16_t)site, (int16_t)waves, (int16_t)surge };
+    memcpy(water_cells + lot * WATER_FIELDS, cell, sizeof cell);
+}
+void ur_water_summary(int64_t raining, int64_t storm_in, int64_t sea_tomorrow, int64_t kind, int64_t soil,
+                      int64_t sea, int64_t day, int64_t noon_tide) {
+    int32_t values[8] = { (int32_t)raining, (int32_t)storm_in, (int32_t)sea_tomorrow, (int32_t)kind, (int32_t)soil,
+        (int32_t)sea, (int32_t)day, (int32_t)noon_tide };
+    memcpy(water_summary, values, sizeof values);
+}
+EXPORT(ur_read_water) int ur_read_water(int id) {
+    if (!has_idle_city() || info[0] < 0 || id < 0 || id > 158) return 0;
+    water_tool = id;
+    overlay_count = 120;
+    for (selected = 0; selected < 2640; selected += overlay_count) run_command(WATER_MAP_COMMAND);
+    return 1;
+}
+EXPORT(ur_water_cells) uintptr_t ur_water_cells(void) { return (uintptr_t)water_cells; }
+/* [severe rain now, days to the next severe rain (0 none within a week), tomorrow's open sea in centimetres,
+ * today's weather 0..4, soil moisture in percent, today's open sea, the absolute day, its noon tide in centimetres]. */
+EXPORT(ur_water_outlook) uintptr_t ur_water_outlook(void) {
+    memset(water_summary, 0, sizeof water_summary);
+    if (has_idle_city() && info[0] >= 0) run_command(WATER_OUTLOOK_COMMAND);
+    return (uintptr_t)water_summary;
+}
+
+/* The eruption scenario (Ur.LavaGoals): its goals, and per parcel where the lava will run (1), a building in its
+ * way (2), the marked trench still to be dug (4), and open ground for a power plant (8). */
+enum { LAVA_GOALS = 4 };
+static uint8_t lava_lots[2640];
+static char lava_text[LAVA_GOALS][3][256];
+static int lava_plan, lava_seconds;
+void ur_lava_clock(int64_t seconds) { lava_seconds = (int)seconds; }
+/* [phase: 0 before the eruption, 1 during, 2 over; seconds to the next change; homes standing; goals;
+ *  then each goal's state (0 to do, 1 met, 2 failed), title, status and remedy]. */
+static uint32_t lava_report[4 + LAVA_GOALS * 4];
+int64_t ur_lava_plan(void) { return lava_plan; }
+void ur_lava_lot(int64_t lot, int64_t mark) { if (lot >= 0 && lot < 2640) lava_lots[lot] |= (uint8_t)mark; }
+void ur_lava_summary(int64_t phase, int64_t seconds, int64_t standing) {
+    lava_report[0] = (uint32_t)phase;
+    lava_report[1] = (uint32_t)seconds;
+    lava_report[2] = (uint32_t)standing;
+}
+void ur_lava_goal(int64_t met, void *title, void *status, void *remedy) {
+    uint32_t i = lava_report[3];
+    if (i >= LAVA_GOALS) return;
+    copy_text(lava_text[i][0], sizeof lava_text[i][0], title);
+    copy_text(lava_text[i][1], sizeof lava_text[i][1], status);
+    copy_text(lava_text[i][2], sizeof lava_text[i][2], remedy);
+    lava_report[4 + i * 4] = (uint32_t)met;
+    for (int part = 0; part < 3; part++) lava_report[5 + i * 4 + part] = (uint32_t)(uintptr_t)lava_text[i][part];
+    lava_report[3] = i + 1;
+}
+/* Reads the scenario, or what it would be with the last plan built. 0 when the city has no lava scenario. */
+EXPORT(ur_lava_report) uintptr_t ur_lava_report(int with_plan) {
+    if (!has_idle_city() || info[0] < 0) return 0;
+    memset(lava_lots, 0, sizeof lava_lots);
+    memset(lava_report, 0, sizeof lava_report);
+    lava_plan = with_plan && plan_draft;
+    run_command(LAVA_COMMAND);
+    return lava_report[3] ? (uintptr_t)lava_report : 0;
+}
+/* The seconds left in the last report, moved on by the eruption clock. */
+EXPORT(ur_lava_seconds) int ur_lava_seconds(void) { return lava_seconds; }
+EXPORT(ur_lava_lots) uintptr_t ur_lava_lots(void) { return (uintptr_t)lava_lots; }
 
 EXPORT(ur_undo_count) unsigned ur_undo_count(void) { return undo_count; }
 EXPORT(ur_undo) int ur_undo(void) {
@@ -1041,7 +1130,7 @@ static uint32_t scene_count;
 enum { WATER_LIMIT = 4096 };
 static uint32_t water_words[WATER_LIMIT][8];
 static uint32_t water_count;
-enum { POSE_LIMIT = 17704, DYNAMIC_FIRST = 10600, LAMP_LIMIT = 128, MATERIAL_LIMIT = 256 };
+enum { POSE_LIMIT = 19240, DYNAMIC_FIRST = 10600, LAMP_LIMIT = 128, MATERIAL_LIMIT = 256 };
 enum { CHUNK_VOXELS = 32 * 32 * 32, CHUNK_LAMP_LIMIT = 64 };
 static float poses[POSE_LIMIT + 1][8];
 static float light[12], lamps[LAMP_LIMIT][8];
@@ -1605,7 +1694,8 @@ EXPORT(ur_set_street_clock) void ur_set_street_clock(double phase) {
  * keeps those bodies here between frames and draws the shown ones every frame:
  * voxel quads into the scene, smooth model quads moved to their pose into a
  * list of moving models drawn like the canal arches. */
-enum { KEPT_BODIES = 1024, KEPT_QUADS = 131072, KEPT_MODEL_QUADS = 16384, KEPT_POSE_FIRST = 14200,
+/* Three lava runs of Ur.Volcano.max_steps, three strips each, come to 1035 bodies. */
+enum { KEPT_BODIES = 1536, KEPT_QUADS = 131072, KEPT_MODEL_QUADS = 16384, KEPT_POSE_FIRST = 17704,
        MOVING_MODEL_LIMIT = 8192, MODEL_SLOTS = 8 };
 typedef struct {
     int64_t slot;

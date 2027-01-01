@@ -11,11 +11,18 @@ mod Ur.Volcano do
   fn vent_count() : Int do 3 end
   fn max_lanes() : Int do 10 end
   fn flow_steps() : Int do 52 end
+  -- The eruption scenario sits further from the mountain, at the end of an old
+  -- lava valley that carries its flows further.
+  fn valley_steps() : Int do 114 end
+  fn max_steps() : Int do valley_steps() end
+  fn steps_in(c : Ur.Sim.City) : Int do if c.challenge > 0 do valley_steps() else flow_steps() end end
   fn period() : Float do 138.0 end
   fn phase(time : Float) : Float do time -. Math.floor(time /. period()) *. period() end
-  fn reach(time : Float) : Int do S.clamp(float_to_int(phase(time) /. 0.44), 0, flow_steps()) end
+  fn reach(time : Float) : Int do S.clamp(float_to_int(phase(time) /. 0.44), 0, max_steps()) end
   fn hot(time : Float, step : Int) : Bool do
-    step <= reach(time) && phase(time) < 35.0 +. int_to_float(flow_steps() - step) *. 0.31
+    step <= reach(time) && phase(time) < Math.max_float(35.0 +. int_to_float(flow_steps() - step) *. 0.31,
+      -- The far end of a valley flow glows for a few seconds after it arrives.
+      int_to_float(step) *. 0.44 +. 5.0)
   end
 
   pfn arrival(step : Int, lane : Int) : Float do
@@ -42,8 +49,8 @@ mod Ur.Volcano do
     let delay = vent_delay(vent)
     (phase(time) -. delay) *. settle_time() /. (settle_time() -. delay)
   end
-  fn spreading(time : Float) : Bool do
-    run_time(time, vent_count() - 1) < arrival(flow_steps(), max_lanes())
+  fn spreading(c : Ur.Sim.City, time : Float) : Bool do
+    run_time(time, vent_count() - 1) < arrival(steps_in(c), max_lanes())
   end
   fn animating(time : Float) : Bool do phase(time) < settle_time() end
 
@@ -103,7 +110,7 @@ mod Ur.Volcano do
     let (x, z) = vent_centre(lot)
     let y = L.height(c, x, z)
     if y <= 0 || !open_ground(c, lot) || Map.get_or(blocked, cell_key(x, z), false, Map.int_cmp) do Nil else
-      descend(c, { x: x, y: y, z: z }, Nil, bearing, flow_steps(), 0, blocked)
+      descend(c, { x: x, y: y, z: z }, Nil, bearing, steps_in(c), 0, blocked)
     end
   end
 
@@ -373,7 +380,7 @@ mod Ur.Volcano do
         List.all(List.range(0, 64), fn cell -> Map.get_or(current.basalt, lot * 64 + cell, 0, Map.int_cmp) > 0) do
         NativeArray.set_int(heights, lot, height)
       else heights end)
-    { restored with basalt: current.basalt, heights: heights, subsea_vent: current.subsea_vent, subsea_depths: current.subsea_depths }
+    { restored with challenge: current.challenge, basalt: current.basalt, heights: heights, subsea_vent: current.subsea_vent, subsea_depths: current.subsea_depths }
   end
 
   fn settle(c : Ur.Sim.City, flow : List(LavaRun), before : Float, after : Float) : (Ur.Sim.City, Bool) do
@@ -393,6 +400,18 @@ mod Ur.Volcano do
       let city = List.fold_left(contacts, { c with basalt: basalt }, build_shelf)
       (city, true)
     end
+  end
+
+  doc "The structures a flow meets if nothing changes, each lot once."
+  fn structures_in_path(c : Ur.Sim.City, runs : List(LavaRun)) : List(Int) do
+    let hit = List.fold_left(runs, Map.empty(), fn (hit, run) ->
+      List.fold_left(run.sections, hit, fn (hit, section) ->
+        List.fold_left(section.patches, hit, fn (hit, patch) ->
+          let lot = cell_lot(patch.cell)
+          if Map.get_or(hit, lot, false, Map.int_cmp) || !flammable(c, lot) do hit
+          else if overlaps_structure(c, { lot: lot, bounds: patch_bounds(patch.cell) }) do Map.insert(hit, lot, true, Map.int_cmp)
+          else hit end end)))
+    Map.keys(hit)
   end
 
   fn clearings(c : Ur.Sim.City, flow : List(LavaRun)) : Map(Int, List(Ur.Landscape.Clearing)) do

@@ -1242,7 +1242,7 @@ mod Ur do
       let erupting = Option.is_some(p.volcano) && Ur.Volcano.animating(volcano_time)
       let activity_changed = Ur.Volcano.animating(p.volcano_time) != Ur.Volcano.animating(volcano_time)
       let lava_tick = erupting && float_to_int(p.volcano_time *. 8.0) != float_to_int(volcano_time *. 8.0)
-      let reroute = erupting && (activity_changed || ((paint || undone) && Ur.Volcano.spreading(volcano_time)))
+      let reroute = erupting && (activity_changed || ((paint || undone) && Ur.Volcano.spreading(c, volcano_time)))
       let flow = if reroute do Ur.Volcano.layout(c, p.volcano) else p.volcano_flow end
       let (c, burned) = if lava_tick || (erupting && (paint || undone)) do
         Ur.Volcano.burn_hits(c, flow, volcano_time)
@@ -1327,12 +1327,16 @@ mod Ur do
       let terrain_changed = paint || undone || due || policy_changed || day_changed || building_day || flood_day || religion_event ||
         (midnight && S.production_visuals_changed(p.city, c))
       -- Keep the reached footprint during cooling, even if an edit blocks a cell.
-      let flow = if !reroute && terrain_changed && Ur.Volcano.spreading(p.volcano_time) do
+      let flow = if !reroute && terrain_changed && Ur.Volcano.spreading(c, p.volcano_time) do
         Ur.Volcano.layout(c, p.volcano)
       else flow end
       let (c, land_settled) = Ur.Volcano.settle(c, flow, p.volcano_time, volcano_time)
       let (c, sea_settled) = Ur.Subsea.settle(c, p.ocean, p.volcano_time, volcano_time)
-      let settled = land_settled || sea_settled
+      let challenge = c.challenge
+      let c = Ur.LavaGoals.finish(c, p.volcano_time, volcano_time)
+      -- The scenario's panel counts down the eruption clock.
+      let c = if Ur.LavaGoals.active(c) do { c with volcano_ms: float_to_int(Ur.Volcano.phase(volcano_time) *. 1000.0) } else c end
+      let settled = land_settled || sea_settled || c.challenge != challenge
       let volcano_flow = if settled do Ur.Volcano.layout(c, p.volcano) else flow end
       let volcano_lake = if terrain_changed || settled do Ur.CalderaLake.form(c) else p.volcano_lake end
       let scene_changed = terrain_changed || settled || activity_changed || lava_damage
@@ -1357,7 +1361,7 @@ mod Ur do
       let signal_after = S.signal_tick(traffic_time)
       let section = { before: Ur.Scene.tunnel_view(p.layer, p.yaw), after: Ur.Scene.tunnel_view(layer, yaw) }
       -- p.relight: building light shadows were switched, and every lit building is meshed again with or without a lamp a window
-      let lava_front = lava_tick && Ur.Volcano.spreading(Math.floor(p.volcano_time *. 8.0) /. 8.0)
+      let lava_front = lava_tick && Ur.Volcano.spreading(c, Math.floor(p.volcano_time *. 8.0) /. 8.0)
       if p.relight || section.before != section.after || scene_changed || lava_front || S.severe_now(c) != S.severe_now(p.city) || old_hour != hour || signal_before != signal_after do
         Ur.Scene.sync(p.city, c, 0, p.relight, scene_changed, old_hour, hour,
           { before: p.stats.junctions, after: st.junctions, before_tick: signal_before, after_tick: signal_after }, p.stats.utilities.electric, st.utilities.electric, section,

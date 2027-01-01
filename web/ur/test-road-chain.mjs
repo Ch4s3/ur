@@ -92,4 +92,21 @@ const lot = (x, z) => z * 60 + x;
   assert.deepEqual(chain.hover(lot(12, 12)).pins, [lot(9, 5)], 'the chain carries on from the reported end, not the click');
 }
 
+{
+  const chain = createChain();
+  assert.deepEqual(chain.total, { count: 0, metres: 0, cost: 0 });
+  chain.click(lot(5, 5));
+  chain.built(lot(9, 5), { metres: 40, cost: 300 });
+  chain.setMode('curve');
+  assert.equal(chain.end, lot(9, 5), 'a change of mode carries on from the last end');
+  assert.equal(chain.click(lot(9, 9)).action, 'bend');
+  assert.ok(chain.bending);
+  chain.built(lot(12, 9), { metres: 56, cost: 420 });
+  assert.ok(!chain.bending);
+  assert.deepEqual(chain.total, { count: 2, metres: 96, cost: 720 });
+  chain.undo();
+  assert.deepEqual(chain.total, { count: 1, metres: 40, cost: 300 }, 'undo takes the last segment off the total');
+  chain.cancel();
+  assert.equal(chain.total.count, 0);
+}
 console.log('Road chain checks passed');

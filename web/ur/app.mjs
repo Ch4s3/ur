@@ -1,9 +1,10 @@
 import { makeRenderer } from './render.mjs?v=28';
 import { poseCount as rendererPoses } from './desktop-render.mjs?v=23';
+import { chainSummary, crossingLabel, segmentLabel, startLabel } from './road-tools.mjs';
 import { demoCameras, parcelRay, pausedDemos, regionCamera, supportedDemos, trafficCamera } from './camera.mjs?v=6';
-import { loadToolArt, makeToolbar, readCatalog, readString } from './toolbar.mjs?v=5';
+import { loadToolArt, makeToolbar, readCatalog, readString } from './toolbar.mjs?v=6';
 import { makeDetails } from './details.mjs?v=1';
-import { makeGameMenu } from './game-menu.mjs?v=6';
+import { makeGameMenu } from './game-menu.mjs?v=7';
 import { failMapLoading, finishMapLoading, isMapLoading, showMapLoading } from './loading-screen.mjs';
 import { autosaveSlot, captureSaveThumbnail, describeSavedCity, listSavedCities, localSaveTime,
   maxCityFileBytes, maxSaveBytes, readSavedCity, savePayload, withSavePreview, writeSavedCity } from './city-save.mjs';
@@ -11,7 +12,14 @@ import { bindCommands, bindSaves, bindSnapshot, dayProgress, instantiateUr, read
 import { facilityAction, readFacilityControls, readInspector } from './inspector.mjs?v=2';
 import { archVertices, archRecordWords, joinWords, spriteVertices, windSector } from './water.mjs';
 import { weatherFloats } from './weather.mjs';
+import { cameraAction, createHeldKeys, dragZoom, wheelFactor } from './camera-controls.mjs';
+import { createDayGate } from './day-gate.mjs';
 import { createChain } from './road-chain.mjs';
+import { earthworkOf, earthworks, heightKey, heightLabel, planLabel, terrainLayer } from './terrain.mjs';
+import { drawnTide, floodNotice, floodSummary, isFloodMap, isPumping, levelName, outlookLabel, waterCell, waterFamily, waterHelp, waterKey, waterLabel, waterLayer,
+  waterMode, waterPlanLabel, waterSystem } from './flood-tools.mjs';
+import { goalMark, goalTools, heading as lavaHeading, lavaKey, lavaLayer, lavaPhase, planNote, plantSite, readLava, trenchLots,
+  trenchSites } from './lava-goals.mjs';
 import { createCitizenPanel } from './citizen.mjs';
 import { createTruckPopup } from './truck.mjs';
 import { createUtilityInspector } from './utility-inspector.mjs';
@@ -33,6 +41,11 @@ const starterGuide = document.querySelector('#starter-guide');
 const starterTitle = document.querySelector('#starter-title');
 const starterInstruction = document.querySelector('#starter-instruction');
 const starterDetail = document.querySelector('#starter-detail');
+const starterProgress = document.querySelector('#starter-progress');
+const starterTools = document.querySelector('#starter-tools');
+const starterPaused = document.querySelector('#starter-paused');
+const lavaPanel = document.querySelector('#lava-goals');
+const cameraHint = document.querySelector('#camera-controls');
 const starterDismiss = document.querySelector('#starter-dismiss');
 const parcel = document.querySelector('#parcel');
 const speedButtons = [...document.querySelectorAll('#game-speed [data-speed]')];
@@ -71,6 +84,7 @@ const planClearance = document.querySelector('#plan-clearance');
 const planProfile = document.querySelector('#plan-profile');
 const planOptions = document.querySelector('#plan-options');
 const planMessage = document.querySelector('#plan-message');
+const floodAlert = document.querySelector('#flood-alert');
 const cursorLabel = document.querySelector('#cursor-label');
 const planBuild = document.querySelector('#plan-build');
 const planRemove = document.querySelector('#plan-remove');
@@ -135,13 +149,24 @@ try {
   let saving = false;
   let loading = false;
   let settling = false;
+  // City commands wait here while a day settles; the camera never does.
+  const dayGate = createDayGate();
+  const heldKeys = createHeldKeys();
+  const bounds = { x: width * 8, z: depth * 8 };
   let cityName = '';
   let mode = 0, spacing = 4, rise = 0, spot = 0, flip = false, follow = false, waypoints = false;
   let pins = [], pointer = null, pendingCut = null;
   // Roads and canals build by chaining clicks (road-chain.mjs); Upgrade, Block and Grid keep the planner.
   let chain = createChain(), chainMode = 'straight', chainReport = null, tappedLot = -1, cursorX = 0, cursorY = 0;
+  // The terrain tools (terrain.mjs): which one, its settings in metres, and the heights it draws over.
+  let earthwork = null, earthAmount = 2, earthHeight = 4, showHeights = true, earthColors = null;
+  // The flood or canal tool in use, its water map (ur_read_water) and the map's colours.
+  let waterTool = 0, waterCells = null, stopPumps = false, showWater = true, waterColors = null, startReport = null, refusedLot = -1, waterRows = [];
+  let waterDay = -1, drawnSea = 0;
   let previewTimer = 0, previewRequest = null;
   let preview = null, layerColors = null, hovered = -1;
+  // The eruption scenario, the same with the previewed plan built, and the map it is drawn on.
+  let lava = null, lavaPlan = null, lavaSecond = -1, lavaMap = null;
   let eruption, eruptionRevision = -1;
   let inspectedLot = -1, inspectedHour = -1, timedInspection = false;
   let bypassSnap = false, snap = true;
@@ -225,9 +250,16 @@ try {
   const volumeWords = core.ur_scene_volume_words();
   const deckWords = core.ur_scene_deck_words();
   render.desktop.configureSun(volumeWords, deckWords);
+  let sceneDrawn = false;
+  function markSceneReady() {
+    sceneDrawn = true;
+    document.documentElement.dataset.sceneReady = 'true';
+  }
   let sceneVersion = 0, sceneUpdating = false, sceneReady = Promise.resolve(true);
   function rebuildScene(relight = false, windowLamps = false, keepReady = false) {
     const version = ++sceneVersion;
+    // The land may have changed under the height map.
+    if (!relight && earthwork) refreshTerrain();
     const phase = clock, tick = signalTick();
     const side = requestedCutSide = cutSide();
     const batchSize = core.ur_scene_batch_size();
@@ -255,7 +287,7 @@ try {
     let finishScene;
     sceneReady = new Promise(resolve => { finishScene = resolve; });
     const { stats } = snapshot();
-    const landingLots = stats[0] < 0 ? foundingLots : null;
+    const landingLots = stats[0] < 0 ? foundingLots : trenchSites(lavaPlan ?? lava);
     function loadFrame() {
       if (version !== sceneVersion) {
         finishScene(false);
@@ -327,10 +359,10 @@ try {
             function settleSun() {
               draw();
               if (--remaining > 0) requestAnimationFrame(settleSun);
-              else document.documentElement.dataset.sceneReady = 'true';
+              else markSceneReady();
             }
             requestAnimationFrame(settleSun);
-          } else document.documentElement.dataset.sceneReady = 'true';
+          } else markSceneReady();
         }
       } catch (error) {
         sceneUpdating = false;
@@ -385,9 +417,10 @@ try {
   function updateSpeedControls() {
     const selected = activeSpeed();
     for (const button of speedButtons) {
-      button.disabled = failed || settling || saving || loading;
+      button.disabled = failed || saving || loading;
       button.setAttribute('aria-pressed', String(Number(button.dataset.speed) === selected));
     }
+    updateStarterPause();
   }
 
   // The desktop's bracket and semicolon keys: income tax and the energy price, a step each.
@@ -432,14 +465,15 @@ try {
   }
 
   function updateActions(harbour) {
-    const locked = failed || settling;
+    // A settling day holds these actions (dayGate) and does not disable them.
+    const locked = failed;
     updateSpeedControls();
     updateEmergencyActions();
     if (!comparison) {
       undoButton.disabled = locked || saving || loading || core.ur_undo_count() === 0;
       loadButton.disabled = Boolean(demo) || locked || saving || loading;
       webMenu.disabled = loadButton.disabled;
-      saveButton.disabled = !canSave();
+      saveButton.disabled = locked || Boolean(demo) || saving || loading;
       exportButton.disabled = saveButton.disabled;
       gameMenuButton.disabled = locked || saving || loading;
       detailsButton.disabled = city.disabled = gameMenuButton.disabled;
@@ -452,10 +486,11 @@ try {
     const active = core.ur_active_emergencies();
     const events = [];
     if (active & 1) events.push('Evacuation in progress');
-    if (active & 2) events.push(active & 4 ? 'Eruption in progress' : 'Volcano quiet');
+    // The goals panel has its own countdown.
+    if (active & 2 && !lava) events.push(active & 4 ? 'Eruption in progress' : 'Volcano quiet');
     const description = events.join(' · ');
     if (emergencyStatus.textContent !== description) emergencyStatus.textContent = description;
-    emergencyStatus.hidden = comparison || !active;
+    emergencyStatus.hidden = comparison || !events.length;
   }
 
   const detailsSelection = () => details.isOpen() ? core.ur_details_parcel() : inspectedLot;
@@ -473,14 +508,108 @@ try {
   }
 
   function draw(hover = -1) {
-    if (farUtilities() !== marksFar && utilityLayer()) updateUtilityMarks();
+    if (!settling && farUtilities() !== marksFar && utilityLayer()) updateUtilityMarks();
     const { stats, parcels } = snapshot();
     const [harbour, month] = stats;
     updateCaption(month);
     updateActions(harbour);
     updateEruptionMap();
     if (inspectedLot >= 0) placeInspection(parcels);
-    render(parcels, harbour, hover, landing, camera, { preview: planMarks(), layerColors, eruption, inspectedLot: detailsSelection() });
+    render(parcels, harbour, hover, landing, camera, { preview: planMarks(), layerColors: mapColors(), eruption, inspectedLot: detailsSelection() });
+  }
+
+  // The course of the lava shows with no tool, with the terrain tools, and under other plans, but not over a map layer.
+  function mapColors() {
+    const base = earthColors ?? waterColors ?? layerColors;
+    const shown = lavaPlan ?? lava;
+    if (!shown || (base && base !== earthColors)) return base;
+    if (lavaMap?.base !== base || lavaMap.shown !== shown) lavaMap = { base, shown, colors: lavaLayer(shown, base) };
+    return lavaMap.colors;
+  }
+  function refreshLava() {
+    lava = comparison ? null : readLava(core);
+    lavaPlan = null;
+    lavaSecond = lava?.seconds ?? -1;
+    if (founded) render.desktop.sites?.(trenchSites(lava));
+    showLavaGoals();
+  }
+  // What the previewed plan would do to the lava.
+  function planLava(report) {
+    if (!lava) return;
+    lavaPlan = report?.valid && report.changed ? readLava(core, true) : null;
+    render.desktop.sites?.(trenchSites(lavaPlan ?? lava));
+  }
+  function showLavaGoals() {
+    lavaPanel.hidden = !lava;
+    if (!lava) return;
+    const text = (element, value) => { if (element.textContent !== value) element.textContent = value; };
+    text(lavaPanel.querySelector('summary'), lavaHeading(lava));
+    lavaPanel.dataset.phase = lava.phase;
+    const list = lavaPanel.querySelector('ol');
+    if (list.childElementCount !== lava.goals.length || list.dataset.phase !== String(lava.phase === lavaPhase.over)) {
+      list.dataset.phase = String(lava.phase === lavaPhase.over);
+      list.replaceChildren(...lava.goals.map((_, index) => makeLavaGoal(lava.phase === lavaPhase.over ? 0 : index)));
+    }
+    const current = lava.goals.findIndex(goal => goal.met === 0);
+    lava.goals.forEach((goal, index) => {
+      const item = list.children[index];
+      item.dataset.met = goal.met;
+      item.dataset.current = String(index === current);
+      text(item.querySelector('.goal-mark'), goalMark[goal.met]);
+      text(item.querySelector('strong'), goal.title);
+      text(item.querySelector('.goal-status'), goal.status);
+      text(item.querySelector('.goal-remedy'), goal.remedy);
+      const trench = trenchLots(lava).length > 0;
+      for (const button of item.querySelectorAll('button')) {
+        button.hidden = button.dataset.goalTool === 'trench' ? !trench : goal.met !== 0;
+      }
+    });
+    const key = lavaPanel.querySelector('.lava-key');
+    if (!key.childElementCount) key.append(...lavaKey.map(({ colors: [color], label }) => {
+      const item = document.createElement('span'), swatch = document.createElement('i');
+      swatch.style.background = `rgb(${color})`;
+      item.append(swatch, label);
+      return item;
+    }));
+    const paused = lavaPanel.querySelector('.goal-paused');
+    paused.hidden = activeSpeed() > 0;
+    text(paused, `Paused. You can build now. ${narrow.matches ? 'Tap 1x' : 'Press Space'} to start time.`);
+  }
+  function makeLavaGoal(index) {
+    const item = document.createElement('li');
+    item.innerHTML = '<span class="goal-mark" aria-hidden="true"></span><div><strong></strong><p class="goal-status"></p><p class="goal-remedy"></p><div class="goal-tools"></div></div>';
+    const names = new Map(readCatalog(core).filter(row => row.kind < 6).map(row => [row.tool, row.name]));
+    for (const tool of goalTools[index]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.goalTool = tool;
+      button.textContent = tool === 'trench' ? 'Dig the trench' : names.get(tool) ?? '';
+      if (!button.textContent) continue;
+      button.addEventListener('click', () => {
+        if (tool === 'trench') return digTrench();
+        const site = plantSite(lava);
+        if (site >= 0) focusDetailsLot(site);
+        toolbar.close();
+        toolbar.pickTool(tool);
+      });
+      item.querySelector('.goal-tools').append(button);
+    }
+    return item;
+  }
+  // Show the ridge with the terrain tool ready: Set height at 1 m.
+  function digTrench() {
+    const lots = trenchLots(lava);
+    if (!lots.length) return;
+    focusDetailsLot(lots[Math.floor(lots.length / 2)]);
+    // The drawer would cover the ridge.
+    toolbar.close();
+    toolbar.pickTool(earthworks.height.tool);
+    if (selected?.tool !== earthworks.height.tool) return;
+    earthHeight = 1;
+    showHeights = false;
+    setEarthwork('height');
+    if (!narrow.matches) canvas.focus({ preventScroll: true });
+    status.textContent = `${narrow.matches ? 'Drag' : 'Drag the mouse'} across the gold parcels to dig the trench.`;
   }
 
   function updateEruptionMap() {
@@ -619,7 +748,10 @@ try {
     const light = new Float32Array(memory, core.ur_scene_light(), 12);
     uploadPoses(dynamicFirst, poseCount);
     const sea = new Float32Array(memory, core.ur_sea_state(), 4).slice();
-    render.desktop.sea(sea, waterSeconds);
+    // Ease toward the tide, so a new day or a loaded city does not make the sea jump.
+    const tide = waterDay < 0 ? 0 : drawnTide(waterDay, (clock % day) * 24 / day);
+    drawnSea += Math.max(-0.01, Math.min(0.01, tide - drawnSea));
+    render.desktop.sea([...sea, drawnSea], waterSeconds);
     // Wave exposure follows the wind round the compass.
     const sector = windSector(sea[0], sea[1]);
     if (oceanDrawn && !sceneUpdating && sector !== exposureSector) {
@@ -650,6 +782,10 @@ try {
   function animate(now) {
     if (animationFailed || failed) return;
     if (!comparison) requestAnimationFrame(animate);
+    if (heldKeys.active) {
+      if (gameMenu.isOpen() || loading || isMapLoading()) heldKeys.clear();
+      else if (heldKeys.step(camera, now, bounds)) redrawCamera();
+    }
     if (settling && !document.hidden && !isMapLoading() && meshBatches) {
       // The day settles a share per frame; keep drawing the still city so the
       // camera and the page stay smooth while it does.
@@ -657,7 +793,7 @@ try {
       try {
         const { stats, parcels } = snapshot();
         render(parcels, stats[0], hovered, landing, camera,
-          { preview, layerColors, eruption, inspectedLot: detailsSelection(), paused: true });
+          { preview: planMarks(), layerColors: mapColors(), eruption, inspectedLot: detailsSelection(), paused: true });
       } catch (error) {
         console.error(error);
       }
@@ -689,6 +825,7 @@ try {
         }
       }
       if (emergency) updateEmergencyActions();
+      if (lava) updateLavaClock();
       if (midnight) {
         void settleDay(elapsed - day);
         return;
@@ -704,7 +841,7 @@ try {
       updateCaption(stats[1]);
       updateEruptionMap();
       render(parcels, stats[0], hovered, landing, camera,
-        { preview, layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
+        { preview: planMarks(), layerColors: mapColors(), eruption, inspectedLot: detailsSelection(), paused: step === 0 });
       truckPopup.update();
       citizenPanel.update(now);
       if (screenshotPending) saveScreenshot();
@@ -722,6 +859,7 @@ try {
     if (comparison) return;
     city.title = `${calendar.weather} · ${calendar.temperature} °C · Soil moisture ${calendar.soilMoisture}%`;
     refreshOverview(cash);
+    refreshLava();
     const rows = founded ? readCatalog(core) : [];
     const next = toolbar.update(rows, founded, cash);
     if ((selected?.group !== next?.group) || (selected?.page !== next?.page) || (selected?.tool !== next?.tool)) {
@@ -730,6 +868,8 @@ try {
       selected = next;
       if (cardLayer(selected)) showLayer(selected);
     }
+    if (waterTool) readWater();
+    updateFloodNotice();
     details.refresh();
     utilityInspector.refresh();
   }
@@ -742,7 +882,7 @@ try {
     cityJobs.textContent = `${employed.toLocaleString()} / ${jobs.toLocaleString()}`;
     cityJobseekers.textContent = `${unemployed.toLocaleString()} seeking work`;
     cityTreasury.textContent = money(cash);
-    cityNet.textContent = `${projectedNet >= 0 ? '+' : ''}${money(projectedNet)}`;
+    cityNet.textContent = `${projectedNet > 0 ? '+' : ''}${money(projectedNet)}`;
     cityNet.dataset.loss = String(projectedNet < 0);
     cityRevenue.textContent = `Revenue ${money(revenue)}`;
     overview.hidden = !founded;
@@ -754,12 +894,60 @@ try {
     const heading = founded ? title : 'Found a harbour';
     if (starterTitle.textContent !== heading) starterTitle.textContent = heading;
     starterInstruction.textContent = founded ? instruction : foundingMessage;
-    starterDetail.textContent = !founded ? '' :
-      narrow.matches && step === 2 ? 'Tap two parcels inland from the harbour, then tap Build.' : detail;
+    starterDetail.textContent = !founded ? 'Drag the map to look around and scroll to zoom. The harbour opens trade and starts your utility networks.' :
+      step !== 2 ? detail : narrow.matches ? 'Tap two parcels inland from the harbour, then tap Build.' :
+        'Click beside the harbour, then click inland. Each click builds a segment.';
+    if (!founded && narrow.matches) starterDetail.textContent = 'Drag to look around and pinch to zoom.';
+    starterProgress.textContent = `Step ${founded ? step : 1} of ${starterSteps}`;
+    showStarterTools(founded ? step : 1);
+    updateStarterPause();
+  }
+
+  // Each step of Ur.Session.starter_guide names tools; offer them as buttons.
+  const starterSteps = 7;
+  const starterToolIds = { 2: [1], 3: [21, 26], 4: [14, 9, 18], 5: [17, 18], 6: [2, 3] };
+  let starterToolsStep = -1;
+  function showStarterTools(step) {
+    if (step === starterToolsStep) return updateStarterTools();
+    starterToolsStep = step;
+    const names = new Map(founded ? readCatalog(core).filter(row => row.kind < 6).map(row => [row.tool, row.name]) : []);
+    starterTools.replaceChildren(...(starterToolIds[step] ?? []).filter(tool => names.has(tool)).map(tool => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.starterTool = tool;
+      button.textContent = names.get(tool);
+      button.addEventListener('click', () => toolbar.activate(tool));
+      return button;
+    }));
+    starterTools.hidden = !starterTools.childElementCount;
+    updateStarterTools();
+  }
+  function updateStarterTools() {
+    for (const button of starterTools.children) {
+      button.setAttribute('aria-pressed', String(selected?.tool === Number(button.dataset.starterTool) && selected.kind < 6));
+    }
+  }
+  // The eruption clock runs with the game's; the forecast is read again each second of it.
+  function updateLavaClock() {
+    const second = core.ur_lava_seconds();
+    if (second === lavaSecond) return;
+    if (lavaPlan) {
+      // Keep the plan's course on the map: only the panel moves on.
+      const plan = lavaPlan;
+      refreshLava();
+      lavaPlan = plan;
+      render.desktop.sites?.(trenchSites(plan));
+    } else refreshLava();
+  }
+  function updateStarterPause() {
+    if (lava) showLavaGoals();
+    starterPaused.hidden = !founded || activeSpeed() > 0;
+    starterPaused.textContent = narrow.matches ? 'Paused. Tap 1x to start time.' : 'Paused. Press Space to start time.';
   }
 
   function stopSimulation(error) {
     failed = true;
+    dayGate.drop();
     status.textContent = 'Simulation stopped. Reload to resume your last save or start a new city.';
     updateActions(-1);
     closeInspection();
@@ -771,6 +959,42 @@ try {
 
   function canSave() {
     return !demo && !failed && !settling && !saving && !loading;
+  }
+
+  // The day's autosave. The city is encoded here, and written while play goes on.
+  // One write runs at a time; a day that settles during it replaces the one waiting.
+  let autosaveWaiting = null, autosaveWriting = false, autosaveThumbnail = '';
+  function autosave() {
+    if (!canSave()) return;
+    try {
+      core.ur_set_street_clock(clock);
+      const bytes = saves.save(camera);
+      if (meshBatches && !sceneUpdating) {
+        updateFrameScene(0);
+        draw();
+        autosaveThumbnail = captureSaveThumbnail(canvas);
+      }
+      autosaveWaiting = withSavePreview(bytes, localSaveTime(new Date()), autosaveThumbnail, cityName);
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) throw error;
+      status.textContent = `Could not autosave. ${error.message}`;
+      return;
+    }
+    if (!autosaveWriting) void writeAutosaves();
+  }
+  async function writeAutosaves() {
+    autosaveWriting = true;
+    try {
+      while (autosaveWaiting) {
+        const saved = autosaveWaiting;
+        autosaveWaiting = null;
+        await writeSavedCity(autosaveSlot, saved, true);
+      }
+    } catch (error) {
+      status.textContent = `Could not autosave. ${error.message}`;
+    } finally {
+      autosaveWriting = false;
+    }
   }
 
   async function saveCity(slot, overwrite) {
@@ -794,11 +1018,11 @@ try {
       }
       const saved = withSavePreview(bytes, savedAt, thumbnail, cityName);
       await writeSavedCity(slot, saved, overwrite);
-      if (slot !== autosaveSlot) status.textContent = 'City saved in this browser.';
+      status.textContent = 'City saved in this browser.';
       return describeSavedCity(saved);
     } catch (error) {
       if (error.name === 'ConstraintError') return 'occupied';
-      status.textContent = `Could not ${slot === autosaveSlot ? 'autosave' : 'save the city'}. ${error.message}`;
+      status.textContent = `Could not save the city. ${error.message}`;
       return false;
     } finally {
       saving = false;
@@ -812,6 +1036,7 @@ try {
     utilityInspector.close();
     const [harbour] = snapshot().stats;
     cityName = name;
+    autosaveThumbnail = '';
     clock = core.ur_initial_clock() / 1000;
     motionTime = 0;
     lastFrame = undefined;
@@ -856,6 +1081,8 @@ try {
       if (!core.ur_start_scenario(scenario)) return false;
       const [cx, cz, zoom, yaw] = new Float64Array(core.memory.buffer, core.ur_saved_camera(), 4);
       resetCity({ cx, cz, zoom, yaw }, briefing, name);
+      // Open on the goals, with no tool over the town.
+      if (lava) toolbar.close();
       return true;
     } catch (error) {
       stopSimulation(error);
@@ -968,7 +1195,8 @@ try {
       const wasInsolvent = Boolean(core.ur_insolvency_notice());
       if (!commands.beginDay()) throw new Error('The game could not start calendar settlement.');
       settling = true;
-      canvas.inert = detailsHost.inert = inspector.inert = toolbarPanel.inert = planControls.inert = true;
+      dayGate.close();
+      document.documentElement.dataset.settling = 'true';
       if (monthly) status.textContent = 'Settling the month…';
       clearTimeout(previewTimer);
       previewTimer = 0;
@@ -994,7 +1222,7 @@ try {
       status.textContent = core.ur_sand_day() > sandDay ? 'A coastal storm passed.' : settled;
       if (core.ur_day_scene_changed()) rebuildScene(false, false, true);
       draw(hovered);
-      if (!demo) await saveCity(autosaveSlot, true);
+      if (!demo) autosave();
       if (!wasInsolvent) {
         const notice = readString(core, core.ur_insolvency_notice());
         if (notice) gameMenu.open(true, notice);
@@ -1003,9 +1231,13 @@ try {
       stopSimulation(error);
     } finally {
       settling = false;
-      canvas.inert = detailsHost.inert = inspector.inert = toolbarPanel.inert = planControls.inert = false;
-      updateActions(snapshot().stats[0]);
-      if (!failed) queuePreview(hovered);
+      delete document.documentElement.dataset.settling;
+      if (failed) dayGate.drop();
+      else {
+        updateActions(snapshot().stats[0]);
+        queuePreview(hovered);
+        dayGate.open();
+      }
     }
   }
 
@@ -1026,7 +1258,7 @@ try {
   function foundHarbour(lot) {
     try {
       if (!commands.found(lot)) {
-        status.textContent = 'Choose a highlighted shoreline parcel.';
+        status.textContent = 'Choose a gold shoreline parcel.';
         return;
       }
       const { stats } = snapshot();
@@ -1041,11 +1273,12 @@ try {
     }
   }
 
+  const cutawayLegend = 'Tunnel cutaway. Press T to return to the surface.';
   function setCutaway(active) {
     if (active === tunnelCutaway) return;
     tunnelCutaway = active;
     if (active) {
-      layerLegend.textContent = 'Tunnel cutaway. Press T to return to the surface.';
+      layerLegend.textContent = cutawayLegend;
     }
     layerLegend.hidden = !active;
     rebuildScene();
@@ -1109,11 +1342,16 @@ try {
   function message(text, invalid = false) {
     planMessage.dataset.invalid = String(invalid);
     if (!planHelp.hidden && text === planHelp.textContent) text = '';
-    if (selected?.kind === 3 && mode === 0 && text && text !== instructions()) status.textContent = text;
+    if (selected?.kind === 3 && mode === 0 && !chaining() && text && text !== instructions()) status.textContent = text;
     if (planMessage.textContent !== text) planMessage.textContent = text;
   }
 
   function instructions() {
+    if (chaining() && chain.state === 'chaining') {
+      if (chainMode === 'curve' && !chain.bending) return 'Click where the curve bends · Esc or right-click stops';
+      return narrow.matches ? 'Tap where the segment ends, then tap it again to build · Cancel stops' :
+        'Click where the segment ends · Esc or right-click stops';
+    }
     if (chaining()) {
       const start = narrow.matches ? 'Tap to start' : 'Click to start';
       if (chainMode === 'curve') return `${start} · click a bend, then the end · Esc or right-click stops`;
@@ -1137,6 +1375,8 @@ try {
     if (freeform()) return 'Drag to draw · Release to review · Enter builds';
     if (layout()) return 'Drag out the corners. Drag either corner to resize.';
     if (guided()) return 'Place pins, then choose Build.';
+    if (earthwork) return earthworks[earthwork].help;
+    if (waterTool && waterHelp(waterTool)) return waterHelp(waterTool);
     if (dragging()) return 'Drag across parcels and release to build.';
     if (selected?.kind === 5) return 'Choose a sidewalk spot on a straight street.';
     return 'Click a parcel to build.';
@@ -1155,6 +1395,8 @@ try {
     for (const control of planOptions.querySelectorAll('input, select, button')) {
       control.disabled = pendingCut !== null || control.dataset.locked === 'true';
     }
+    // A crossing's label follows its pins.
+    if (selected?.kind === 2) updateCursorLabel();
   }
 
   function clearDraft() {
@@ -1167,6 +1409,8 @@ try {
     pointer = null;
     preview = null;
     showPlanDetails(null);
+    refreshTerrain();
+    refreshWater();
     updatePlanActions();
     if (selected?.kind < 6) message(instructions());
   }
@@ -1195,7 +1439,7 @@ try {
     return option(label, checkbox);
   }
 
-  function stepper(name, suffix, min, max, value, change) {
+  function stepper(name, suffix, min, max, value, change, by = 1) {
     const output = document.createElement('output');
     function control(step, glyph, label) {
       const button = document.createElement('button');
@@ -1210,8 +1454,8 @@ try {
       });
       return button;
     }
-    const down = control(-1, '−', `Decrease ${name}`);
-    const up = control(1, '+', `Increase ${name}`);
+    const down = control(-by, '−', `Decrease ${name}`);
+    const up = control(by, '+', `Increase ${name}`);
     function refresh() {
       output.value = `${value} ${suffix}`;
       down.disabled = value <= min;
@@ -1231,6 +1475,7 @@ try {
     if (!planHelp.hidden && planMessage.textContent === planHelp.textContent) message('');
     planControls.classList.toggle('road-planner', selected.kind === 2 || selected.kind === 3);
     planControls.classList.toggle('quick-planner', selected.kind === 3 && mode === 0);
+    planControls.classList.toggle('terrain-planner', Boolean(earthwork));
     planControls.classList.toggle('crossing-planner', selected.kind === 2);
     planControls.classList.toggle('replace-planner', selected.kind === 3 && mode === 4);
     planTool.textContent = selected.name;
@@ -1256,6 +1501,8 @@ try {
         stepper('rise', 'm rise', selected.minRise, selected.maxRise, rise, value => { rise = value; });
       }
     }
+    if (earthwork) showEarthworkOptions();
+    if (waterTool) showWaterOptions();
     if (chainTool()) planOptions.append(modeBar());
     if (selected.kind === 3 && !chainTool()) {
       for (const indexes of [[5, 6, 7, 8, 0], [1, 2, 3, 4]]) {
@@ -1309,6 +1556,161 @@ try {
     }
   }
 
+  function showEarthworkOptions() {
+    const tabs = document.createElement('div');
+    tabs.className = 'route-tabs earthwork-tabs';
+    for (const [name, { label, help }] of Object.entries(earthworks)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.earthwork = name;
+      button.textContent = label;
+      button.title = help;
+      button.setAttribute('aria-pressed', String(earthwork === name));
+      button.addEventListener('click', () => {
+        setEarthwork(name);
+        planOptions.querySelector(`[data-earthwork="${name}"]`)?.focus({ preventScroll: true });
+      });
+      tabs.append(button);
+    }
+    planOptions.append(tabs, toggle('Show heights', 'terrain-heights', showHeights, value => {
+      showHeights = value;
+      refreshTerrain();
+      draw(hovered);
+    }));
+    const { amount, height } = earthworks[earthwork];
+    if (amount) stepper('amount', 'm', 2, 20, earthAmount, value => { earthAmount = value; }, 2);
+    if (height) stepper('height', 'm high', 1, 44, earthHeight, value => { earthHeight = value; });
+  }
+  function setEarthwork(name) {
+    const { tool } = earthworks[name];
+    if (selected.tool !== tool) toolbar.pickTool(tool);
+    if (selected?.tool !== tool) return;
+    earthwork = name;
+    clearDraft();
+    showPlanOptions();
+    updatePlanActions();
+    queuePreview(hovered);
+  }
+  const heightsNow = () => {
+    const { parcels } = snapshot();
+    return Int32Array.from({ length: width * depth }, (_, lot) => parcels[lot * 3]);
+  };
+  // The colours of a map and what they mean, over a line about the whole city if there is one.
+  function showKey(entries, note = '', facts = []) {
+    const name = [...entries.map(({ label }) => label), note, ...facts.flat()].join();
+    if (layerLegend.querySelector('.height-key')?.dataset.key === name) return;
+    const key = document.createElement('span');
+    key.className = 'height-key';
+    key.dataset.key = name;
+    for (const { colors, label } of entries) {
+      const item = document.createElement('span');
+      const swatch = document.createElement('i');
+      swatch.style.background = colors.length === 1 ? `rgb(${colors[0]})` : `linear-gradient(90deg, ${colors.map(color => `rgb(${color})`)})`;
+      item.append(swatch, label);
+      key.append(item);
+    }
+    const summary = document.createElement('span');
+    summary.className = 'map-summary';
+    summary.textContent = note;
+    layerLegend.replaceChildren(key, ...note ? [summary] : []);
+    if (!facts.length) return;
+    const list = document.createElement('dl');
+    list.className = 'water-system';
+    for (const [fact, value] of facts) {
+      const term = document.createElement('dt'), detail = document.createElement('dd');
+      term.textContent = fact;
+      detail.textContent = value;
+      list.append(term, detail);
+    }
+    layerLegend.append(list);
+  }
+  // Draw the height map and the plan over it, with its key. Nothing while another tool is in use.
+  function refreshTerrain() {
+    if (!earthwork) {
+      earthColors = null;
+      return;
+    }
+    const planned = preview?.valid && preview.changed ? preview.heights : null;
+    earthColors = terrainLayer(heightsNow(), planned, showHeights);
+    layerLegend.hidden = !showHeights && !tunnelCutaway;
+    if (showHeights) showKey(heightKey);
+    else if (tunnelCutaway) layerLegend.textContent = cutawayLegend;
+  }
+
+  function readWater() {
+    // A map layer has no sites to look for.
+    if (!core.ur_read_water(isFloodMap(selected) ? 0 : waterTool)) return;
+    waterCells = new Int16Array(core.memory.buffer, core.ur_water_cells(), width * depth * 9).slice();
+    waterRows = waterSystem(waterCells, readOutlook(), hour(clock));
+    refreshWater();
+    const outlook = planOptions.querySelector('#water-outlook');
+    if (outlook) outlook.textContent = outlookLabel(readOutlook());
+  }
+  const readOutlook = () => new Int32Array(core.memory.buffer, core.ur_water_outlook(), 8);
+  // Draw the water map, and what a wall or drain would protect, with its key.
+  function refreshWater() {
+    if (!waterTool || !waterCells) {
+      waterColors = null;
+      return;
+    }
+    const after = waterTool !== 127 && preview?.valid && preview.changed ? preview.heights : null;
+    const shown = showWater || isFloodMap(selected);
+    waterColors = shown ? waterLayer(waterTool, waterCells, after, width) : null;
+    layerLegend.hidden = !shown;
+    if (shown) {
+      const canals = waterCells.some((kind, at) => at % 9 === 4 && kind > 0);
+      showKey(waterKey(waterTool, canals), floodSummary(waterTool, waterCells), waterFamily(waterTool) === 'flood' ? waterRows : []);
+    }
+  }
+  function showWaterOptions() {
+    if (isPumping(waterTool)) {
+      const tabs = document.createElement('div');
+      tabs.className = 'route-tabs pump-tabs';
+      for (const [stop, label] of [[false, 'Order pumps'], [true, 'Stop pumps']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.pumps = stop ? 'stop' : 'start';
+        button.textContent = label;
+        button.setAttribute('aria-pressed', String(stop === stopPumps));
+        button.addEventListener('click', () => {
+          stopPumps = stop;
+          clearDraft();
+          showPlanOptions();
+          updatePlanActions();
+          planOptions.querySelector(`[data-pumps="${button.dataset.pumps}"]`)?.focus({ preventScroll: true });
+          queuePreview(hovered);
+        });
+        tabs.append(button);
+      }
+      planOptions.append(tabs);
+    }
+    if (chainTool()) return;
+    planOptions.append(toggle('Show water map', 'water-map', showWater, value => {
+      showWater = value;
+      refreshWater();
+      draw(hovered);
+    }));
+    if (waterFamily(waterTool) === 'flood') {
+      const outlook = document.createElement('span');
+      outlook.id = 'water-outlook';
+      outlook.textContent = outlookLabel(readOutlook());
+      planOptions.append(outlook);
+    }
+  }
+  // Floodwater, repairs or a storm due tomorrow, beside the emergency notices. It opens the flood map.
+  floodAlert.addEventListener('click', () => toolbar.activate(floodAlert.textContent.startsWith('Severe') ? 33 : 42, 7));
+  function updateFloodNotice() {
+    let notice = '';
+    if (founded && !comparison && core.ur_read_water(0)) {
+      const cells = new Int16Array(core.memory.buffer, core.ur_water_cells(), width * depth * 9).slice();
+      const outlook = readOutlook();
+      waterDay = outlook[6];
+      notice = floodNotice(cells, outlook);
+    }
+    floodAlert.hidden = !notice;
+    if (floodAlert.textContent !== notice) floodAlert.textContent = notice;
+  }
+
   // The road and canal mode bar: how the next segment is placed, with Upgrade and Advanced for streets.
   const chainModes = {
     straight: ['Straight', 'Each click builds a straight segment, snapped to the grid lines and diagonals. Hold Shift for any angle.'],
@@ -1327,7 +1729,7 @@ try {
       button.type = 'button';
       button.dataset.chainMode = name;
       button.textContent = chainModes[name][0];
-      button.title = chainModes[name][1];
+      button.title = `${chainModes[name][1]} [V] next mode.`;
       button.setAttribute('aria-pressed', String(chainMode === name));
       button.addEventListener('click', () => setChainMode(name));
       bar.append(button);
@@ -1347,8 +1749,9 @@ try {
   function setChainMode(name) {
     chainMode = name;
     mode = name === 'upgrade' ? 4 : advancedModes[name]?.[1] ?? 0;
-    chain.cancel();
+    // A road under way carries on when only the shape of its next segment changes.
     if (chainModes[name] && name !== 'upgrade') chain.setMode(name);
+    else chain.cancel();
     chainReport = null;
     tappedLot = -1;
     clearDraft();
@@ -1358,6 +1761,10 @@ try {
     updateCursorLabel();
     planOptions.querySelector(`[data-chain-mode="${name}"]`)?.focus({ preventScroll: true });
     queuePreview(hovered);
+  }
+  function nextChainMode() {
+    const names = Object.keys(chainModes).filter(name => name !== 'upgrade' || selected.tool !== 127);
+    setChainMode(names[(names.indexOf(chainMode) + 1) % names.length]);
   }
   // The first time a mode is chosen, say how it places a segment.
   function showHint(name) {
@@ -1373,7 +1780,31 @@ try {
     return { tool: selected.tool, anchor: plan.pins[0], target: plan.target, mode: plan.mode, spacing, rise, spot: 0,
       flags: 0, points: lots.map(lot => ({ lot, flip: false })) };
   }
+  // A plan for the parcel a street or canal would start on. A route always includes its start, so one refused here is refused.
+  function startPlan(lot) {
+    // A canal can start in open sea, and only land is asked about.
+    if (waterTool && !(waterCells && waterCell(waterCells, lot).land)) return null;
+    return makePlan(chainRequest({ pins: [lot], target: lot, mode: 0 }, 0), 0);
+  }
+  // A click that can't build: show why and shake the label.
+  function refuse() {
+    updateCursorLabel();
+    if (cursorLabel.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    cursorLabel.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(0)' }],
+      { duration: 110, iterations: 2 });
+  }
   function chainClick(lot, shift, touch = false) {
+    if (chain.state === 'idle') {
+      hovered = lot;
+      startReport = startPlan(lot);
+      if (startReport && !startReport.valid) {
+        refusedLot = lot;
+        showPlan(startReport);
+        refuse();
+        draw(lot);
+        return;
+      }
+    }
     const step = chain.click(lot, { shift, touch });
     tappedLot = step.action === 'preview' ? lot : -1;
     if (step.action === 'build') buildSegment(step.plan);
@@ -1390,10 +1821,10 @@ try {
       if (!report.committed) {
         chainReport = report;
         showPlan(report);
-        updateCursorLabel();
+        refuse();
         return;
       }
-      chain.built(report.end >= 0 ? report.end : plan.target);
+      chain.built(report.end >= 0 ? report.end : plan.target, { metres: report.tileCount * 8, cost: report.cost });
       tappedLot = -1;
       chainReport = null;
       showGhost(null);
@@ -1441,30 +1872,107 @@ try {
   const ghosted = () => chaining() || selected?.kind === 2;
   // The parcel marks a plan shows: a ghosted segment needs none.
   function planMarks() {
+    // The terrain layer colours a grading plan; only a refusal needs marks.
+    if (earthwork && preview?.valid) return null;
     return ghosted() && render.desktop.ghost && preview?.valid ? null : preview;
+  }
+  // What a drag does depends on the tool, so the cursor and the hint line follow it.
+  function updateMapHints() {
+    canvas.dataset.cursor = buildingTool() ? 'build' : 'look';
+    cameraHint.textContent = `${buildingTool() ? 'Right-drag to pan' : 'Drag to pan'} · Middle-drag to orbit · Wheel to zoom · Space pause · ? controls`;
+  }
+  // Where a street or crossing can start, or the crossing's span, beside the cursor.
+  function streetLabel() {
+    if (!founded || hovered < 0 || mapDrag || pendingCut) return null;
+    // A finger has nothing to hover, so only a refused tap speaks.
+    if (touching && !pins.length && startReport?.valid !== 0) return null;
+    const road = () => snapshot().parcels[hovered * 3 + 1];
+    if (selected?.kind === 2 && pins.length < 2) {
+      const report = pins.length && preview?.target === hovered ? preview : null;
+      if (pins.length && hovered === pins[0].lot) return null;
+      const text = crossingLabel(report, road(), pins.length > 0);
+      return text && { text, invalid: pins.length ? !report.valid : ![1, 2].includes(road()) };
+    }
+    if (!chaining() || waterTool || chain.state !== 'idle' || startReport?.target !== hovered) return null;
+    const text = startLabel(selected.tool, startReport, road());
+    return text && { text, invalid: !startReport.valid };
   }
   // Length, cost and slope (a road's steepest step, a canal's most earth moved) beside the cursor.
   function updateCursorLabel() {
+    const roadLabel = streetLabel();
+    const site = !founded && hovered >= 0 && landing(hovered) && !mapDrag;
     const report = chaining() && chain.state === 'chaining' ? chainReport : null;
-    cursorLabel.hidden = !report;
-    if (!report) return;
-    const canal = selected.tool === 127;
-    cursorLabel.dataset.invalid = String(!report.valid);
-    cursorLabel.textContent = !report.valid ? report.explanation :
-      [`${report.tileCount * 8} m`, `$${report.cost.toLocaleString()}`,
-        canal ? `earthworks ${report.rise / 4} m` : `slope ${report.rise}`].join(' · ');
-    cursorLabel.style.left = `${cursorX + 18}px`;
-    cursorLabel.style.top = `${cursorY + 18}px`;
+    const terrain = earthwork && hovered >= 0 && !mapDrag && !(touching && !pointer);
+    const water = waterTool && waterCells && !report && hovered >= 0 && !mapDrag && !(touching && !pointer);
+    cursorLabel.hidden = !report && !site && !terrain && !water && !roadLabel;
+    if (cursorLabel.hidden) return;
+    if (roadLabel) {
+      cursorLabel.dataset.invalid = String(roadLabel.invalid);
+      cursorLabel.textContent = roadLabel.text;
+      placeCursorLabel();
+      return;
+    }
+    if (site) {
+      cursorLabel.dataset.invalid = 'false';
+      cursorLabel.textContent = 'Found your harbour here';
+      placeCursorLabel();
+      return;
+    }
+    if (terrain) {
+      const dragged = Boolean(pointer) && pointer.start !== hovered;
+      const current = preview?.heights && preview.target === hovered ? preview : null;
+      // Before a drag, Level and Ramp show the height they would start from, and a click changes nothing.
+      const atStart = !dragged && ['level', 'ramp'].includes(earthwork);
+      const heights = heightsNow();
+      cursorLabel.dataset.invalid = String(Boolean(current && !atStart && !current.valid));
+      const plan = current && !atStart && (current.changed || !current.valid || dragged);
+      const change = plan && current.valid && current.changed;
+      cursorLabel.textContent = [dragged || change ? '' : heightLabel(heights[hovered]), plan ? planLabel(current, heights, earthwork) : '',
+        plan ? planNote(lava, lavaPlan) : '']
+        .filter(Boolean).join(' · ');
+      cursorLabel.hidden = !cursorLabel.textContent;
+      placeCursorLabel();
+      return;
+    }
+    if (water) {
+      const current = chaining() ? startReport : preview;
+      const plan = current?.target === hovered && (chaining() ? !current.valid : current.changed || !current.valid) ? current : null;
+      const dragged = Boolean(pointer) && pointer.start !== hovered;
+      cursorLabel.dataset.invalid = String(Boolean(plan && !plan.valid));
+      const parts = [dragged ? '' : waterLabel(waterTool, waterCell(waterCells, hovered)), plan ? waterPlanLabel(waterTool, plan, waterCells) : ''];
+      cursorLabel.textContent = [...new Set(parts.filter(Boolean))].join(' · ');
+      cursorLabel.hidden = !cursorLabel.textContent;
+      placeCursorLabel();
+      return;
+    }
+    const atEnd = report.target === chain.end && !chain.bending;
+    cursorLabel.dataset.invalid = String(!report.valid && !atEnd);
+    cursorLabel.textContent = segmentLabel(selected.tool, report, { atEnd, levels: levelName });
+    placeCursorLabel();
+  }
+  // Beside the cursor, and on its other side near the right and bottom edges.
+  function placeCursorLabel() {
+    const { offsetWidth: w, offsetHeight: h } = cursorLabel;
+    const { clientWidth, clientHeight } = document.documentElement;
+    const x = cursorX + 18 + w <= clientWidth ? cursorX + 18 : cursorX - 18 - w;
+    const y = cursorY + 18 + h <= clientHeight ? cursorY + 18 : cursorY - 18 - h;
+    cursorLabel.style.left = `${Math.max(0, x)}px`;
+    cursorLabel.style.top = `${Math.max(0, y)}px`;
   }
 
   function chooseTool(card, retainPins = false) {
     const previousPins = retainPins && selected?.kind === 2 ? pins : [];
     selected = card;
     if (card) closeInspection();
+    earthwork = card?.kind === 1 ? earthworkOf(card.tool) : null;
+    waterTool = isFloodMap(card) || (card?.kind < 6 && waterFamily(card.tool)) ? card.tool : 0;
+    waterCells = null;
+    stopPumps = false;
     mode = 0;
     chainMode = 'straight';
     chain = createChain();
     chainReport = null;
+    startReport = null;
     tappedLot = -1;
     spacing = 4;
     rise = card?.rise ?? 0;
@@ -1480,8 +1988,14 @@ try {
     layerLegend.hidden = !tunnelCutaway;
     if (cardLayer(card) && !cutawayCard) showLayer(card);
     else hideNetwork();
+    refreshTerrain();
+    if (waterTool) readWater();
+    else refreshWater();
+    updateCursorLabel();
     showPlanOptions();
     updatePlanActions();
+    updateStarterTools();
+    updateMapHints();
     details.refresh();
     utilityInspector.refresh();
     draw(hovered);
@@ -1491,22 +2005,23 @@ try {
   function planRequest({ anchor, target, path = pins }) {
     const points = selected.kind === 4 ? path.slice(1) : path;
     return {
-      tool: selected.tool, anchor, target, mode: selected.kind === 3 ? mode : 0,
-      spacing, rise, spot, flags: Number(flip) | (Number(follow) << 1) | (Number(bypassSnap) << 2),
+      tool: selected.tool, anchor, target, mode: earthwork ? earthworks[earthwork].mode : waterTool && !chaining() ? waterMode(waterTool, stopPumps) : selected.kind === 3 ? mode : 0,
+      spacing, rise: !earthwork ? rise : earthworks[earthwork].height ? earthHeight : earthAmount, spot, flags: Number(flip) | (Number(follow) << 1) | (Number(bypassSnap) << 2),
       points: points.map(point => ({ ...point })),
     };
   }
 
   function makePlan(request, commit) {
     if (!commands.plan(request, commit)) return null;
-    const [valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end] = new Int32Array(core.memory.buffer, core.ur_plan_result(), 9);
+    const [valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end, exposed] = new Int32Array(core.memory.buffer, core.ur_plan_result(), 10);
     const explanation = readString(core, core.ur_plan_message());
     const tiles = new Uint8Array(core.memory.buffer, core.ur_plan_tiles(), width * depth).slice();
     const impacts = readString(core, core.ur_plan_impacts());
     const clearance = readString(core, core.ur_plan_clearance());
     const profile = core.ur_plan_profile();
     const samples = profile ? new Float32Array(core.memory.buffer, profile, 46 * 3).slice() : null;
-    return { valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end, explanation, tiles, impacts, clearance, samples };
+    const heights = earthwork || waterTool ? new Int16Array(core.memory.buffer, core.ur_plan_heights(), width * depth).slice() : null;
+    return { start: request.anchor, target: request.target, heights, exposed, valid, changed, committed, cost, blocked, upkeep, rise, tileCount, end, explanation, tiles, impacts, clearance, samples };
   }
 
   function showPlanDetails(report) {
@@ -1531,10 +2046,23 @@ try {
 
   function showPlan(report) {
     preview = report;
+    planLava(report);
     updatePlanActions();
     showPlanDetails(report);
+    refreshTerrain();
+    refreshWater();
+    if (earthwork || waterTool) updateCursorLabel();
     if (!report) {
       message(instructions());
+      return;
+    }
+    if (chaining()) {
+      message(chainSummary(chain.total, report, instructions()), !report.valid);
+      return;
+    }
+    if (earthwork || waterTool) {
+      // The price and heights are beside the cursor; the panel keeps the help unless the plan is refused.
+      message(report.valid ? instructions() : report.explanation, !report.valid);
       return;
     }
     const price = report.cost > 0 ? `$${report.cost.toLocaleString()}` : '';
@@ -1545,16 +2073,25 @@ try {
   function finishPlan(input, commit = 1) {
     try {
       const request = commit === 2 ? input : planRequest(input);
+      const before = earthwork ? heightsNow() : null;
       const report = makePlan(request, commit);
       if (!report) return;
       if (report.committed) {
         const name = selected.name;
+        // Say what was graded, from the heights before the plan was built.
+        const graded = earthwork ? `${name}: ${planLabel({ ...report, explanation: '' }, before, earthwork)}.` : '';
         const last = pins.at(-1);
         showPlan(report);
         clearDraft();
         if (selected.kind === 3 && (mode === 5 || mode === 6) && last) pins = [last];
         refreshToolbar();
-        status.textContent = report.explanation || `${name} built.`;
+        status.textContent = graded || report.explanation || `${name} built.`;
+        // The label quotes the next job from here; a finger leaves nothing hovering.
+        if (earthwork || waterTool) {
+          if (touching) hovered = -1;
+          updateCursorLabel();
+          queuePreview(hovered);
+        }
         updatePlanActions();
         rebuildScene();
       } else {
@@ -1588,15 +2125,19 @@ try {
     if (previewTimer) return;
     previewTimer = setTimeout(() => {
       previewTimer = 0;
-      if (previewRequest === null || pendingCut || failed || !selected || selected.kind >= 6) return;
+      if (previewRequest === null || pendingCut || failed || settling || !selected || selected.kind >= 6) return;
       const target = previewRequest;
       previewRequest = null;
       try {
         if (chaining()) {
           const plan = target >= 0 ? chain.hover(target, { shift: bypassSnap }) : null;
           chainReport = plan ? makePlan(chainRequest(plan, 0), 0) : null;
-          showPlan(chainReport);
-          showGhost(chainReport);
+          // Before the chain starts, ask whether the parcel under the cursor can be built on, and why not.
+          startReport = !plan && target >= 0 ? startPlan(target) : null;
+          // The panel keeps the reason for a refused click until the cursor moves on.
+          if (target !== refusedLot) refusedLot = -1;
+          showPlan(chainReport ?? (startReport && refusedLot >= 0 ? startReport : null));
+          showGhost(chainReport ?? startReport);
           updateCursorLabel();
           draw(hovered);
           return;
@@ -1615,6 +2156,7 @@ try {
         const report = request ? makePlan(planRequest(request), 0) : null;
         showPlan(report);
         showGhost(report);
+        if (selected.kind === 2) updateCursorLabel();
         draw(hovered);
       } catch (error) {
         stopSimulation(error);
@@ -1627,7 +2169,8 @@ try {
     const u = (event.clientX - rect.left) / rect.width;
     const v = (event.clientY - rect.top) / rect.height;
     if (comparison || u < 0 || u >= 1 || v < 0 || v >= 1) return -1;
-    if (!document.documentElement.dataset.sceneReady) return -1;
+    // While a scene is rebuilt the last one stays drawn, so its parcels can still be picked.
+    if (!sceneDrawn || isMapLoading()) return -1;
     const aspect = rect.width / rect.height;
     const lot = render.desktop.pick(u, v, camera, aspect);
     if (lot >= 0) return lot;
@@ -1649,7 +2192,8 @@ try {
     } else pins.push(point);
   }
 
-  function pointAt(event, lot = pick(event), movingPin = pointer?.pin) {
+  // [view] is the camera the event happened under; a held click can run after the camera has moved.
+  function pointAt(event, lot = pick(event), movingPin = pointer?.pin, view = camera) {
     if (event.shiftKey !== bypassSnap) {
       bypassSnap = event.shiftKey;
       queuePreview(lot);
@@ -1662,7 +2206,7 @@ try {
     const rect = canvas.getBoundingClientRect();
     const x = event.clientX - rect.left, y = event.clientY - rect.top;
     const match = core.ur_scene_road_snap(aligned, from, rect.width, rect.height,
-      camera.cx, camera.cz, camera.zoom, camera.yaw, x, y, Number(straight));
+      view.cx, view.cz, view.zoom, view.yaw, x, y, Number(straight));
     return match < 0 ? aligned : match;
   }
 
@@ -1673,15 +2217,51 @@ try {
     return Math.abs(tx - fx) >= Math.abs(tz - fz) ? fz * width + tx : tz * width + fx;
   }
 
-  canvas.addEventListener('contextmenu', event => {
-    if (chaining() && chain.state === 'chaining') {
-      event.preventDefault();
-      cancelChain();
-      return;
+  // A right click steps back: it stops a road, then removes a pin, then puts the tool away.
+  function stepBack() {
+    if (chaining() && chain.state === 'chaining') cancelChain();
+    else if (guided() && pins.length && !pendingCut) removePin();
+    else if (buildingTool() && !pendingCut) toolbar.clear();
+  }
+  // Right- and middle-button drags, and left drags with no building tool, move the camera.
+  // A press only becomes a drag once it has moved, so clicks still pick parcels.
+  let mapDrag = null, rightPressed = false, touching = false;
+  const dragSlack = 5;
+  function beginMapDrag(event) {
+    mapDrag = { id: event.pointerId, button: event.button, x: event.clientX, y: event.clientY, moved: false };
+    canvas.setPointerCapture(event.pointerId);
+  }
+  function moveMapDrag(event) {
+    if (mapDrag?.id !== event.pointerId) return false;
+    if (!mapDrag.moved) {
+      if (Math.hypot(event.clientX - mapDrag.x, event.clientY - mapDrag.y) < dragSlack) return mapDrag.button !== 0;
+      mapDrag.moved = true;
+      if (mapDrag.button === 0) cancelPointer();
+      canvas.dataset.dragging = 'true';
     }
-    if (!guided() || !pins.length || pendingCut) return;
+    if (mapDrag.button === 1) {
+      camera.yaw += (event.clientX - mapDrag.x) * 0.006;
+      redrawCamera();
+    } else moveMap({ x: mapDrag.x, y: mapDrag.y, spread: 0 }, { x: event.clientX, y: event.clientY, spread: 0 });
+    mapDrag.x = event.clientX;
+    mapDrag.y = event.clientY;
+    updateCursorLabel();
+    return true;
+  }
+  // True when the button that was let go had been dragging the map.
+  function endMapDrag(event) {
+    if (mapDrag?.id !== event.pointerId || (event.type === 'pointerup' && event.button !== mapDrag.button)) return false;
+    const { moved } = mapDrag;
+    mapDrag = null;
+    delete canvas.dataset.dragging;
+    return moved;
+  }
+  canvas.addEventListener('contextmenu', event => {
+    if (comparison) return;
     event.preventDefault();
-    removePin();
+    // A right button acts when it is let go, once it is known not to be a drag.
+    if (rightPressed) return;
+    dayGate.run(stepBack);
   });
 
   const touches = new Map();
@@ -1730,6 +2310,8 @@ try {
 
   canvas.addEventListener('pointermove', event => {
     if (event.pointerType === 'touch' && moveTouch(event)) return;
+    if (moveMapDrag(event)) return;
+    touching = event.pointerType === 'touch';
     cursorX = event.clientX;
     cursorY = event.clientY;
     if (!cursorLabel.hidden) updateCursorLabel();
@@ -1737,6 +2319,7 @@ try {
     if (lot === hovered) return;
     hovered = lot;
     parcel.textContent = lot < 0 ? '' : `Parcel ${lot % width}, ${Math.floor(lot / width)}`;
+    if (!founded || earthwork || waterTool || chaining() || selected?.kind === 2) updateCursorLabel();
     if (pointer && pointer.id === event.pointerId && lot >= 0) {
       if (pointer.pin >= 0 && !pendingCut) pins[pointer.pin].lot = lot;
       const last = pointer.stroke.at(-1);
@@ -1747,15 +2330,28 @@ try {
   });
 
   canvas.addEventListener('pointerleave', () => {
-    if (settling || pointer) return;
+    if (pointer || mapDrag) return;
     hovered = -1;
     parcel.textContent = '';
+    if (!founded || earthwork || waterTool || chaining() || selected?.kind === 2) updateCursorLabel();
     queuePreview(-1);
     draw();
   });
 
   canvas.addEventListener('pointerdown', event => {
-    if (failed || settling || loading || saving || event.button !== 0 || comparison || pendingCut) return;
+    rightPressed = event.button === 2;
+    touching = event.pointerType === 'touch';
+    if (failed || loading || saving || comparison) return;
+    if (event.pointerType !== 'touch' && !pointer && !mapDrag &&
+        (event.button === 1 || event.button === 2 || (event.button === 0 && !buildingTool()))) {
+      beginMapDrag(event);
+      if (event.button !== 0) {
+        event.preventDefault();
+        canvas.focus({ preventScroll: true });
+        return;
+      }
+    }
+    if (event.button !== 0 || pendingCut) return;
     if (event.pointerType === 'touch') {
       const x = event.clientX, y = event.clientY;
       touches.set(event.pointerId, { x, y, start: { x, y, spread: 0 } });
@@ -1792,10 +2388,20 @@ try {
 
   canvas.addEventListener('pointerup', event => {
     if (endTouch(event)) return;
-    if (pointer?.id !== event.pointerId) return;
+    const button = mapDrag?.button, dragged = endMapDrag(event);
+    if (dragged) return;
+    if (event.button === 2 && button === 2) dayGate.run(stepBack);
+    if (event.button !== 0 || pointer?.id !== event.pointerId) return;
     const active = pointer;
-    const lot = pointAt(event);
+    const lot = pick(event);
+    const view = { ...camera };
     pointer = null;
+    dayGate.run(() => releasePointer(event, active, lot, view));
+  });
+
+  function releasePointer(event, active, picked, view) {
+    if (failed || loading || saving) return;
+    const lot = pointAt(event, picked, active.pin, view);
     if (lot < 0 || pendingCut) {
       queuePreview(-1);
       return;
@@ -1855,13 +2461,20 @@ try {
       else addPin(lot);
       updatePlanActions();
       queuePreview(lot);
+    } else if (earthwork === 'height' && event.shiftKey && lot === active.start) {
+      // Shift-click copies the parcel's height.
+      const height = snapshot().parcels[lot * 3];
+      if (height > 0) earthHeight = Math.min(44, Math.max(1, Math.round(height / 4)));
+      showPlanOptions();
+      queuePreview(lot);
     } else if (dragging() || lot === active.start) {
       finishPlan({ anchor: dragging() ? active.start : lot, target: lot, path: active.stroke });
     }
-  });
+  }
 
   function cancelContact(event) {
     endTouch(event);
+    endMapDrag(event);
     if (pointer?.id === event.pointerId) cancelPointer();
   }
   canvas.addEventListener('pointercancel', cancelContact);
@@ -2021,12 +2634,6 @@ try {
     clearDraft();
     draw(hovered);
   });
-  const cameraKeys = {
-    ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
-    w: 'up', a: 'left', s: 'down', d: 'right',
-    q: 'orbit-left', e: 'orbit-right', Home: 'reset', '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out',
-  };
-  const panDirections = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
   function redrawCamera() {
     hovered = -1;
     parcel.textContent = '';
@@ -2034,41 +2641,14 @@ try {
     if (failed || animationFailed) draw();
     else if (inspectedLot >= 0) placeInspection(snapshot().parcels);
   }
+  function viewPoint({ x, y }, rect) {
+    return { u: (x - rect.left) / rect.width, v: (y - rect.top) / rect.height };
+  }
   function moveMap(previous, current) {
-    if (failed || settling || loading || saving || gameMenu.isOpen()) return;
+    if (failed || loading || saving || gameMenu.isOpen()) return;
     const rect = canvas.getBoundingClientRect();
-    const u0 = (previous.x - rect.left) / rect.width, v0 = (previous.y - rect.top) / rect.height;
-    const u1 = (current.x - rect.left) / rect.width, v1 = (current.y - rect.top) / rect.height;
     const factor = previous.spread >= 8 && current.spread >= 8 ? current.spread / previous.spread : 1;
-    const aspect = rect.width / rect.height;
-    const [x0, z0] = parcelRay(camera, u0, v0, aspect);
-    camera.zoom = Math.max(18, Math.min(380, camera.zoom / factor));
-    const [x1, z1] = parcelRay(camera, u1, v1, aspect);
-    camera.cx = Math.max(0, Math.min(width * 8, camera.cx + (x0 - x1) * 8));
-    camera.cz = Math.max(0, Math.min(depth * 8, camera.cz + (z0 - z1) * 8));
-    redrawCamera();
-  }
-  function zoomBy(factor) {
-    camera.zoom = Math.max(18, Math.min(380, camera.zoom / factor));
-    redrawCamera();
-  }
-  function moveCamera(action) {
-    const move = panDirections[action];
-    if (move) {
-      const [right, forward] = move;
-      const c = Math.cos(camera.yaw), s = Math.sin(camera.yaw);
-      const distance = camera.zoom * 0.07;
-      camera.cx = Math.max(0, Math.min(width * 8, camera.cx + distance * (right * c + forward * s)));
-      camera.cz = Math.max(0, Math.min(depth * 8, camera.cz + distance * (-right * s + forward * c)));
-    } else if (action === 'orbit-left' || action === 'orbit-right') {
-      camera.yaw += (action === 'orbit-left' ? -1 : 1) * Math.PI / 12;
-    } else if (action === 'reset') {
-      Object.assign(camera, initialCamera);
-    } else {
-      const factor = 1.14;
-      zoomBy(action === 'zoom-in' ? factor : 1 / factor);
-      return;
-    }
+    dragZoom(camera, viewPoint(previous, rect), viewPoint(current, rect), factor, rect.width / rect.height, bounds);
     redrawCamera();
   }
   function placeUndo() {
@@ -2083,20 +2663,84 @@ try {
     if (!settling) draw(hovered);
   });
   canvas.addEventListener('wheel', event => {
-    if (comparison || event.ctrlKey || event.metaKey) return;
+    if (comparison || event.metaKey) return;
     event.preventDefault();
-    if (event.deltaY) zoomBy(event.deltaY < 0 ? 1.14 : 1 / 1.14);
+    if (!event.deltaY || failed || loading) return;
+    const rect = canvas.getBoundingClientRect();
+    const cursor = viewPoint({ x: event.clientX, y: event.clientY }, rect);
+    dragZoom(camera, cursor, cursor, wheelFactor(event), rect.width / rect.height, bounds);
+    redrawCamera();
   }, { passive: false });
   document.addEventListener('keydown', event => {
-    if (failed || settling || saving || loading || comparison || isMapLoading() || gameMenu.isOpen() || event.altKey || event.defaultPrevented) return;
+    if (failed || saving || loading || comparison || isMapLoading() || gameMenu.isOpen() || event.altKey || event.defaultPrevented) return;
     if (event.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName)) return;
     if (detailsHost.contains(event.target) && event.key !== 'Escape') return;
+    const action = event.ctrlKey || event.metaKey ? null : cameraAction(event.key);
+    // The arrows and Home can scroll a focused panel; the other camera keys work from anywhere.
+    if (action && (event.key.length === 1 || !event.target.closest?.('#toolbar, .hud aside, #plan-controls'))) {
+      event.preventDefault();
+      if (action !== 'reset') heldKeys.press(action, performance.now());
+      else {
+        Object.assign(camera, initialCamera);
+        redrawCamera();
+      }
+      return;
+    }
+    if (!settling) {
+      pressKey(event);
+      return;
+    }
+    // A focused button still takes its own keys: its click waits in the gate.
+    const command = event.ctrlKey || event.metaKey;
+    const own = event.target.closest?.('button, [role="button"], a');
+    if (command ? !['z', 's'].includes(event.key.toLowerCase())
+      : !(event.key.length === 1 || ['Escape', 'Enter', 'Backspace'].includes(event.key) ||
+        (document.activeElement === canvas && (event.key === 'F5' || (event.key === 'Tab' && !event.shiftKey))))) return;
+    if (own && [' ', 'Enter'].includes(event.key)) return;
+    event.preventDefault();
+    if (!event.repeat) dayGate.run(() => pressKey(event));
+  });
+  document.addEventListener('keyup', event => {
+    const action = cameraAction(event.key);
+    if (action) heldKeys.release(action, performance.now());
+  });
+  window.addEventListener('blur', () => heldKeys.clear());
+
+  // Buttons pressed while a day settles act when it is done.
+  document.querySelector('.hud').addEventListener('click', event => {
+    if (!dayGate.closed) return;
+    const target = event.target.closest('button, input, [role="button"], .details-canvas');
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { clientX, clientY, detail } = event;
+    const key = target.dataset.catalogKey;
+    dayGate.run(() => {
+      // The toolbar may have been drawn again in the meantime.
+      const current = target.isConnected || !key ? target : toolbarPanel.querySelector(`[data-catalog-key="${key}"]`);
+      if (!current?.isConnected || current.disabled || saving || loading) return;
+      current.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX, clientY, detail }));
+    });
+  }, true);
+
+  function pressKey(event) {
+    if (failed || saving || loading || gameMenu.isOpen()) return;
     if (event.key.toLowerCase() === 'z' && !event.shiftKey && !undoButton.disabled) {
       event.preventDefault();
       undoCity();
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.shiftKey) {
+      event.preventDefault();
+      if (founded && canSave()) gameMenu.openSaves();
+      return;
+    }
     if (event.ctrlKey || event.metaKey) return;
+    if (event.key === '?') {
+      event.preventDefault();
+      gameMenu.openControls();
+      return;
+    }
     const key = event.key.toLowerCase();
     if (key === ' ' && event.target.tagName !== 'BUTTON') {
       event.preventDefault();
@@ -2118,6 +2762,11 @@ try {
     if (event.key === 'F5' && !event.shiftKey && document.activeElement === canvas) {
       event.preventDefault();
       screenshotPending = true;
+      return;
+    }
+    if (key === 'v' && chainTool()) {
+      event.preventDefault();
+      nextChainMode();
       return;
     }
     if (key === 'n' && !planSnap.hidden) {
@@ -2175,7 +2824,8 @@ try {
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      gameMenu.open();
+      // Escape steps out: the open tool or layer first, then the menu.
+      if (!toolbar.close()) gameMenu.open();
       return;
     }
     if (event.key === 'Backspace' && pins.length && !pendingCut) {
@@ -2198,18 +2848,11 @@ try {
       queuePreview(hovered);
       return;
     }
-    if (document.activeElement !== canvas) return;
-    const lower = event.key.toLowerCase();
-    const action = Object.hasOwn(cameraKeys, event.key) ? cameraKeys[event.key]
-      : Object.hasOwn(cameraKeys, lower) ? cameraKeys[lower] : null;
-    if (!action) return;
-    event.preventDefault();
-    moveCamera(action);
-  });
-  const foundingMessage = narrow.matches ? 'Tap a highlighted shoreline parcel to found your harbour.' :
-    'Click a highlighted shoreline parcel to found your harbour.';
+  }
+  const foundingMessage = `${narrow.matches ? 'Tap' : 'Click'} a gold shoreline parcel to found your harbour.`;
   status.textContent = '';
   refreshToolbar();
+  updateMapHints();
   if (!await loadMap()) throw new Error(status.textContent || 'Ur could not build the island.');
   if (fresh) {
     params.delete('new');
