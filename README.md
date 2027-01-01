@@ -58,9 +58,9 @@ offers three paused scenarios in both the desktop and browser builds:
 
 - **Catastrophic flooding** starts during a coastal flood. Reconnect hilltop
   power to the subway pumps and check access to the uphill school shelter.
-- **Erupting volcano** starts paused with lava coming down the western flank
-  and dense ash shutting down solar power. Use **Grade Land** at **6, 15**
-  to dig through the sill and divert the flow into the inlet before resuming.
+- **Erupting volcano** gives a solar town 45 seconds before an eruption. Dig
+  a trench to turn the lava into the sea, and back up the solar arrays before
+  the ash cloud covers them. See [Volcanoes](#volcanoes).
 - **Extreme pollution** starts with smog over homes, failing fisheries and a
   contaminated well. Inspect the fishing grounds and the water network to
   see how the pollution affects catches and usable water supply.
@@ -589,6 +589,34 @@ that grows out from the cone. In an archipelago, the vent site aims about
 channel around the fully grown cone, aiming for 24 metres of open water
 and allowing about 19 metres where the map is tight. A region with no
 suitable site skips the submarine vent.
+
+### The eruption scenario
+
+**New game / Erupting volcano** starts paused. The town stands on the shore at
+the far end of a valley that carries lava down from the southern vent. Its
+power comes from three solar arrays and one battery. At 1x the volcano erupts
+after 45 seconds, and the eruption lasts 53 seconds.
+
+The goals panel counts down and tracks three goals:
+
+1. **Turn the lava away from the town.** The map shows where the lava will run
+   in orange and the buildings in its way in red. The two gold parcels are a
+   ridge between the valley and the sea. **Dig the trench** moves the camera
+   there and picks **Set height** at 1 m. Drag across the gold parcels. While
+   you drag, the forecast redraws and the label says whether the lava will miss
+   the town. Any other earthwork that turns the lava also counts.
+2. **Back up the solar arrays.** Ash cuts every array by 90% during the
+   eruption. A gas plant covers the whole town. Wind turbines work too. The
+   battery only lasts a few hours. Until the eruption ends, emergency crews
+   finish any public building in one day, because the warning lasts less than
+   two days at 1x.
+3. **Keep every home until the eruption ends.** The result stays in the panel
+   and in saves. The volcano keeps erupting afterwards.
+
+The desktop game shows the same goals one at a time, without the forecast.
+`Ur.LavaGoals` holds the layout of the town, the goals and the forecast. Lava in
+this region runs up to 114 steps of a metre instead of 52, so that the town can
+stand well clear of the mountain.
 
 Run `UR_VOLCANO_VIEW=1 ./run.sh` to see an active eruption,
 `UR_VOLCANO_VIEW=2 ./run.sh` to see the deposits after three eruptions, and

@@ -18,6 +18,8 @@ import { createChain } from './road-chain.mjs';
 import { earthworkOf, earthworks, heightKey, heightLabel, planLabel, terrainLayer } from './terrain.mjs';
 import { drawnTide, floodNotice, floodSummary, isFloodMap, isPumping, levelName, outlookLabel, waterCell, waterFamily, waterHelp, waterKey, waterLabel, waterLayer,
   waterMode, waterPlanLabel, waterSystem } from './flood-tools.mjs';
+import { goalMark, goalTools, heading as lavaHeading, lavaKey, lavaLayer, lavaPhase, planNote, plantSite, readLava, trenchLots,
+  trenchSites } from './lava-goals.mjs';
 import { createCitizenPanel } from './citizen.mjs';
 import { createTruckPopup } from './truck.mjs';
 import { createUtilityInspector } from './utility-inspector.mjs';
@@ -42,6 +44,7 @@ const starterDetail = document.querySelector('#starter-detail');
 const starterProgress = document.querySelector('#starter-progress');
 const starterTools = document.querySelector('#starter-tools');
 const starterPaused = document.querySelector('#starter-paused');
+const lavaPanel = document.querySelector('#lava-goals');
 const cameraHint = document.querySelector('#camera-controls');
 const starterDismiss = document.querySelector('#starter-dismiss');
 const parcel = document.querySelector('#parcel');
@@ -162,6 +165,8 @@ try {
   let waterDay = -1, drawnSea = 0;
   let previewTimer = 0, previewRequest = null;
   let preview = null, layerColors = null, hovered = -1;
+  // The eruption scenario, the same with the previewed plan built, and the map it is drawn on.
+  let lava = null, lavaPlan = null, lavaSecond = -1, lavaMap = null;
   let eruption, eruptionRevision = -1;
   let inspectedLot = -1, inspectedHour = -1, timedInspection = false;
   let bypassSnap = false, snap = true;
@@ -282,7 +287,7 @@ try {
     let finishScene;
     sceneReady = new Promise(resolve => { finishScene = resolve; });
     const { stats } = snapshot();
-    const landingLots = stats[0] < 0 ? foundingLots : null;
+    const landingLots = stats[0] < 0 ? foundingLots : trenchSites(lavaPlan ?? lava);
     function loadFrame() {
       if (version !== sceneVersion) {
         finishScene(false);
@@ -481,10 +486,11 @@ try {
     const active = core.ur_active_emergencies();
     const events = [];
     if (active & 1) events.push('Evacuation in progress');
-    if (active & 2) events.push(active & 4 ? 'Eruption in progress' : 'Volcano quiet');
+    // The goals panel has its own countdown.
+    if (active & 2 && !lava) events.push(active & 4 ? 'Eruption in progress' : 'Volcano quiet');
     const description = events.join(' · ');
     if (emergencyStatus.textContent !== description) emergencyStatus.textContent = description;
-    emergencyStatus.hidden = comparison || !active;
+    emergencyStatus.hidden = comparison || !events.length;
   }
 
   const detailsSelection = () => details.isOpen() ? core.ur_details_parcel() : inspectedLot;
@@ -509,7 +515,101 @@ try {
     updateActions(harbour);
     updateEruptionMap();
     if (inspectedLot >= 0) placeInspection(parcels);
-    render(parcels, harbour, hover, landing, camera, { preview: planMarks(), layerColors: earthColors ?? waterColors ?? layerColors, eruption, inspectedLot: detailsSelection() });
+    render(parcels, harbour, hover, landing, camera, { preview: planMarks(), layerColors: mapColors(), eruption, inspectedLot: detailsSelection() });
+  }
+
+  // The course of the lava shows with no tool, with the terrain tools, and under other plans, but not over a map layer.
+  function mapColors() {
+    const base = earthColors ?? waterColors ?? layerColors;
+    const shown = lavaPlan ?? lava;
+    if (!shown || (base && base !== earthColors)) return base;
+    if (lavaMap?.base !== base || lavaMap.shown !== shown) lavaMap = { base, shown, colors: lavaLayer(shown, base) };
+    return lavaMap.colors;
+  }
+  function refreshLava() {
+    lava = comparison ? null : readLava(core);
+    lavaPlan = null;
+    lavaSecond = lava?.seconds ?? -1;
+    if (founded) render.desktop.sites?.(trenchSites(lava));
+    showLavaGoals();
+  }
+  // What the previewed plan would do to the lava.
+  function planLava(report) {
+    if (!lava) return;
+    lavaPlan = report?.valid && report.changed ? readLava(core, true) : null;
+    render.desktop.sites?.(trenchSites(lavaPlan ?? lava));
+  }
+  function showLavaGoals() {
+    lavaPanel.hidden = !lava;
+    if (!lava) return;
+    const text = (element, value) => { if (element.textContent !== value) element.textContent = value; };
+    text(lavaPanel.querySelector('summary'), lavaHeading(lava));
+    lavaPanel.dataset.phase = lava.phase;
+    const list = lavaPanel.querySelector('ol');
+    if (list.childElementCount !== lava.goals.length || list.dataset.phase !== String(lava.phase === lavaPhase.over)) {
+      list.dataset.phase = String(lava.phase === lavaPhase.over);
+      list.replaceChildren(...lava.goals.map((_, index) => makeLavaGoal(lava.phase === lavaPhase.over ? 0 : index)));
+    }
+    const current = lava.goals.findIndex(goal => goal.met === 0);
+    lava.goals.forEach((goal, index) => {
+      const item = list.children[index];
+      item.dataset.met = goal.met;
+      item.dataset.current = String(index === current);
+      text(item.querySelector('.goal-mark'), goalMark[goal.met]);
+      text(item.querySelector('strong'), goal.title);
+      text(item.querySelector('.goal-status'), goal.status);
+      text(item.querySelector('.goal-remedy'), goal.remedy);
+      const trench = trenchLots(lava).length > 0;
+      for (const button of item.querySelectorAll('button')) {
+        button.hidden = button.dataset.goalTool === 'trench' ? !trench : goal.met !== 0;
+      }
+    });
+    const key = lavaPanel.querySelector('.lava-key');
+    if (!key.childElementCount) key.append(...lavaKey.map(({ colors: [color], label }) => {
+      const item = document.createElement('span'), swatch = document.createElement('i');
+      swatch.style.background = `rgb(${color})`;
+      item.append(swatch, label);
+      return item;
+    }));
+    const paused = lavaPanel.querySelector('.goal-paused');
+    paused.hidden = activeSpeed() > 0;
+    text(paused, `Paused. You can build now. ${narrow.matches ? 'Tap 1x' : 'Press Space'} to start time.`);
+  }
+  function makeLavaGoal(index) {
+    const item = document.createElement('li');
+    item.innerHTML = '<span class="goal-mark" aria-hidden="true"></span><div><strong></strong><p class="goal-status"></p><p class="goal-remedy"></p><div class="goal-tools"></div></div>';
+    const names = new Map(readCatalog(core).filter(row => row.kind < 6).map(row => [row.tool, row.name]));
+    for (const tool of goalTools[index]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.goalTool = tool;
+      button.textContent = tool === 'trench' ? 'Dig the trench' : names.get(tool) ?? '';
+      if (!button.textContent) continue;
+      button.addEventListener('click', () => {
+        if (tool === 'trench') return digTrench();
+        const site = plantSite(lava);
+        if (site >= 0) focusDetailsLot(site);
+        toolbar.close();
+        toolbar.pickTool(tool);
+      });
+      item.querySelector('.goal-tools').append(button);
+    }
+    return item;
+  }
+  // Show the ridge with the terrain tool ready: Set height at 1 m.
+  function digTrench() {
+    const lots = trenchLots(lava);
+    if (!lots.length) return;
+    focusDetailsLot(lots[Math.floor(lots.length / 2)]);
+    // The drawer would cover the ridge.
+    toolbar.close();
+    toolbar.pickTool(earthworks.height.tool);
+    if (selected?.tool !== earthworks.height.tool) return;
+    earthHeight = 1;
+    showHeights = false;
+    setEarthwork('height');
+    if (!narrow.matches) canvas.focus({ preventScroll: true });
+    status.textContent = `${narrow.matches ? 'Drag' : 'Drag the mouse'} across the gold parcels to dig the trench.`;
   }
 
   function updateEruptionMap() {
@@ -693,7 +793,7 @@ try {
       try {
         const { stats, parcels } = snapshot();
         render(parcels, stats[0], hovered, landing, camera,
-          { preview: planMarks(), layerColors: earthColors ?? waterColors ?? layerColors, eruption, inspectedLot: detailsSelection(), paused: true });
+          { preview: planMarks(), layerColors: mapColors(), eruption, inspectedLot: detailsSelection(), paused: true });
       } catch (error) {
         console.error(error);
       }
@@ -725,6 +825,7 @@ try {
         }
       }
       if (emergency) updateEmergencyActions();
+      if (lava) updateLavaClock();
       if (midnight) {
         void settleDay(elapsed - day);
         return;
@@ -740,7 +841,7 @@ try {
       updateCaption(stats[1]);
       updateEruptionMap();
       render(parcels, stats[0], hovered, landing, camera,
-        { preview: planMarks(), layerColors: earthColors ?? waterColors ?? layerColors, eruption, inspectedLot: detailsSelection(), paused: step === 0 });
+        { preview: planMarks(), layerColors: mapColors(), eruption, inspectedLot: detailsSelection(), paused: step === 0 });
       truckPopup.update();
       citizenPanel.update(now);
       if (screenshotPending) saveScreenshot();
@@ -758,6 +859,7 @@ try {
     if (comparison) return;
     city.title = `${calendar.weather} · ${calendar.temperature} °C · Soil moisture ${calendar.soilMoisture}%`;
     refreshOverview(cash);
+    refreshLava();
     const rows = founded ? readCatalog(core) : [];
     const next = toolbar.update(rows, founded, cash);
     if ((selected?.group !== next?.group) || (selected?.page !== next?.page) || (selected?.tool !== next?.tool)) {
@@ -825,7 +927,20 @@ try {
       button.setAttribute('aria-pressed', String(selected?.tool === Number(button.dataset.starterTool) && selected.kind < 6));
     }
   }
+  // The eruption clock runs with the game's; the forecast is read again each second of it.
+  function updateLavaClock() {
+    const second = core.ur_lava_seconds();
+    if (second === lavaSecond) return;
+    if (lavaPlan) {
+      // Keep the plan's course on the map: only the panel moves on.
+      const plan = lavaPlan;
+      refreshLava();
+      lavaPlan = plan;
+      render.desktop.sites?.(trenchSites(plan));
+    } else refreshLava();
+  }
   function updateStarterPause() {
+    if (lava) showLavaGoals();
     starterPaused.hidden = !founded || activeSpeed() > 0;
     starterPaused.textContent = narrow.matches ? 'Paused. Tap 1x to start time.' : 'Paused. Press Space to start time.';
   }
@@ -966,6 +1081,8 @@ try {
       if (!core.ur_start_scenario(scenario)) return false;
       const [cx, cz, zoom, yaw] = new Float64Array(core.memory.buffer, core.ur_saved_camera(), 4);
       resetCity({ cx, cz, zoom, yaw }, briefing, name);
+      // Open on the goals, with no tool over the town.
+      if (lava) toolbar.close();
       return true;
     } catch (error) {
       stopSimulation(error);
@@ -1810,7 +1927,8 @@ try {
       cursorLabel.dataset.invalid = String(Boolean(current && !atStart && !current.valid));
       const plan = current && !atStart && (current.changed || !current.valid || dragged);
       const change = plan && current.valid && current.changed;
-      cursorLabel.textContent = [dragged || change ? '' : heightLabel(heights[hovered]), plan ? planLabel(current, heights, earthwork) : '']
+      cursorLabel.textContent = [dragged || change ? '' : heightLabel(heights[hovered]), plan ? planLabel(current, heights, earthwork) : '',
+        plan ? planNote(lava, lavaPlan) : '']
         .filter(Boolean).join(' · ');
       cursorLabel.hidden = !cursorLabel.textContent;
       placeCursorLabel();
@@ -1928,6 +2046,7 @@ try {
 
   function showPlan(report) {
     preview = report;
+    planLava(report);
     updatePlanActions();
     showPlanDetails(report);
     refreshTerrain();

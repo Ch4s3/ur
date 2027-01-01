@@ -118,7 +118,7 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 #status a { color: var(--accent); }
 
 .hud-topbar, .hud-brand, .hud-time, .hud-actions, .hud-view, .hud-emergency,
-.city-metrics, #city-demand, #starter-guide, #inspector, #truck-popup, #citizen-panel, #utility-inspector, #utility-alerts, #layer-legend {
+.city-metrics, #city-demand, #starter-guide, #lava-goals, #inspector, #truck-popup, #citizen-panel, #utility-inspector, #utility-alerts, #layer-legend {
   position: absolute;
 }
 
@@ -221,7 +221,7 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 #city-shop-demand { --demand-color: #5eabe3; }
 #city-job-demand { --demand-color: #db9e52; }
 
-#starter-guide, #inspector, #truck-popup, #citizen-panel, #utility-inspector, #utility-alerts, #layer-legend, #plan-controls {
+#starter-guide, #lava-goals, #inspector, #truck-popup, #citizen-panel, #utility-inspector, #utility-alerts, #layer-legend, #plan-controls {
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--edge), 3px 4px var(--frame-shadow);
 }
@@ -246,6 +246,37 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
 #starter-tools button { min-height: 28px; padding: 0 10px; font-size: 11px; }
 #starter-tools button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
 #starter-paused { margin-top: 8px; color: var(--amber); font-size: 11px; }
+
+/* The eruption scenario's goals. They fold down to the countdown. */
+#lava-goals {
+  top: min(207px, 34dvh);
+  left: 18px;
+  width: min(380px, 44vw);
+  max-height: calc(100dvh - min(207px, 34dvh) - 190px);
+  overflow-y: auto;
+  padding: 8px 12px 10px;
+  border-top: 2px solid var(--amber);
+  font-size: 12px;
+}
+#lava-goals[hidden] { display: none; }
+#lava-goals summary { color: var(--amber); font-size: 15px; font-weight: 600; cursor: pointer; font-variant-numeric: tabular-nums; }
+#lava-goals ol { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+#lava-goals li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px; }
+#lava-goals li p { margin: 2px 0 0; }
+#lava-goals li strong { color: var(--ink); font-size: 13px; }
+#lava-goals .goal-mark { font-size: 14px; line-height: 18px; }
+#lava-goals [data-met="1"] .goal-mark { color: var(--accent); }
+#lava-goals [data-met="2"] .goal-mark { color: #ff7a66; }
+#lava-goals .goal-remedy { color: var(--muted); font-size: 11px; }
+#lava-goals .goal-remedy:empty, #lava-goals .goal-tools:not(:has(button:not([hidden]))) { display: none; }
+#lava-goals .goal-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#lava-goals .goal-tools button { min-height: 28px; padding: 0 10px; font-size: 11px; }
+#lava-goals .goal-tools [data-goal-tool="trench"] { border-color: var(--amber); color: var(--amber); }
+/* Leave room for an open tool drawer. */
+.hud:has(#tool-drawer:not([hidden])) #lava-goals { max-height: calc(100dvh - min(207px, 34dvh) - 320px); }
+.hud:has(#tool-drawer:not([hidden])) #lava-goals li:not([data-current="true"]) :is(.goal-status, .goal-remedy, .goal-tools) { display: none; }
+#lava-goals .goal-paused { margin: 8px 0 0; color: var(--amber); font-size: 11px; }
+#lava-goals .lava-key { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
 
 #layer-legend {
   top: 116px;
@@ -917,6 +948,13 @@ body.game-open .hud, body.comparison .hud { visibility: hidden; }
   #layer-legend:has(.water-system) { top: calc(var(--hud-top-height) + 88px); max-height: 40dvh; }
   #inspect { display: none; }
   .hud:has(#tool-drawer:not([hidden])) #starter-guide { visibility: hidden; }
+  /* On a small screen only the goal to work on shows in full, and nothing but the countdown while a tool is open. */
+  #lava-goals { top: calc(var(--hud-top-height) + 48px); left: 12px; width: min(270px, 62vw); max-height: 40dvh; }
+  #lava-goals li:not([data-current="true"]) :is(.goal-status, .goal-remedy, .goal-tools) { display: none; }
+  #lava-goals .lava-key { display: none; }
+  /* Keep flood news clear of the panel. */
+  .hud:has(#lava-goals:not([hidden])) .hud-emergency > * { max-width: calc(38vw - 32px); white-space: normal; }
+  .hud:has(#tool-drawer:not([hidden]), #plan-controls:not([hidden])) #lava-goals > :not(summary) { display: none; }
   #starter-dismiss { width: 36px; height: 36px; }
   #tool-categories { flex: 1; min-width: 0; }
   .tool-dock #undo {

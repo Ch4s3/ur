@@ -836,6 +836,7 @@ export async function desktopRenderer(device, format, waterFormat, viewBuffer, w
       }
       pass.end();
     },
+    sites(lots) { overlay.landings(lots); },
     replace(batches, landingLots) {
       const wordCount = batches.reduce((total, words) => total + words.length, 0);
       if (wordCount / wordsPerQuad > maxQuads) throw new Error('Ur scene exceeds the browser mesh capacity.');

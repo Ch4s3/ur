@@ -1,0 +1,171 @@
+-- The eruption scenario: where its town stands, and the goals that show how it is doing.
+--
+-- A city's [challenge] is 0 outside the scenario, 1 until its eruption is over,
+-- and 10 + the homes left standing afterwards.
+mod Ur.LavaGoals do
+  alias Ur.Sim as S
+
+  -- met: 0 to do, 1 done, 2 failed
+  type Goal = { met : Int, title : String, status : String, remedy : String }
+  type Report = { phase : Int, seconds : Int, standing : Int, threatened : List(Int), reached : List(Int), goals : List(Goal) }
+
+  pfn lots(places : List((Int, Int))) : List(Int) do
+    List.map(places, fn place ->
+      let (x, z) = place
+      S.index(x, z))
+  end
+
+  fn harbour() : Int do S.index(6, 28) end
+  fn streets() : List(Int) do lots([(7, 28), (8, 28), (9, 28), (10, 28), (10, 27), (10, 26), (10, 29), (10, 30), (10, 31), (10, 32)]) end
+  fn homes() : List(Int) do lots([(11, 26), (11, 27), (11, 28), (11, 29), (9, 26), (9, 27), (9, 29), (9, 30)]) end
+  fn shops() : List(Int) do lots([(11, 30), (9, 31)]) end
+  fn arrays() : List(Int) do lots([(12, 29), (12, 30), (12, 31)]) end
+  doc "A grid battery stores spare solar power for the night."
+  fn battery() : Int do S.index(11, 31) end
+  fn well() : Int do S.index(9, 32) end
+  doc "Open ground at the end of the street, where a power plant fits."
+  fn plant_site() : Int do S.index(11, 32) end
+  doc "The ridge between the valley and the sea: where the trench goes."
+  fn trench() : List(Int) do lots([(10, 24), (9, 24)]) end
+  doc "The height the trench is dug to, in quarter metres."
+  fn trench_height() : Int do 4 end
+
+  doc "The trench parcels that are still too high for lava to run through."
+  fn undug(c : Ur.Sim.City) : List(Int) do
+    List.filter(trench(), fn lot -> S.get(c.heights, lot) > trench_height())
+  end
+
+  -- Parcels (x, z, height) shaped for the scenario: a valley running west along
+  -- row 24 to a ridge with an inlet behind it, and ground that falls south from
+  -- the valley's mouth. Lava follows small dips in the ground, so after changing
+  -- a height check both outcomes with test/lava_scenario_test.march.
+  fn ground() : List((Int, Int, Int)) do
+    [(14, 22, 64), (15, 22, 64), (16, 22, 74), (8, 23, 12), (9, 23, 26), (10, 23, 30), (11, 23, 38), (12, 23, 50),
+     (13, 23, 54), (14, 23, 60), (15, 23, 58), (16, 23, 68), (7, 24, 0), (8, 24, 0), (9, 24, 20), (10, 24, 36),
+     (11, 24, 28), (12, 24, 36), (13, 24, 36), (14, 24, 46), (15, 24, 56), (16, 24, 50), (8, 25, 12), (9, 25, 14),
+     (10, 25, 28), (11, 25, 20), (12, 25, 38), (13, 25, 46), (14, 25, 58), (15, 25, 46), (8, 26, 8), (9, 26, 12),
+     (10, 26, 12), (11, 26, 12), (12, 26, 28), (8, 27, 8), (9, 27, 10), (10, 27, 10), (11, 27, 10), (12, 27, 24),
+     (7, 28, 8), (8, 28, 8), (9, 28, 8), (10, 28, 8), (11, 28, 8), (12, 28, 20), (8, 29, 8), (9, 29, 7),
+     (10, 29, 7), (11, 29, 7), (12, 29, 18), (9, 30, 7), (10, 30, 7), (11, 30, 7), (12, 30, 18), (9, 31, 7),
+     (10, 31, 7), (11, 31, 8), (12, 31, 18), (9, 32, 7), (10, 32, 7), (11, 32, 8)]
+  end
+
+  fn period_ms() : Int do float_to_int(Ur.Volcano.period() *. 1000.0) end
+  doc "Seconds the town has to prepare at 1x."
+  fn warning() : Int do 45 end
+  fn opening_ms() : Int do period_ms() - warning() * 1000 end
+
+  fn active(c : Ur.Sim.City) : Bool do c.challenge > 0 end
+  fn over(c : Ur.Sim.City) : Bool do c.challenge >= 10 end
+
+  fn standing(c : Ur.Sim.City) : Int do
+    List.fold_left(homes(), 0, fn (total, lot) -> if S.get(c.buildings, lot) > 0 do total + 1 else total end)
+  end
+
+  doc "The city once the scenario's eruption dies down between [before] and [after]: the result is kept."
+  fn finish(c : Ur.Sim.City, before : Float, after : Float) : Ur.Sim.City do
+    if c.challenge == 1 && Ur.Volcano.animating(before) && !Ur.Volcano.animating(after) do
+      { c with challenge: 10 + standing(c) }
+    else c end
+  end
+
+  doc "Where the lava runs at [time], or will run next if nothing changes."
+  fn course(c : Ur.Sim.City, flow : List(Ur.Volcano.LavaRun), time : Float) : List(Ur.Volcano.LavaRun) do
+    if Ur.Volcano.animating(time) && !Ur.Volcano.spreading(c, time) do flow
+    else Ur.Volcano.layout(c, Ur.Volcano.site(c)) end
+  end
+
+  pfn reached(runs : List(Ur.Volcano.LavaRun)) : List(Int) do
+    Map.keys(List.fold_left(runs, Map.empty(), fn (lots, run) ->
+      List.fold_left(run.sections, lots, fn (lots, section) ->
+        List.fold_left(section.patches, lots, fn (lots, patch) ->
+          Map.insert(lots, S.index(patch.cell.x / 32, patch.cell.z / 32), true, Map.int_cmp)))))
+  end
+
+  pfn counted(n : Int, one : String, many : String) : String do
+    int_to_string(n) ++ " " ++ (if n == 1 do one else many end)
+  end
+
+  pfn lava_goal(c : Ur.Sim.City, time : Float, threatened : List(Int), seconds : Int) : Goal do
+    let count = List.length(List.filter(threatened, fn lot -> List.any(homes(), fn home -> home == lot)))
+    let others = List.length(threatened) - count
+    let title = "Turn the lava away from the town"
+    let remedy = "Dig a trench through the ridge. Lower the marked parcels to 1 m so the lava runs into the sea."
+    if List.is_empty(threatened) do
+      if standing(c) < List.length(homes()) do
+        { met: 2, title: title, status: "The lava reached the town.", remedy: "Homes rebuild once the ground has cooled." }
+      else { met: 1, title: title, status: "The lava will miss the town.", remedy: "" } end
+    else
+      let what = if count > 0 do counted(count, "home", "homes") else counted(others, "building", "buildings") end
+      { met: 0, title: title, status: "Lava is on course for " ++ what ++
+        (if Ur.Volcano.animating(time) do "." else ". It breaks out in " ++ int_to_string(seconds) ++ " s." end), remedy: remedy }
+    end
+  end
+
+  pfn power_goal(c : Ur.Sim.City, st : Ur.Sim.Stats, time : Float) : Goal do
+    let backup = S.power_total(st.generation) - st.generation.solar
+    let need = st.used
+    let title = "Back up the solar arrays"
+    let share = int_to_string(backup) ++ " of the " ++ int_to_string(need) ++ " power the town needs"
+    -- Gas, wind, geothermal, nuclear and biogas all run under ash.
+    let ordered = List.filter(c.public_works, fn work -> List.any([4, 20, 86, 8, 22, 23], fn tool -> tool == work.tool))
+    if backup < need && !List.is_empty(ordered) do
+      let days = List.fold_left(ordered, 0, fn (most, work) -> Math.max_int(most, work.remaining))
+      { met: 0, title: title, status: "Backup power is being built: " ++ counted(days, "work day", "work days") ++ " left.",
+        remedy: "Let time run so the crews can finish before the ash arrives." }
+    else if backup >= need do { met: 1, title: title, status: "Other sources supply " ++ share ++ ".", remedy: "" }
+    else
+      { met: 0, title: title,
+        status: if Ur.Volcano.animating(time) do "Ash has cut solar power by " ++ int_to_string(S.ash_cloud_loss()) ++ "%. Other sources supply " ++ share ++ "."
+          else "The ash cloud will cut solar power. Other sources supply " ++ share ++ "." end,
+        remedy: "Build a gas plant beside a street and the power cable. Emergency crews finish it overnight, and it works under ash. A battery helps for a few hours." }
+    end end
+  end
+
+  doc "Seconds until the eruption at [time] ends, or until the next one starts."
+  fn seconds_left(time : Float) : Int do
+    let until = if Ur.Volcano.animating(time) do Ur.Volcano.settle_time() else Ur.Volcano.period() end
+    float_to_int(Math.ceil(until -. Ur.Volcano.phase(time)))
+  end
+
+  fn report(c : Ur.Sim.City, st : Ur.Sim.Stats, flow : List(Ur.Volcano.LavaRun), time : Float) : Report do
+    let erupting = Ur.Volcano.animating(time)
+    let seconds = seconds_left(time)
+    let total = List.length(homes())
+    let saved = standing(c)
+    let runs = course(c, flow, time)
+    let threatened = Ur.Volcano.structures_in_path(c, runs)
+    let homes_status = int_to_string(saved) ++ " of " ++ int_to_string(total) ++ " homes standing. "
+    let goals = if over(c) do
+      let kept = c.challenge - 10
+      [{ met: if kept >= total do 1 else 2 end,
+        title: if kept >= total do "The town survived the eruption"
+          else if kept == 0 do "The eruption destroyed the town"
+          else "The eruption took " ++ counted(total - kept, "home", "homes") end end,
+        status: int_to_string(kept) ++ " of " ++ int_to_string(total) ++ " homes came through.",
+        remedy: if kept < total && !List.is_empty(undug(c)) do "The volcano will erupt again. Dig the trench through the ridge before you rebuild."
+          else if List.is_empty(threatened) do "The volcano will erupt again. The lava will miss the town."
+          else "The volcano will erupt again, and the lava is still on course for the town. Dig a trench through the ridge before then." end end }]
+    else
+      [lava_goal(c, time, threatened, seconds), power_goal(c, st, time),
+       { met: if saved < total do 2 else 0 end, title: "Keep every home until the eruption ends",
+         status: homes_status ++ (if erupting do "The lava stops in " ++ int_to_string(seconds) ++ " s."
+           else "The eruption starts in " ++ int_to_string(seconds) ++ " s." end), remedy: "" }]
+    end
+    { phase: if over(c) do 2 else if erupting do 1 else 0 end end, seconds: seconds, standing: saved,
+      threatened: threatened, reached: reached(runs), goals: goals }
+  end
+
+  doc "The goal to work on now as (title, instruction, detail), for a panel drawn every frame: it does not work out the lava's course."
+  fn brief(c : Ur.Sim.City, st : Ur.Sim.Stats, time : Float) : (String, String, String) do
+    let total = List.length(homes())
+    let kept = if over(c) do c.challenge - 10 else standing(c) end
+    let count = int_to_string(kept) ++ " of " ++ int_to_string(total) ++ " homes standing."
+    let power = power_goal(c, st, time)
+    if over(c) do (if kept >= total do "The town survived the eruption" else "The eruption damaged the town" end, count, "The volcano will erupt again.")
+    else if !List.is_empty(undug(c)) do
+      ("Turn the lava away from the town", "Lower the ridge at (9, 24) and (10, 24) to 1 m high.", "The trench lets the lava run into the sea. " ++ count)
+    else if power.met == 0 do (power.title, power.status, "Build a gas plant beside a street. It is ready overnight and works under ash.")
+    else ("Keep every home until the eruption ends", count, "Gas keeps the power on under ash.") end end end
+  end
+end

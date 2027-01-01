@@ -326,6 +326,8 @@ const erupting = await instantiateUr(readFileSync(path));
 assert.equal(erupting.ur_step(-1, 0), 1);
 assert.equal(erupting.ur_start_scenario(2), 1);
 erupting.ur_pause_emergencies(0);
+// The scenario gives 45 s of warning first.
+for (let i = 0; i < 450; i++) erupting.ur_step_emergencies(100, 0);
 let lavaQuads = 0, glow = 0, ashFrames = 0;
 for (let f = 0; f < 1200; f++) {
   if (f % 2 === 0) erupting.ur_step_emergencies(100, 0);

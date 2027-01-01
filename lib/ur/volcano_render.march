@@ -16,7 +16,7 @@ mod Ur.VolcanoRender do
   fn ash_materials() : Int do 3 end
   pfn bands() : Int do 3 end
   pfn puff_slots() : Int do 6 end
-  pfn run_slots() : Int do bands() * (Ur.Volcano.flow_steps() + 1) end
+  pfn run_slots() : Int do bands() * (Ur.Volcano.max_steps() + 1) end
   pfn pool_offset() : Int do Ur.Volcano.vent_count() * run_slots() end
   pfn steam_offset() : Int do pool_offset() + 16 end
   pfn steam_puffs_per_vent() : Int do 11 end
@@ -25,7 +25,7 @@ mod Ur.VolcanoRender do
   pfn subsea_steam_slots() : Int do 14 end
   pfn island_vent_offset() : Int do subsea_steam_offset() + subsea_steam_slots() end
   pfn ash_offset() : Int do island_vent_offset() + 1 end
-  pfn ash_slots() : Int do (Ur.Volcano.vent_count() + 2) * puff_slots() end
+  pfn ash_slots() : Int do (Ur.Volcano.vent_count() + 3) * puff_slots() end
   fn slots() : Int do ash_offset() + ash_slots() * ash_materials() end
 
   pfn upload(slot : Int, x : Int, y : Int, z : Int, level : Int, part : Int, m : Ur.SceneMesh.Mesh) : Unit do
@@ -154,10 +154,24 @@ mod Ur.VolcanoRender do
       column(x + 16, y, z + 16, wind, Ur.Volcano.phase(time), false)
     end
   end
+  -- The eruption scenario's cloud: it rolls in from the mountain, hangs beside
+  -- the town and clears as the eruption ends. Ur.Sim.ash_cloud_loss is what it costs.
+  pfn town_ash(c : Ur.Sim.City, time : Float) : List(Ur.VolcanoSmoke.AshBlob) do
+    let phase = Ur.Volcano.phase(time)
+    let size = Math.clamp_float((phase -. 2.0) /. 8.0, 0.0, 1.0) *. Math.clamp_float((50.0 -. phase) /. 6.0, 0.0, 1.0)
+    if c.challenge == 0 || size <= 0.05 do Nil else
+      List.map([(104, 194, 0), (118, 210, 1), (106, 222, 2), (122, 230, 3), (110, 244, 4), (124, 252, 5)], fn puff ->
+        let (x, z, i) = puff
+        let sway = Math.sin(phase *. 0.35 +. int_to_float(i) *. 1.7) *. 1.8
+        let roll = (1.0 -. size) *. 20.0
+        { x: int_to_float(x) +. roll +. sway, y: 20.0 +. int_to_float(i % 3) *. 2.0 +. sway *. 0.3,
+          z: int_to_float(z) -. roll, radius: 10.5 *. size })
+    end
+  end
   fn ash(c : Ur.Sim.City, lake : Option(Ur.CalderaLake.LavaLake), runs : List(Ur.Volcano.LavaRun), time : Float) : List(Ur.VolcanoSmoke.AshBlob) do
     if !Ur.Volcano.animating(time) do Nil else
       let wind = S.regional_wind(c)
-      let summit = List.append(lake_ash(lake, wind, time), island_ash(c, wind, time))
+      let summit = List.append(lake_ash(lake, wind, time), List.append(town_ash(c, time), island_ash(c, wind, time)))
       List.fold_left(runs, summit, fn (blobs, run) -> List.append(blobs, vent_ash(run, wind, time)))
     end
   end

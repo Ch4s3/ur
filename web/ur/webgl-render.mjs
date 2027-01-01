@@ -705,6 +705,7 @@ export function webglRenderer(canvas, width, depth, atlasLayers) {
         gl.RGBA, gl.FLOAT, poseData.subarray(row * wordsPerRow, end * wordsPerRow));
       if (first === 0) staticPoses = poseData.subarray(0, values.length);
     },
+    sites(lots) { overlay.landings(lots); },
     replace(batches, landingLots) {
       overlay.landings(landingLots);
       terrainRanges = indexSceneBatches(parcels, width, batches, pickState);

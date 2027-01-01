@@ -303,7 +303,8 @@ enum { TOOLBAR_COMMAND = 9, BUILD_COMMAND = 10, LAYER_COMMAND = 11, REFRESH_COMM
        EMERGENCY_COMMAND = 18, NEW_REGION_COMMAND = 19, SURVEY_REGION_COMMAND = 20, SET_SEA_STORMS_COMMAND = 21,
        ROAD_SNAP_COMMAND = 22, DETAILS_COMMAND = 23, CITY_NAME_COMMAND = 24,
        CITIZEN_PICK_COMMAND = 31, CITIZEN_INSPECT_COMMAND = 32, UTILITY_INSPECT_COMMAND = 33, UTILITY_ALERTS_COMMAND = 34,
-       UTILITY_DETAILS_COMMAND = 35, UTILITY_BADGE_COMMAND = 36, WATER_MAP_COMMAND = 37, WATER_OUTLOOK_COMMAND = 38 };
+       UTILITY_DETAILS_COMMAND = 35, UTILITY_BADGE_COMMAND = 36, WATER_MAP_COMMAND = 37, WATER_OUTLOOK_COMMAND = 38,
+       LAVA_COMMAND = 39 };
 
 EXPORT(ur_sea_storms) int ur_sea_storms(void) { return sea_storms; }
 EXPORT(ur_region_seed) double ur_region_seed(void) { return (double)region_seed; }
@@ -789,6 +790,46 @@ EXPORT(ur_water_outlook) uintptr_t ur_water_outlook(void) {
     if (has_idle_city() && info[0] >= 0) run_command(WATER_OUTLOOK_COMMAND);
     return (uintptr_t)water_summary;
 }
+
+/* The eruption scenario (Ur.LavaGoals): its goals, and per parcel where the lava will run (1), a building in its
+ * way (2), the marked trench still to be dug (4), and open ground for a power plant (8). */
+enum { LAVA_GOALS = 4 };
+static uint8_t lava_lots[2640];
+static char lava_text[LAVA_GOALS][3][256];
+static int lava_plan, lava_seconds;
+void ur_lava_clock(int64_t seconds) { lava_seconds = (int)seconds; }
+/* [phase: 0 before the eruption, 1 during, 2 over; seconds to the next change; homes standing; goals;
+ *  then each goal's state (0 to do, 1 met, 2 failed), title, status and remedy]. */
+static uint32_t lava_report[4 + LAVA_GOALS * 4];
+int64_t ur_lava_plan(void) { return lava_plan; }
+void ur_lava_lot(int64_t lot, int64_t mark) { if (lot >= 0 && lot < 2640) lava_lots[lot] |= (uint8_t)mark; }
+void ur_lava_summary(int64_t phase, int64_t seconds, int64_t standing) {
+    lava_report[0] = (uint32_t)phase;
+    lava_report[1] = (uint32_t)seconds;
+    lava_report[2] = (uint32_t)standing;
+}
+void ur_lava_goal(int64_t met, void *title, void *status, void *remedy) {
+    uint32_t i = lava_report[3];
+    if (i >= LAVA_GOALS) return;
+    copy_text(lava_text[i][0], sizeof lava_text[i][0], title);
+    copy_text(lava_text[i][1], sizeof lava_text[i][1], status);
+    copy_text(lava_text[i][2], sizeof lava_text[i][2], remedy);
+    lava_report[4 + i * 4] = (uint32_t)met;
+    for (int part = 0; part < 3; part++) lava_report[5 + i * 4 + part] = (uint32_t)(uintptr_t)lava_text[i][part];
+    lava_report[3] = i + 1;
+}
+/* Reads the scenario, or what it would be with the last plan built. 0 when the city has no lava scenario. */
+EXPORT(ur_lava_report) uintptr_t ur_lava_report(int with_plan) {
+    if (!has_idle_city() || info[0] < 0) return 0;
+    memset(lava_lots, 0, sizeof lava_lots);
+    memset(lava_report, 0, sizeof lava_report);
+    lava_plan = with_plan && plan_draft;
+    run_command(LAVA_COMMAND);
+    return lava_report[3] ? (uintptr_t)lava_report : 0;
+}
+/* The seconds left in the last report, moved on by the eruption clock. */
+EXPORT(ur_lava_seconds) int ur_lava_seconds(void) { return lava_seconds; }
+EXPORT(ur_lava_lots) uintptr_t ur_lava_lots(void) { return (uintptr_t)lava_lots; }
 
 EXPORT(ur_undo_count) unsigned ur_undo_count(void) { return undo_count; }
 EXPORT(ur_undo) int ur_undo(void) {

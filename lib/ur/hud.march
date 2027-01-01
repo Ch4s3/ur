@@ -533,6 +533,19 @@ mod Ur.Hud do
     let a = label(a, x +. 12.0, y +. 75.0, 11.0, detail, false)
     if paused && step < 7 do label(a, x +. 12.0, y +. 91.0, 10.0, "Paused · Space to resume", false) else a end
   end
+  pfn challenge_guide(a : Strata.Ui.Ui, c : Ur.Sim.City, st : Ur.Sim.Stats, x : Float, y : Float, width : Float, paused : Bool) : Strata.Ui.Ui do
+    let time = int_to_float(c.volcano_ms) /. 1000.0
+    let (title, instruction, detail) = Ur.LavaGoals.brief(c, st, time)
+    let seconds = int_to_string(Ur.LavaGoals.seconds_left(time))
+    let clock = if Ur.LavaGoals.over(c) do "ERUPTION OVER" else if Ur.Volcano.animating(time) do "ERUPTION  ·  " ++ seconds ++ " s LEFT"
+      else "ERUPTION IN " ++ seconds ++ " s" end end
+    let a = Theme.frame(a, x, y, width, 108.0, 47.0, Theme.accent())
+    let a = label(a, x +. 12.0, y +. 8.0, 10.0, clock, false)
+    let a = label(a, x +. 12.0, y +. 25.0, 17.0, title, true)
+    let a = label(a, x +. 12.0, y +. 53.0, 11.0, instruction, true)
+    let a = fitted(a, x +. 12.0, y +. 75.0, width -. 24.0, 11.0, detail, false)
+    if paused do label(a, x +. 12.0, y +. 91.0, 10.0, "Paused · Space to resume", false) else a end
+  end
   pfn population_gains(sample : NativeIntArr) : Int do S.get(sample, 1) + S.get(sample, 3) end
   pfn population_losses(sample : NativeIntArr) : Int do S.get(sample, 2) + S.get(sample, 4) end
   pfn movement_marks(a : Strata.Ui.Ui, samples : List(NativeIntArr), x : Float, zero : Float, step : Float, scale : Float, chosen : Int, i : Int) : Strata.Ui.Ui do
@@ -2747,7 +2760,9 @@ mod Ur.Hud do
     else a end
     let a = if st.startup_step > 0 && !sidebar_visible && !utility_open do
       starter_guide(a, st.startup_step, 18.0, 207.0, 402.0, paused)
-    else a end
+    else if Ur.LavaGoals.active(c) && !sidebar_visible && !utility_open do
+      challenge_guide(a, c, st, 18.0, 207.0, 402.0, paused)
+    else a end end
     let a = sidebar(a, c, st, w, U.height(u), sidebar_visible, sidebar_tab, finance_view, crime_focus, council_focus, religion_site, religion_choice, layer, parcel_focus, reason, mx, my, paused, activity)
     let a = hud_action(a, w -. 346.0, 100.0, "Game menu", false, menu_at(mx, my, w), true)
     let a = hud_action(a, w -. 238.0, 94.0, "Undo  [Z]", false, undo_at(mx, my, w), can_undo)

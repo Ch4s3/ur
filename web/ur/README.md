@@ -13,7 +13,7 @@ gold shoreline parcel to found a harbour. When the browser holds a save,
 provides Roads, Zoning, Transit, Utilities, Civic, Terrain, and Layers. Use the tool
 preview to see costs and placement rules. Drag for quick building or use pins
 and **Build** for planned routes and crossings. Choose **Pause**, **1x**,
-**2x**, **3x**, or **4x** in the top bar. At 1x, a day takes 1.8 seconds.
+**2x**, **3x**, or **4x** in the top bar. At 1x, a day takes 24 seconds.
 Days and months settle automatically as the clock advances. Space toggles
 pause from anywhere on the page.
 

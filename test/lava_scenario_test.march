@@ -1,0 +1,94 @@
+mod LavaScenarioTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+  alias Ur.LavaGoals as Goals
+
+  pfn report(c : Ur.Sim.City, time : Float) : Ur.LavaGoals.Report needs IO.Console do
+    let st = S.stats(c)
+    let r = Goals.report(c, st, Nil, time)
+    Authority.must(println("at " ++ float_to_string(time) ++ " s: power " ++ int_to_string(st.power) ++ " (solar " ++ int_to_string(st.generation.solar) ++
+      ") of " ++ int_to_string(st.used) ++ ", battery " ++ int_to_string(c.battery) ++ "/" ++ int_to_string(S.battery_capacity(c, st.routes)) ++
+      ", water note " ++ st.growth_pressure ++ ", people " ++ int_to_string(st.people) ++ ", cash " ++ int_to_string(c.cash)))
+    List.each(r.goals, fn goal -> Authority.must(println("  [" ++ int_to_string(goal.met) ++ "] " ++ goal.title ++ " | " ++ goal.status ++ " | " ++ goal.remedy)))
+    r
+  end
+  pfn met(r : Ur.LavaGoals.Report, index : Int) : Int do
+    match List.drop(r.goals, index) do
+      Cons(goal, _) -> goal.met
+      Nil -> -1
+    end
+  end
+
+  pfn run_eruption(c : Ur.Sim.City, eruption : Ur.Session.Eruption, steps : Int) : (Ur.Sim.City, Ur.Session.Eruption) do
+    if steps == 0 do (c, eruption) else
+      let step = Ur.Session.step_eruption(c, eruption, 125, None)
+      run_eruption(step.city, step.eruption, steps - 1)
+    end
+  end
+  -- From the opening to just after the lava stops.
+  pfn play(c : Ur.Sim.City) : (Ur.Sim.City, Ur.Session.Eruption) do
+    run_eruption(c, Ur.Session.resume_eruption(c, None), (Goals.warning() + 54) * 8)
+  end
+
+  fn main() : Unit needs IO do
+    match Ur.Scenario.challenge(2) do
+      None -> Test.assert_true(false, "the volcano scenario exists")
+      Some(game) ->
+        let c = game.city
+        let total = List.length(Goals.homes())
+        let opening = int_to_float(c.volcano_ms) /. 1000.0
+        let start = report(c, opening)
+        Test.assert_eq_int(start.phase, 0, "the scenario opens before the eruption")
+        Test.assert_eq_int(start.seconds, Goals.warning(), "the countdown gives the full warning")
+        Test.assert_eq_int(start.standing, total, "every home stands at the start")
+        Test.assert_true(List.length(List.filter(start.threatened, fn lot -> List.any(Goals.homes(), fn home -> home == lot))) >= 3,
+          "left alone, the lava heads for several homes")
+        Test.assert_eq_int(met(start, 0), 0, "the lava is the first goal")
+        Test.assert_eq_int(met(start, 1), 0, "the town has no power but solar")
+        Test.assert_eq_int(List.length(Goals.undug(c)), List.length(Goals.trench()), "the whole trench is marked")
+
+        -- Every home is further from the crater than lava runs anywhere else.
+        let (cx, cz) = Ur.Caldera.centre(c.world_seed)
+        List.each(Goals.homes(), fn lot ->
+          Test.assert_true(int_abs(lot % S.width() - cx) + int_abs(lot / S.width() - cz) > 5 + Ur.Volcano.flow_steps() / 8 + 1,
+            "the town stands clear of the mountain"))
+
+        -- Solar runs the town by day until ash covers it. Other generators don't care.
+        let st = S.stats(c)
+        Test.assert_true(st.generation.solar >= st.used && S.power_total(st.generation) == st.generation.solar, "solar alone runs the town")
+        let blob = { x: 0.0, y: 500.0, z: 0.0, radius: 1.0 }
+        let ashen = S.with_volcanic_shade(c, [blob], S.day_seconds() *. 0.5)
+        let dim = S.stats(ashen)
+        Test.assert_true(dim.generation.solar < dim.used, "the ash cloud leaves the arrays short")
+        let gas = S.act(ashen, S.index(11, 32), 4)
+        Test.assert_eq_int(met(report(gas, 10.0), 1), 1, "a gas plant backs the arrays up")
+        let plain = S.with_volcanic_shade({ c with challenge: 0 }, [blob], S.day_seconds() *. 0.5)
+        Test.assert_eq_int((S.stats(plain)).generation.solar, st.generation.solar, "the cloud belongs to the scenario")
+
+        let (burned, after) = play(c)
+        Test.assert_true(Goals.over(burned) && Goals.standing(burned) < total, "an undefended town loses homes")
+        Test.assert_eq_int(met(report(burned, after.time), 0), 2, "the loss is reported")
+
+        -- One drag of Set height at 1 m digs the marked trench.
+        let dug = List.fold_left(Goals.trench(), c, fn (city, lot) ->
+          { city with heights: NativeArray.set_int(city.heights, lot, Goals.trench_height()) })
+        Test.assert_true(List.is_empty(Goals.undug(dug)), "the trench is no longer marked")
+        let safe = report(dug, opening)
+        Test.assert_true(List.is_empty(safe.threatened), "the trench turns the lava away from every building")
+        Test.assert_eq_int(met(safe, 0), 1, "the first goal is met")
+        let (saved, after) = play(dug)
+        Test.assert_eq_int(saved.challenge, 10 + total, "the trench saves every home")
+        Test.assert_eq_int(met(report(saved, after.time), 0), 1, "the town survives")
+        Test.assert_true(List.any([S.index(8, 24), S.index(7, 24)], fn lot -> S.get(saved.heights, lot) > 0),
+          "the lava builds new land in the sea")
+
+        let encoded = Ur.Save.encode({ game with city: saved })
+        match Ur.Save.decode(encoded) do
+          Ok(loaded) -> Test.assert_eq_int(loaded.city.challenge, saved.challenge, "the result survives a save")
+          Err(message) -> Test.assert_true(false, message)
+        end
+        Authority.must(println("The eruption scenario can be lost, and saved with one trench."))
+    end
+  end
+end

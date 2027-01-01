@@ -46,6 +46,11 @@ mod UrBrowser do
     fn end_parcel() : Int = "ur_end_parcel"
     fn parcel() : Int = "ur_parcel"
     fn water_tool() : Int = "ur_water_tool"
+    fn lava_plan() : Int = "ur_lava_plan"
+    fn lava_clock(seconds : Int) : Unit = "ur_lava_clock"
+    fn send_lava_lot(lot : Int, mark : Int) : Unit = "ur_lava_lot"
+    fn send_lava_summary(phase : Int, seconds : Int, standing : Int) : Unit = "ur_lava_summary"
+    fn send_lava_goal(met : Int, title : String, status : String, remedy : String) : Unit = "ur_lava_goal"
     fn load() : Ur.Sim.City = "ur_load"
     fn plan_draft_city() : Ur.Sim.City = "ur_plan_draft_city"
     fn new_region_seed() : Int = "ur_new_region_seed"
@@ -231,6 +236,7 @@ mod UrBrowser do
       if Ur.Volcano.animating(m.eruption.time) do 6 else 2 end
     else 0 end
     emergency_flags(evacuation + volcano)
+    if Ur.LavaGoals.active(c) do lava_clock(Ur.LavaGoals.seconds_left(m.eruption.time)) else () end
     save_motion(m)
   end
 
@@ -561,7 +567,7 @@ mod UrBrowser do
         publish_city(next)
       else
         if Ur.Volcano.animating(before) != Ur.Volcano.animating(after) ||
-          (Ur.Volcano.animating(after) && Ur.Volcano.spreading(after) && Math.floor(before *. 8.0) != Math.floor(after *. 8.0)) do
+          (Ur.Volcano.animating(after) && Ur.Volcano.spreading(c, after) && Math.floor(before *. 8.0) != Math.floor(after *. 8.0)) do
           publish_eruption(c, step.eruption)
         else () end
         publish_motion(c, { m with eruption: step.eruption, shade_hour: hour })
@@ -815,7 +821,23 @@ mod UrBrowser do
       let m = load_motion()
       Ur.BrowserBuild.water_map(load(), m.stats, water_tool(), parcel(), overlay_count())
     else if tool == 38 do Ur.BrowserBuild.water_outlook(load())
-    else () end end end end end end end end
+    else if tool == 39 do publish_lava(load(), load_motion())
+    else () end end end end end end end end end
+  end
+
+  pfn publish_lava(c : Ur.Sim.City, m : Motion) : Unit do
+    if Ur.LavaGoals.active(c) do
+      let c = if lava_plan() != 0 do { (plan_draft_city()) with challenge: c.challenge } else c end
+      let report = Ur.LavaGoals.report(c, m.stats, m.eruption.flow, m.eruption.time)
+      send_lava_summary(report.phase, report.seconds, report.standing)
+      List.each(report.reached, fn lot -> send_lava_lot(lot, 1))
+      send_lava_lot(Ur.LavaGoals.plant_site(), 8)
+      List.each(report.threatened, fn lot -> send_lava_lot(lot, 2))
+      if !List.is_empty(report.threatened) || (report.phase == 2 && report.standing < List.length(Ur.LavaGoals.homes())) do
+        List.each(Ur.LavaGoals.undug(c), fn lot -> send_lava_lot(lot, 4))
+      else () end
+      List.each(report.goals, fn goal -> send_lava_goal(goal.met, goal.title, goal.status, goal.remedy))
+    else () end
   end
 
   fn main() : Unit needs IO.Foreign, IO.Console, IO.Process, Window do
