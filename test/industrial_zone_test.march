@@ -7,6 +7,14 @@ mod IndustrialZoneTest do
   needs IO.FileWrite
   alias Ur.Sim as S
 
+  -- Takes the shop zoning off every empty parcel, so shops do not hire the workers first.
+  pfn without_empty_shops(zones : NativeIntArr, buildings : NativeIntArr, i : Int) : NativeIntArr do
+    if i >= S.count() do zones else
+      let next = if S.get(zones, i) == 2 && S.get(buildings, i) == 0 do NativeArray.set_int(zones, i, 0) else zones end
+      without_empty_shops(next, buildings, i + 1)
+    end
+  end
+
   fn main() : Unit needs IO do
     let base = S.new()
     let lot = S.index(10, 19)
@@ -22,8 +30,13 @@ mod IndustrialZoneTest do
       heights: NativeArray.make_int(S.count(), 10), plants: NativeArray.set_int(zoned.plants, S.index(8, 18), 11),
       buildings: NativeArray.set_int(zoned.buildings, S.index(8, 20), 0),
       zones: NativeArray.set_int(zoned.zones, S.index(8, 20), 0) }
+    -- Shops build first here and take every free worker, so the factory waits.
+    let crowded = Ur.Clock.advance(equipped, 10)
+    Test.assert_eq_int(S.get(crowded.buildings, lot) + S.get(crowded.construction, lot), 0, "Industry waits while the town has no free workers")
+    Test.assert_true(String.starts_with(S.reason(crowded, lot), "Too few workers"), "The waiting parcel says that workers are short")
     -- One parcel wins investment each month and housing claims the early turns.
-    let grown = Ur.Clock.advance(equipped, 16)
+    let staffed = { equipped with zones: without_empty_shops(equipped.zones, equipped.buildings, 0) }
+    let grown = Ur.Clock.advance(staffed, 16)
     Test.assert_true(S.get(grown.buildings, lot) > 0 || S.get(grown.construction, lot) > 0, "A serviced industrial parcel attracts construction")
     let food_site = S.index(8, 18)
     let food_city = { zoned with plants: NativeArray.set_int(zoned.plants, food_site, 5) }
