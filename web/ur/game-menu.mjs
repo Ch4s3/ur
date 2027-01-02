@@ -131,6 +131,12 @@ export function makeGameMenu(dialog, actions) {
   find('#lighting-rows').replaceChildren(...lighting.map(row => row.row));
   actions.setLighting?.(values);
   actions.commitLighting?.(values);
+  // Text size and sound: each setting applies, and is kept, as its slider moves.
+  find('#settings-rows').replaceChildren(...(actions.settings ?? []).map(({ name, choices, value, change }, i) => {
+    const row = slider(`setting-${i}`, name, 0, value, choices);
+    row.input.addEventListener('change', () => change(row.input.valueAsNumber));
+    return row.row;
+  }));
   lighting.forEach(({ input }, index) => {
     input.addEventListener('input', () => {
       values[index] = input.valueAsNumber;
@@ -166,8 +172,9 @@ export function makeGameMenu(dialog, actions) {
     regionSetup.hidden = next !== 'setup';
     find('#menu-lighting').hidden = next !== 'lighting';
     find('#menu-controls').hidden = next !== 'controls';
+    find('#menu-settings').hidden = next !== 'settings';
     title.textContent = next === 'setup' ? 'New island region' : next === 'challenges' ? 'New game' :
-      next === 'lighting' ? 'Lighting' : next === 'controls' ? 'Controls' : next === 'slots' ? (slotMode === 'save' ? 'Save city' : 'Load city') :
+      next === 'lighting' ? 'Lighting' : next === 'controls' ? 'Controls' : next === 'settings' ? 'Text and sound' : next === 'slots' ? (slotMode === 'save' ? 'Save city' : 'Load city') :
       boot ? 'UR' : 'Game menu';
     subtitle.hidden = !boot || next !== 'main';
     if (next === 'setup') regionSetup.prepend(nameControls);
@@ -380,6 +387,7 @@ export function makeGameMenu(dialog, actions) {
     }
   });
   find('#menu-controls-open').addEventListener('click', () => { if (!busy) show('controls'); });
+  find('#menu-settings-open').addEventListener('click', () => { if (!busy) show('settings'); });
   save.addEventListener('click', () => openSlots('save'));
   load.addEventListener('click', () => openSlots('load'));
   for (const [index, { button }] of slotButtons.entries()) {

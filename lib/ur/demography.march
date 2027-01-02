@@ -1,7 +1,10 @@
 mod Ur.Demography do
   -- Census marker, five age groups, four aging remainders, birth remainder,
-  -- five mortality remainders, and a voluntary departure remainder.
-  fn empty() : NativeIntArr do NativeArray.make_int(17, 0) end
+  -- five mortality remainders, a voluntary departure remainder, and the
+  -- newcomers who arrived since the last month ended.
+  fn size() : Int do 18 end
+  fn empty() : NativeIntArr do NativeArray.make_int(size(), 0) end
+  fn arrived(data : NativeIntArr) : Int do NativeArray.get_int(data, 17) end
   fn initialized(data : NativeIntArr) : Bool do NativeArray.get_int(data, 0) == 1 end
   fn age(data : NativeIntArr, group : Int) : Int do NativeArray.get_int(data, group + 1) end
   pfn set_age(data : NativeIntArr, group : Int, people : Int) : NativeIntArr do
@@ -83,6 +86,21 @@ mod Ur.Demography do
     set_age(data, 4, age(data, 4) + older)
   end
 
+  -- How many people a month want to move in, before the number of free homes limits them.
+  pfn monthly_quota(jobs : Int, strain : Int, policy : Int, pull : Int) : Int do
+    let demand = (4 + (if strain < 12 do 8 + jobs / 6 else 0 end)) * pull / 100
+    if policy == 0 do demand / 6 else if policy == 2 do demand * 2 else demand end end
+  end
+  doc "How many newcomers arrive at visit [turn] of [turns] in a month. They come as whole households of four, and a month brings no more than it would all at once."
+  fn visitors(data : NativeIntArr, jobs : Int, strain : Int, policy : Int, vacancies : Int, pull : Int, turn : Int, turns : Int) : Int do
+    let due = monthly_quota(jobs, strain, policy, pull) * turn / turns - arrived(data)
+    if due < 4 do 0 else min(vacancies, due) / 4 * 4 end
+  end
+  doc "The census after [people] newcomers move in during a month."
+  fn welcome(data : NativeIntArr, people : Int) : NativeIntArr do
+    NativeArray.set_int(settle_immigrants(data, people), 17, arrived(data) + people)
+  end
+
   type Month = { census : NativeIntArr, births : Int, deaths : Int, arrived : Int, left : Int, workers_lost : Int, pupils : Int }
   -- `pull` is the city's draw on newcomers as a percentage of ordinary demand.
   pfn settle(data : NativeIntArr, homes : Int, jobs : Int, strain : Int, policy : Int, vacancies : Int, evicted : Int, pull : Int) : Month do
@@ -102,12 +120,14 @@ mod Ur.Demography do
     let census = NativeArray.set_int(census, 16, departure_credit % 2400)
     let remaining = before_moving - leaving
     let places = if vacancies >= 0 do vacancies else if homes * 4 > remaining do homes * 4 - remaining else 0 end end
-    let demand = if vacancies >= 0 do 4 + (if strain < 12 do 8 + jobs / 6 else 0 end)
-      else if jobs > 0 && strain < 12 do 12 + jobs / 6 else if remaining == 0 && jobs > 0 do 4 else 0 end end end
-    let demand = demand * pull / 100
-    let quota = if policy == 0 do demand / 6 else if policy == 2 do demand * 2 else demand end end
-    let arrivals = min(places, quota)
-    { census: settle_immigrants(census, arrivals), births: births, deaths: aged.deaths,
+    let quota = if vacancies >= 0 do monthly_quota(jobs, strain, policy, pull)
+      else
+        let demand = (if jobs > 0 && strain < 12 do 12 + jobs / 6 else if remaining == 0 && jobs > 0 do 4 else 0 end end) * pull / 100
+        if policy == 0 do demand / 6 else if policy == 2 do demand * 2 else demand end end
+      end
+    -- Those who came during the month count toward its quota.
+    let arrivals = if quota > arrived(data) do min(places, quota - arrived(data)) else 0 end
+    { census: NativeArray.set_int(settle_immigrants(census, arrivals), 17, 0), births: births, deaths: aged.deaths,
       arrived: arrivals, left: leaving, workers_lost: aged.adult_deaths + aged.retiring + working_age(aged.census) - working_age(census), pupils: aged.pupils }
   end
   fn advance(data : NativeIntArr, homes : Int, jobs : Int, strain : Int, policy : Int) : Month do

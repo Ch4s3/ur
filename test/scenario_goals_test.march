@@ -1,0 +1,58 @@
+mod ScenarioGoalsTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Sim as S
+  alias Ur.ScenarioGoals as Goals
+
+  pfn show(c : Ur.Sim.City) : Ur.ScenarioGoals.Report needs IO.Console do
+    let r = Goals.report(c)
+    List.each(r.goals, fn goal -> Authority.must(println("  [" ++ int_to_string(goal.met) ++ "] " ++ goal.title ++ " | " ++ goal.status ++ " | " ++ goal.remedy)))
+    r
+  end
+  pfn met(r : Ur.ScenarioGoals.Report, index : Int) : Int do
+    match List.nth_opt(r.goals, index) do
+      Some(goal) -> goal.met
+      None -> -1
+    end
+  end
+  pfn start(scenario : Int) : Ur.Sim.City do
+    match Ur.Scenario.challenge(scenario) do
+      Some(game) -> game.city
+      None -> S.new()
+    end
+  end
+
+  fn main() : Unit needs IO do
+    let flood = start(1)
+    let opening = show(flood)
+    Test.assert_eq_int(S.scenario(flood), 1, "the flood knows its scenario")
+    Test.assert_true(S.scenario_active(flood) && !Goals.over(flood), "the flood is open")
+    Test.assert_eq_int(opening.days, Goals.flood_days(), "the flood starts with all its days")
+    List.each([0, 1, 2], fn goal -> Test.assert_eq_int(met(opening, goal), 0, "flood goal " ++ int_to_string(goal) ++ " is open"))
+    Test.assert_true(Ur.LavaGoals.active(start(2)) && !Ur.LavaGoals.active(flood), "only the eruption has the eruption's goals")
+    Test.assert_eq_int(S.scenario({ flood with challenge: 18 }), 2, "an old eruption result is still an eruption")
+    Test.assert_eq_int((Goals.settle(flood)).challenge, flood.challenge, "nothing is settled on the first day")
+
+    let dry = { flood with subway_water: NativeArray.make_int(S.count(), 0) }
+    Test.assert_eq_int(met(show(dry), 0), 1, "a dry station meets the first goal")
+    let late = { flood with calendar_day: flood.calendar_day + Goals.flood_days() }
+    Test.assert_eq_int(Goals.days_left(late), 0, "the days run out")
+    let lost = Goals.settle(late)
+    Test.assert_true(Goals.over(lost) && !S.scenario_active(lost), "the flood ends when they do")
+    Test.assert_eq_int(met(show(lost), 0), 2, "an unfinished flood is lost")
+    Test.assert_eq_int((Goals.settle(lost)).challenge, lost.challenge, "a result stays")
+    let won = { flood with challenge: 200008 }
+    Test.assert_eq_int(met(show(won), 0), 1, "a recovered town is a win")
+
+    let bay = start(3)
+    let foul = show(bay)
+    Test.assert_eq_int(S.scenario(bay), 3, "the bay knows its scenario")
+    List.each([0, 1, 2], fn goal -> Test.assert_eq_int(met(foul, goal), 0, "bay goal " ++ int_to_string(goal) ++ " is open"))
+    let outfall = S.index(10, 23)
+    let cleared = S.act(bay, outfall, 7)
+    Test.assert_true(S.get(cleared.plants, outfall) == 0, "the outfall can be cleared")
+    Test.assert_eq_int(met(show(cleared), 2), 0, "sewage with nowhere to go is not a clean bay")
+    Test.assert_eq_int(S.public_build_days(bay, outfall, 16), 1, "crews build in a day while the scenario lasts")
+    Test.assert_true(S.public_build_days({ bay with challenge: 400005 }, outfall, 16) > 1, "and at the usual pace afterwards")
+  end
+end

@@ -1,3 +1,4 @@
+import { screenSize } from './ui-scale.mjs';
 import { readString } from './core.mjs?v=3';
 const digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const accents = ['#b0d1f0', '#8fc7f2', '#a8db8a', '#fab866', '#73dcc6', '#c2bdfa', '#dbc291', '#b0d1f0'];
@@ -92,7 +93,7 @@ export function makeToolbar(root, art, onChoose, narrow, onLocked) {
       rows.find(row => row.group === group && row.page === -1 && row.tool === -1);
     const span = section?.rise || (group === 1 && page === 1 ? 8 : spansByGroup[group]);
     const tabs = pages.childElementCount;
-    const { clientWidth: width, clientHeight: height } = document.documentElement;
+    const { width, height } = screenSize();
     const inside = Math.min(width - 24, Math.max(span * 148, tabs * 96) + 16) - 16;
     const compact = width < 720 || height < 620;
     root.style.setProperty('--tool-span', span);

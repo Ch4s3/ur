@@ -765,9 +765,9 @@ mod Ur.Scenario do
 
   fn challenge_brief(scenario : Int) : String do
     match scenario do
-      1 -> "Flooded homes need shelter. Reconnect hilltop power to restart the subway pumps."
+      1 -> "Get every household home within 10 days. Power the pumps from the hilltop array and drain the blocks."
       2 -> "A solar town has 45 seconds before the volcano erupts. Turn the lava into the sea and back up the arrays."
-      3 -> "Protect homes from smog, restore the fisheries and replace contaminated well water."
+      3 -> "You have 25 days to bring clean water, clear the smog and keep sewage out of the bay."
       _ -> ""
     end
   end
@@ -776,7 +776,7 @@ mod Ur.Scenario do
     let c = evacuation_site()
     let c = { c with calendar_day: c.calendar_day + 1 }
     let c = Ur.Clock.day(S.restore_rain(c))
-    { c with clock_ms: 750 }
+    Ur.ScenarioGoals.start_flood({ c with clock_ms: 750 })
   end
 
   -- A town on the south-west shore, past the far end of a valley that leads
@@ -805,7 +805,8 @@ mod Ur.Scenario do
   end
 
   pfn pollution_challenge() : Ur.Sim.City do
-    let c = council_outcome_demo()
+    -- Trained crews can build a recycling plant, and enough of them to staff it beside the other works.
+    let c = trained(council_outcome_demo(), 16)
     let well = S.index(8, 17)
     let factory = S.index(10, 19)
     let dock = S.index(9, 23)
@@ -826,7 +827,7 @@ mod Ur.Scenario do
       NativeArray.set_int(soil, lot, 100))
     let pollution = NativeArray.set_int(NativeArray.set_int(c.pollution, S.index(9, 24), 75), S.index(8, 24), 40)
     let c = { c with land_pollution: soil, pollution: pollution, clock_ms: 750 }
-    Ur.Fish.day(c, Ur.Fish.habitat(c, Ur.Ocean.simulation_field(c)))
+    Ur.ScenarioGoals.start_pollution(Ur.Fish.day(c, Ur.Fish.habitat(c, Ur.Ocean.simulation_field(c))))
   end
 
   doc "The playable New Game challenges, with a camera looking at the affected area."

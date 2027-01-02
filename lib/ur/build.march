@@ -151,6 +151,56 @@ mod Ur.Build do
     end
   end
 
+  fn zoning_tool(tool : Int) : Bool do tool == 2 || tool == 3 || tool == 28 || tool == 117 end
+  pfn built(c : Ur.Sim.City, lot : Int) : Bool do S.get(c.buildings, lot) > 0 || S.get(c.construction, lot) > 0 end
+  -- A dragged zone takes the parcels it can and leaves the rest as they are. [taken] holds them, last first.
+  pfn zone_apply(c : Ur.Sim.City, tool : Int, tiles : List(Int), draft : Preview, taken : List(Int), skipped : Int) : Preview do
+    match tiles do
+      Nil -> { draft with tiles: List.reverse(taken), reason: if skipped == 0 do "" else int_to_string(skipped) ++ " skipped" end }
+      Cons(i, rest) ->
+        let before = { draft.city with message: "" }
+        let next = S.draft_order(before, i, tool)
+        if S.get(next.zones, i) != S.get(before.zones, i) do
+          zone_apply(c, tool, rest, { draft with city: next, cost: c.cash - next.cash, changed: true }, Cons(i, taken), skipped)
+        else if next.message != "" && before.cash < S.cost(before, i, tool) do
+          { draft with city: c, valid: false, changed: false, blocked: i, reason: next.message }
+        else zone_apply(c, tool, rest, draft, taken, if next.message == "" do skipped else skipped + 1 end) end end
+    end
+  end
+  pfn number(n : Int, one : String, many : String) : String do int_to_string(n) ++ " " ++ (if n == 1 do one else many end) end
+  pfn count_lots(tiles : List(Int), test : Int -> Bool) : Int do List.length(List.filter(tiles, test)) end
+  -- What a zone plan still needs before anyone builds there, and who it moves out.
+  pfn zone_notes(c : Ur.Sim.City, tool : Int, tiles : List(Int)) : String do
+    let roads = S.access(c)
+    let grid = S.grid_access(c)
+    let pipes = S.pipe_access(c)
+    let empty = List.filter(tiles, fn lot -> !built(c, lot))
+    let street = count_lots(empty, fn lot -> S.building_access(c, roads, lot) < 0)
+    let power = count_lots(empty, fn lot -> S.distance(grid, lot) < 0)
+    let pipe = count_lots(empty, fn lot -> S.distance(pipes, lot) < 0)
+    let homes = if tool != 3 do 0 else List.fold_left(tiles, 0, fn (sum, lot) -> sum + S.occupied_homes(c, lot)) end
+    let jobs = if tool != 2 do 0 else List.fold_left(tiles, 0, fn (sum, lot) -> sum + (if S.get(c.buildings, lot) > 0 do S.job_slots(c, lot) else 0 end)) end
+    let parts = [if homes > 0 do "moves out " ++ number(homes, "household", "households") else "" end,
+      if jobs > 0 do "ends " ++ number(jobs, "job", "jobs") else "" end,
+      if street > 0 do number(street, "has", "have") ++ " no street" else "" end,
+      if power > 0 do number(power, "has", "have") ++ " no power line" else "" end,
+      if pipe > 0 do number(pipe, "has", "have") ++ " no water pipe" else "" end]
+    String.join(List.filter(parts, fn part -> part != ""), " · ")
+  end
+  doc "A zone drawn over [tiles]. A single parcel is zoned or refused. A drag takes free land and skips streets, water and buildings; over buildings alone it changes their zone."
+  pfn zone_preview(c : Ur.Sim.City, tool : Int, tiles : List(Int), draft : Preview) : Preview do
+    let p = if List.length(tiles) < 2 do apply(c, tool, tiles, draft, -1) else
+      let free = List.filter(tiles, fn lot -> !built(c, lot))
+      let p = zone_apply(c, tool, free, draft, Nil, List.length(tiles) - List.length(free))
+      let p = if p.valid && !p.changed do zone_apply(c, tool, tiles, draft, Nil, 0) else p end
+      if !p.valid do p
+      else if p.changed do { p with city: { p.city with message: S.tool_name(tool) ++ " approved on " ++ number(List.length(p.tiles), "parcel.", "parcels.") } }
+      else if p.reason == "" do { p with tiles: tiles }
+      else { draft with valid: false, reason: "Nothing here can take this zone. Choose dry, level land." } end end end
+    end
+    if p.valid && p.changed do { p with impacts: zone_notes(c, tool, p.tiles) } else p end
+  end
+
   -- Each of [tiles] graded to its [height]; the first refused parcel stops it
   pfn grade_apply(c : Ur.Sim.City, tiles : List(Int), height : Int -> Int, draft : Preview) : Preview do
     match tiles do
@@ -697,13 +747,14 @@ mod Ur.Build do
       crossing(c, tool, anchor, target)
     else if street(tool) && c.harbour >= 0 do road_preview(c, tool, tiles, false)
     else if tool == 53 && c.harbour >= 0 do park_preview(c, tiles)
+    else if zoning_tool(tool) && c.harbour >= 0 do zone_preview(c, tool, tiles, draft)
     else
       let placement = if clear_campus || (c.harbour < 0 && S.valid(target)) do Cons(target, Nil) else tiles end
       let p = apply(c, tool, placement, draft, -1)
       if tool == 7 && p.changed do { p with city: S.resize_parks(p.city) }
       else if tool == 55 && p.changed do { p with tiles: upgraded_tiles(c.park_tiers, p.city.park_tiers, 0, Nil) }
       else p end end
-    end end end end end end end
+    end end end end end end end end
     end
   end
 

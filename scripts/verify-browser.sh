@@ -64,6 +64,7 @@ run terrain node "$tests/test-terrain.mjs"
 run flood-tools node "$tests/test-flood-tools.mjs"
 run road-tools node "$tests/test-road-tools.mjs"
 run lava-goals node "$tests/test-lava-goals.mjs"
+run city-news node "$tests/test-city-news.mjs"
 run save-preview node "$tests/test-save-preview.mjs"
 run command-abi node "$tests/test-command-abi.mjs" "$wasm"
 run inspector node "$tests/test-inspector.mjs" "$wasm" "$logs/native-commands.log"
@@ -72,7 +73,7 @@ run citizen node "$tests/test-citizen.mjs" "$wasm"
 run utility node "$tests/test-utility.mjs" "$wasm"
 run demos node "$tests/test-demos.mjs" "$wasm"
 run emergencies node "$tests/test-emergencies.mjs" "$wasm" "$fixtures"
-for check in build details session scene water weather memory road-chain; do
+for check in build details session goals zones scene water weather memory road-chain; do
     run "$check" node "$tests/test-$check.mjs" "$wasm"
 done
 run parity node "$tests/test-parity.mjs" "$wasm" "$logs/native-parity" "$@"

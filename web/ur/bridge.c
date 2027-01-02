@@ -39,6 +39,11 @@ enum { UNDO_LIMIT = 16 };
 static void *undo_cities[UNDO_LIMIT];
 static double undo_clocks[UNDO_LIMIT];
 static unsigned undo_count;
+/* Undone cities, latest first. An undo moves one city here and a redo moves it back, so both lists
+ * together hold at most UNDO_LIMIT; a new edit empties this one. */
+static void *redo_cities[UNDO_LIMIT];
+static double redo_clocks[UNDO_LIMIT];
+static unsigned redo_count;
 static int mesh_tick, prior_mesh_tick;
 static int window_lamps, window_lamps_changed;
 static int cut_side;
@@ -62,9 +67,13 @@ int64_t ur_has_emergency_coast(void) { return emergency_coast != NULL; }
 void *ur_load_emergency_coast(void) { return emergency_coast; }
 void ur_save_emergency_coast(void *work) { emergency_coast = work; }
 void ur_clear_emergency_coast(void) { emergency_coast = NULL; }
-int64_t ur_history_length(void) { return undo_count; }
-void *ur_history_city(int64_t index) { return undo_cities[index]; }
-void ur_update_history(int64_t index, void *next) { undo_cities[index] = next; }
+/* The undo list and then the redo list: an eruption burns buildings in both. */
+static void **history_slot(int64_t index) {
+    return index < undo_count ? &undo_cities[index] : &redo_cities[index - undo_count];
+}
+int64_t ur_history_length(void) { return undo_count + redo_count; }
+void *ur_history_city(int64_t index) { return *history_slot(index); }
+void ur_update_history(int64_t index, void *next) { *history_slot(index) = next; }
 int64_t ur_scene_tick(void) { return mesh_tick; }
 int64_t ur_prior_scene_tick(void) { return prior_mesh_tick; }
 int64_t ur_scene_window_lamps(void) { return window_lamps; }
@@ -97,12 +106,12 @@ static uint32_t snapshot_revision;
 static void reset_details(void);
 static void collect_city(void) {
     enum { CITY_ROOTS = 16 };
-    void *roots[CITY_ROOTS + UNDO_LIMIT] = {
+    void *roots[CITY_ROOTS + 2 * UNDO_LIMIT] = {
         city, motion, day_work, prior_day_city, coast, coast_work, restore_trips, restore_route, emergency_coast,
         details_activity, ocean_field, ocean_city, ocean_work, wave_work, plan_draft, field_work
     };
-    for (unsigned i = 0; i < undo_count; i++) roots[CITY_ROOTS + i] = undo_cities[i];
-    march_wasm_heap_collect(roots, CITY_ROOTS + undo_count);
+    for (unsigned i = 0; i < undo_count + redo_count; i++) roots[CITY_ROOTS + i] = *history_slot(i);
+    march_wasm_heap_collect(roots, CITY_ROOTS + undo_count + redo_count);
 }
 
 __attribute__((export_name("ur_live_bytes")))
@@ -110,14 +119,28 @@ uint32_t ur_live_bytes(void) { return march_wasm_heap_live_bytes(); }
 __attribute__((export_name("ur_wave_samples")))
 uint32_t ur_wave_samples(void) { return wave_samples; }
 
-static void remember_city(void) {
-    if (undo_count < UNDO_LIMIT) undo_count++;
-    for (unsigned i = undo_count - 1; i > 0; i--) {
-        undo_cities[i] = undo_cities[i - 1];
-        undo_clocks[i] = undo_clocks[i - 1];
+static void push_city(void **cities, double *clocks, unsigned *count) {
+    if (*count < UNDO_LIMIT) ++*count;
+    for (unsigned i = *count - 1; i > 0; i--) {
+        cities[i] = cities[i - 1];
+        clocks[i] = clocks[i - 1];
     }
-    undo_cities[0] = city;
-    undo_clocks[0] = street_clock;
+    cities[0] = city;
+    clocks[0] = street_clock;
+}
+static void take_city(void **cities, double *clocks, unsigned *count) {
+    city = cities[0];
+    street_clock = clocks[0];
+    --*count;
+    for (unsigned i = 0; i < *count; i++) {
+        cities[i] = cities[i + 1];
+        clocks[i] = clocks[i + 1];
+    }
+}
+/* Before an edit. */
+static void remember_city(void) {
+    redo_count = 0;
+    push_city(undo_cities, undo_clocks, &undo_count);
 }
 int64_t ur_command(void) { return tool; }
 int64_t ur_parcel(void) { return selected; }
@@ -304,7 +327,7 @@ enum { TOOLBAR_COMMAND = 9, BUILD_COMMAND = 10, LAYER_COMMAND = 11, REFRESH_COMM
        ROAD_SNAP_COMMAND = 22, DETAILS_COMMAND = 23, CITY_NAME_COMMAND = 24,
        CITIZEN_PICK_COMMAND = 31, CITIZEN_INSPECT_COMMAND = 32, UTILITY_INSPECT_COMMAND = 33, UTILITY_ALERTS_COMMAND = 34,
        UTILITY_DETAILS_COMMAND = 35, UTILITY_BADGE_COMMAND = 36, WATER_MAP_COMMAND = 37, WATER_OUTLOOK_COMMAND = 38,
-       LAVA_COMMAND = 39 };
+       LAVA_COMMAND = 39, REPORT_COMMAND = 40 };
 
 EXPORT(ur_sea_storms) int ur_sea_storms(void) { return sea_storms; }
 EXPORT(ur_region_seed) double ur_region_seed(void) { return (double)region_seed; }
@@ -373,8 +396,9 @@ void ur_details_report(int64_t committed, int64_t lot, int64_t map_layer, int64_
 static unsigned details_commits;
 void ur_details_commit(void *next, int64_t undo, void *message) {
     ++details_commits;
-    if (undo < 0) undo_count = 0;
+    if (undo < 0) undo_count = redo_count = 0;
     else if (undo > 0) remember_city();
+    else redo_count = 0; /* a policy change is an edit too: a redo would drop it */
     city = next;
     copy_text(details_message, sizeof details_message, message);
 }
@@ -831,24 +855,57 @@ EXPORT(ur_lava_report) uintptr_t ur_lava_report(int with_plan) {
 EXPORT(ur_lava_seconds) int ur_lava_seconds(void) { return lava_seconds; }
 EXPORT(ur_lava_lots) uintptr_t ur_lava_lots(void) { return (uintptr_t)lava_lots; }
 
+/* Lists for the page: 1 what needs attention (Ur.Attention.items), 2 last month and recent events, 3 the goals of the
+ * flood and pollution scenarios (Ur.ScenarioGoals). [rows, then per row six numbers and three texts]; browser
+ * report.mjs names them. */
+enum { REPORT_ROWS = 24, REPORT_WORDS = 9 };
+static int report_kind;
+static uint32_t report_words[1 + REPORT_ROWS * REPORT_WORDS];
+static char report_text[REPORT_ROWS][3][320];
+int64_t ur_report_kind(void) { return report_kind; }
+void ur_report_row(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, void *title, void *detail, void *note) {
+    uint32_t i = report_words[0];
+    if (i >= REPORT_ROWS) return;
+    void *texts[] = { title, detail, note };
+    const int64_t numbers[] = { a, b, c, d, e, f };
+    uint32_t *row = report_words + 1 + i * REPORT_WORDS;
+    for (int n = 0; n < 6; n++) row[n] = (uint32_t)(int32_t)numbers[n];
+    for (int n = 0; n < 3; n++) {
+        copy_text(report_text[i][n], sizeof report_text[i][n], texts[n]);
+        row[6 + n] = (uint32_t)(uintptr_t)report_text[i][n];
+    }
+    report_words[0] = i + 1;
+}
+EXPORT(ur_report) uintptr_t ur_report(int kind) {
+    report_words[0] = 0;
+    report_kind = kind;
+    if (has_idle_city() && info[0] >= 0 && kind >= 1 && kind <= 3) run_command(REPORT_COMMAND);
+    return (uintptr_t)report_words;
+}
+
 EXPORT(ur_undo_count) unsigned ur_undo_count(void) { return undo_count; }
 EXPORT(ur_undo) int ur_undo(void) {
     if (!has_idle_city() || !undo_count) return 0;
-    city = undo_cities[0];
-    street_clock = undo_clocks[0];
+    push_city(redo_cities, redo_clocks, &redo_count);
+    take_city(undo_cities, undo_clocks, &undo_count);
     details_activity = NULL;
-    undo_count--;
-    for (unsigned i = 0; i < undo_count; i++) {
-        undo_cities[i] = undo_cities[i + 1];
-        undo_clocks[i] = undo_clocks[i + 1];
-    }
+    run_command(RESTORE_COMMAND);
+    return 1;
+}
+EXPORT(ur_redo_count) unsigned ur_redo_count(void) { return redo_count; }
+/* Puts back what ur_undo took away, with the date it had. */
+EXPORT(ur_redo) int ur_redo(void) {
+    if (!has_idle_city() || !redo_count) return 0;
+    push_city(undo_cities, undo_clocks, &undo_count);
+    take_city(redo_cities, redo_clocks, &redo_count);
+    details_activity = NULL;
     run_command(RESTORE_COMMAND);
     return 1;
 }
 
 enum { UR_ABI_VERSION = 1, COMMAND_HEADER_WORDS = 2, PLAN_WORDS = 10 };
 enum { START_CITY = 1, FOUND_HARBOUR, ADVANCE_MONTH, PLAN_BUILD, EDIT_FACILITY, UNDO_EDIT,
-       BEGIN_MONTH, STEP_MONTH, BEGIN_DAY, STEP_DAY, SET_POLICY };
+       BEGIN_MONTH, STEP_MONTH, BEGIN_DAY, STEP_DAY, SET_POLICY, REDO_EDIT };
 static int32_t command_buffer[COMMAND_HEADER_WORDS + PLAN_WORDS + PIN_LIMIT * 2];
 
 EXPORT(ur_abi_version) unsigned ur_abi_version(void) { return UR_ABI_VERSION; }
@@ -909,9 +966,13 @@ EXPORT(ur_apply_command) int ur_apply_command(unsigned words) {
       case PLAN_BUILD: return apply_plan_command(args, length);
       case EDIT_FACILITY: return length == 2 && ur_facility_action(args[0], args[1]);
       case UNDO_EDIT: return length == 0 && ur_undo();
+      case REDO_EDIT: return length == 0 && ur_redo();
       case BEGIN_MONTH: return length == 0 && begin_settlement(SETTLE_MONTH);
       case STEP_MONTH: return length == 0 ? step_settlement(SETTLE_MONTH) : 0;
-      case BEGIN_DAY: return length == 0 && begin_settlement(SETTLE_DAY);
+      case BEGIN_DAY:
+        if (length != 0 || !begin_settlement(SETTLE_DAY)) return 0;
+        redo_count = 0; /* a redo from here would take back the day */
+        return 1;
       case STEP_DAY: return length == 0 ? step_settlement(SETTLE_DAY) : 0;
       case SET_POLICY: return length == 2 && ur_policy(args[0], args[1]);
       default: return 0;
@@ -978,7 +1039,7 @@ void ur_browser_restore_city(void *next, int64_t clock, void *trips, void *route
     restore_route = route;
     restoring_save = 1;
     traffic_time = 0;
-    undo_count = 0;
+    undo_count = redo_count = 0;
     load_ok = 1;
 }
 
@@ -2211,7 +2272,7 @@ static int start_region(void) {
     forget_sea_field();
     city = motion = day_work = coast = coast_work = wave_work = field_work = emergency_coast = restore_trips = restore_route = NULL;
     reset_details();
-    undo_count = wave_samples = 0;
+    undo_count = redo_count = wave_samples = 0;
     restoring_save = load_pending = load_ok = 0;
     emergency_ms = emergency_streets = 0;
     desktop_paused = desktop_speed = 1;

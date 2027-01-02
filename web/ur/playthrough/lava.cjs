@@ -20,23 +20,23 @@ if (!base) throw new Error('Usage: node lava.cjs <site url>');
     const shot = async name => { if (shots) { await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/${name}.png` }); } };
     const text = selector => page.textContent(selector);
     const goal = index => page.evaluate(i => {
-      const item = document.querySelectorAll('#lava-goals li')[i];
+      const item = document.querySelectorAll('#scenario-goals li')[i];
       return { met: item.dataset.met, text: [...item.querySelectorAll('strong, p')].map(part => part.textContent).join(' | ') };
     }, index);
     const reaches = (index, met) => page.waitForFunction(([i, value]) =>
-      document.querySelectorAll('#lava-goals li')[i]?.dataset.met === value, [index, met], { timeout: 180000 });
+      document.querySelectorAll('#scenario-goals li')[i]?.dataset.met === value, [index, met], { timeout: 180000 });
 
     await page.waitForSelector('#game-menu[open]');
     await page.click('#new-city');
     await page.click('[data-scenario="2"]');
-    await page.waitForSelector('#lava-goals:not([hidden])');
+    await page.waitForSelector('#scenario-goals:not([hidden])');
     await page.waitForFunction(() => document.documentElement.dataset.sceneReady === 'true', null, { timeout: 60000 });
-    assert.equal(await text('#lava-goals summary'), 'Eruption in 45 s');
+    assert.equal(await text('#scenario-goals summary'), 'Eruption in 45 s');
     console.log((await goal(0)).text);
     console.log((await goal(1)).text);
     assert.match((await goal(0)).text, /on course for \d homes/);
     assert.equal((await goal(1)).met, '0', 'solar has no backup');
-    assert.match(await text('#lava-goals .goal-paused'), /Paused/);
+    assert.match(await text('#scenario-goals .goal-paused'), /Paused/);
     await shot('lava-start');
 
     // The button frames the ridge with the tool ready. Find the two gold parcels and drag across them.
@@ -79,7 +79,7 @@ if (!base) throw new Error('Usage: node lava.cjs <site url>');
     await page.click('[data-goal-tool="4"]');
     const plant = await onto(11, 32, [640, 400]);
     await page.mouse.click(...plant);
-    await page.waitForFunction(() => /being built/.test(document.querySelectorAll('#lava-goals .goal-status')[1].textContent));
+    await page.waitForFunction(() => /being built/.test(document.querySelectorAll('#scenario-goals .goal-status')[1].textContent));
     console.log((await goal(1)).text);
     await page.keyboard.press('Escape');
 
@@ -89,11 +89,11 @@ if (!base) throw new Error('Usage: node lava.cjs <site url>');
     await shot('lava-phone');
     await page.click('#game-speed [data-speed="4"]');
     await reaches(1, '1');
-    await page.waitForFunction(() => /s left/.test(document.querySelector('#lava-goals summary').textContent), null, { timeout: 300000 });
+    await page.waitForFunction(() => /s left/.test(document.querySelector('#scenario-goals summary').textContent), null, { timeout: 300000 });
     await shot('lava-erupting');
     // Fewer days to settle at 1x, and the lava keeps the same pace at any speed.
     await page.click('#game-speed [data-speed="1"]');
-    await page.waitForFunction(() => document.querySelector('#lava-goals summary').textContent === 'Eruption over', null, { timeout: 600000 });
+    await page.waitForFunction(() => document.querySelector('#scenario-goals summary').textContent === 'Eruption over', null, { timeout: 600000 });
     console.log((await goal(0)).text);
     assert.match((await goal(0)).text, /The town survived the eruption/);
     await shot('lava-over');

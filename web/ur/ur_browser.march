@@ -51,6 +51,8 @@ mod UrBrowser do
     fn send_lava_lot(lot : Int, mark : Int) : Unit = "ur_lava_lot"
     fn send_lava_summary(phase : Int, seconds : Int, standing : Int) : Unit = "ur_lava_summary"
     fn send_lava_goal(met : Int, title : String, status : String, remedy : String) : Unit = "ur_lava_goal"
+    fn report_kind() : Int = "ur_report_kind"
+    fn report_row(a : Int, b : Int, c : Int, d : Int, e : Int, f : Int, title : String, detail : String, note : String) : Unit = "ur_report_row"
     fn load() : Ur.Sim.City = "ur_load"
     fn plan_draft_city() : Ur.Sim.City = "ur_plan_draft_city"
     fn new_region_seed() : Int = "ur_new_region_seed"
@@ -268,11 +270,9 @@ mod UrBrowser do
     let (title, instruction, detail) = if st.startup_step > 0 do
       Ur.Session.starter_guide(st.startup_step, "Let time run so homes and workplaces can finish.")
     else ("", "", "") end
-    let expenses = st.budget.infrastructure + st.budget.operations + Ur.Debt.debt_service(c) +
-      (if c.economy.listing_incentive do Ur.Market.incentive_cost() else 0 end)
     publish_overview(st.startup_step, st.people, st.labor.employed, st.work, CitySim.housing_demand(st),
       CitySim.shop_demand(st), CitySim.jobs_demand(st), title, instruction, detail, st.labor.unemployed,
-      st.budget.revenue - expenses, st.budget.revenue)
+      Ur.Attention.projected_net(c, st), st.budget.revenue)
     let citizens = match saved do
       Some(trips) -> Citizens.restore_with(c, trips, st.routes, st.people, st.job_matches)
       None -> Citizens.refresh_with(c, previous, st.routes, st.people, st.job_matches)
@@ -822,7 +822,34 @@ mod UrBrowser do
       Ur.BrowserBuild.water_map(load(), m.stats, water_tool(), parcel(), overlay_count())
     else if tool == 38 do Ur.BrowserBuild.water_outlook(load())
     else if tool == 39 do publish_lava(load(), load_motion())
-    else () end end end end end end end end end
+    else if tool == 40 do publish_report(load(), load_motion())
+    else () end end end end end end end end end end
+  end
+
+  pfn goal_tool(goal : Ur.ScenarioGoals.Goal, i : Int) : Int do Option.unwrap_or(List.nth_opt(goal.tools, i), 0) end
+  -- Rows for ur_report: see bridge.c.
+  pfn publish_report(c : Ur.Sim.City, m : Motion) : Unit do
+    match report_kind() do
+      1 -> List.each(Ur.Attention.items(c, m.stats, m.utility_alerts), fn item ->
+        report_row(item.level, item.lot, item.layer, item.tool, item.tab, item.size, item.title, item.detail, ""))
+      2 ->
+        match Ur.Attention.people_change(c) do
+          Some(change) -> report_row(0, change.value, change.before, c.month, 0, 0, change.cause, "", "")
+          None -> ()
+        end
+        match Ur.Attention.money_change(c) do
+          Some(change) -> report_row(1, change.value, change.before, c.month, 0, 0, change.cause, "", "")
+          None -> ()
+        end
+        List.each(recent_activity(), fn event -> report_row(2, event.lot, event.month, 0, 0, 0, event.title, "", ""))
+      _ ->
+        if Ur.ScenarioGoals.active(c) do
+          let report = Ur.ScenarioGoals.report(c)
+          report_row(report.scenario, if report.over do 1 else 0 end, report.days, 0, 0, 0, "", "", "")
+          List.each(report.goals, fn goal ->
+            report_row(goal.met, goal.lot, goal_tool(goal, 0), goal_tool(goal, 1), goal_tool(goal, 2), goal_tool(goal, 3), goal.title, goal.status, goal.remedy))
+        else () end
+    end
   end
 
   pfn publish_lava(c : Ur.Sim.City, m : Motion) : Unit do

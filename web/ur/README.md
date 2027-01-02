@@ -27,7 +27,8 @@ Keys, as on the desktop: W A S D or the arrow keys pan and Q and E orbit for as
 long as they are held. With the map focused, Tab cycles the speed (Tab resumes
 at the current speed when paused, and moves focus as usual anywhere but the
 map). `[` and `]` lower and
-raise income tax, `;` and `'` lower and raise the energy price, and Z undoes.
+raise income tax, `;` and `'` lower and raise the energy price, Z undoes,
+Shift+Z or Ctrl+Y redoes, and C opens City news.
 With the map focused, F5 saves a PNG of the 3D view instead of reloading the
 page. Reload from the browser's own controls. Safari limits the frame rate to
 60 fps unless the user raises it in its settings.
@@ -82,6 +83,9 @@ In **Set height**, Shift-click a parcel to copy its height.
 **Undo** or **Z** restores the city and street clock from before the most
 recent building or facility edit. The preview keeps up to 16 edits in the
 current session.
+**Shift+Z** puts an undone edit back, until the next edit or the end of the day.
+`ui-scale.mjs` enlarges the interface with CSS zoom, as far as the window has
+room for, and `sound.mjs` synthesizes the sounds. Both settings stay in this browser.
 **Save city** writes a snapshot in Ur's desktop save format to one of three
 slots in this browser. New saves show the city name, camera view, region seed, treasury,
 city date, and local save time. Choose an occupied slot twice to overwrite it.
@@ -247,6 +251,10 @@ before calling `ur_apply_command(word_count)` synchronously.
 | 6 | Undo |
 | 7 | Begin a month of settlement |
 | 8 | Run the next settlement phase |
+| 9 | Begin a day of settlement |
+| 10 | Run the next phase of the day |
+| 11 | Income tax change, energy price change |
+| 12 | Redo |
 
 The result is zero for an invalid request or an unavailable edit. A valid
 planner request returns one and publishes its quote and commit status through
