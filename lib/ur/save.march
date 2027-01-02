@@ -1046,7 +1046,7 @@ mod Ur.Save do
       Cons(("property_sales", Json.encode_int(v.property_sales)),
       Cons(("business_age", enc_array(v.business_age, S.count() - 1, Nil)),
       Cons(("campus", enc_array(v.campus, S.count() - 1, Nil)),
-      Cons(("census", enc_array(v.census, 16, Nil)),
+      Cons(("census", enc_array(v.census, Ur.Demography.size() - 1, Nil)),
       Cons(("population_history", Json.encode_array(List.map(v.population_history, fn sample -> enc_array(sample, 5, Nil)))),
       Cons(("immigration", Json.encode_int(v.immigration)),
       Cons(("education", enc_array(v.education, 227, Nil)),
@@ -1291,7 +1291,11 @@ mod Ur.Save do
     let? campus = optional_array(j, "campus", S.count())
     let? census = match Json.get(j, "census") do
       None -> Ok(Ur.Demography.empty())
-      Some(raw) -> array(raw, 17, 1000000)
+      -- Saves from before move-ins were spread over the month hold 17 numbers.
+      Some(raw) -> match array(raw, 17, 1000000) do
+        Ok(old) -> Ok(List.fold_left(List.range(0, 17), Ur.Demography.empty(), fn (data, slot) -> NativeArray.set_int(data, slot, S.get(old, slot))))
+        Err(_) -> array(raw, Ur.Demography.size(), 1000000)
+      end
     end
     let? population_history = match Json.get(j, "population_history") do
       None -> Ok(Nil)

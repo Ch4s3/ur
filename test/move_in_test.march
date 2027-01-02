@@ -1,0 +1,25 @@
+-- Newcomers spread over the month: whole households, never more than a month would bring at once.
+mod MoveInTest do
+  needs IO
+  needs IO.Console
+  alias Ur.Demography as D
+  pfn visits(census : NativeIntArr, turn : Int, vacant : Int) : NativeIntArr do
+    if turn > 9 do census else
+      let people = D.visitors(census, 60, 0, 1, vacant, 100, turn, 10)
+      Test.assert_eq_int(people % 4, 0, "newcomers arrive as whole households")
+      visits(D.welcome(census, people), turn + 1, vacant - people)
+    end
+  end
+  fn main() : Unit needs IO do
+    let census = D.seed(100)
+    let at_once = D.advance_market(census, 100, 60, 0, 1, 400, 0, 100)
+    let spread = visits(census, 1, 400)
+    Test.assert_true(D.arrived(spread) > 0 && D.arrived(spread) < at_once.arrived, "most of the month's newcomers arrive before it ends")
+    let closing = D.advance_market(spread, 100, 60, 0, 1, 400 - D.arrived(spread), 0, 100)
+    Test.assert_eq_int(D.arrived(spread) + closing.arrived, at_once.arrived, "a month brings as many newcomers either way")
+    Test.assert_eq_int(D.arrived(closing.census), 0, "the next month starts its own count")
+    Test.assert_eq_int(D.arrived(visits(census, 1, 4)), 4, "free homes limit the newcomers")
+    Test.assert_eq_int(D.visitors(census, 60, 0, 1, 0, 100, 9, 10), 0, "nobody comes to a full town")
+    Authority.must(println("Move-in checks passed"))
+  end
+end

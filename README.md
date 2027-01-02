@@ -729,6 +729,12 @@ loses residents. Some arriving workers come to fill open posts that need a
 secondary or trade qualification, and more of them come to a better-liked
 city. University degrees and specialisms are only earned in the city.
 
+In a founded town, newcomers look for homes every third day and whenever a
+month ends. They come as whole households. The month's total is the same as if
+they all came at once. Founders take the first homes. Employers stop building
+when open jobs, counting those under construction, pass the workforce by 12
+plus a tenth of it, unless a tenth of the workers are unemployed.
+
 Ready parcels wait for investors, who look at each parcel every few turns.
 Income tax, business tax above 10%, energy prices, and a long commute each
 add turns; civic services take one off homes. Inspect a ready parcel to see its

@@ -405,7 +405,7 @@ mod Ur.Sim do
       NoJobs -> "Waiting for more jobs"
       Unaffordable -> "Households cannot afford the rent and commute"
       Unprofitable -> "Expected sales do not cover business costs"
-      NoWorkers -> "Waiting for workers and customers"
+      NoWorkers -> "Too few workers for the jobs open or being built. Zone housing so more people can move in"
       Ready -> "Ready for private development"
     end
   end
@@ -4234,24 +4234,52 @@ mod Ur.Sim do
       NativeArray.set_int(NativeArray.set_int(data, 2, get(data, 2) + trade), 1, get(data, 1) + recruits - trade)
     end
   end
+  -- What makes newcomers hesitate: unemployment, taxes, energy prices and a poor reputation.
+  pfn newcomer_strain(c : City, labor : Labor) : Int do
+    let unemployment = if labor.workforce == 0 do 0 else labor.unemployed * 12 / labor.workforce end
+    unemployment + clamp(c.tax - 17, 0, 8) + clamp(c.energy - 7, 0, 5) * 2 + mood_strain(city_mood(c))
+  end
+  pfn connected_jobs(positions : NativeIntArr) : Int do
+    get(positions, 0) + get(positions, 1) + get(positions, 2) + get(positions, 3) + specialization_total(positions)
+  end
+  pfn arriving_workers(people : Int) : Int do (people * 3 + 2) / 5 end
+  doc "Days between visits by newcomers looking for a home, on a map with a founded town."
+  fn move_in_days() : Int do 3 end
+  pfn move_in_due(c : City) : Bool do
+    c.founding_map && c.calendar_day > 0 && c.calendar_day % move_in_days() == 0 && D.initialized(c.census) && valid(c.harbour)
+  end
+  -- Founders take the first homes, then newcomers take what is left, up to the part of the month's quota that is due.
+  pfn move_in(c : City, labor : Labor, routes : NativeIntArr) : City do
+    let c = if c.founders == 0 do c else settle_founders(c, immigrant_homes(c, routes, 0, Nil)) end
+    let listings = immigrant_homes(c, routes, 0, Nil)
+    let vacant = List.fold_left(listings, 0, fn (total, listing) -> total + listing.free * 4)
+    if vacant == 0 do reconcile_households(c) else
+      let positions = skill_jobs(c, routes, 0, NativeArray.make_int(9, 0))
+      let mood = city_mood(c)
+      let people = D.visitors(c.census, connected_jobs(positions), newcomer_strain(c, labor), c.immigration, vacant, mood_pull(mood),
+        c.calendar_day / move_in_days(), days_per_month() / move_in_days())
+      if people == 0 do reconcile_households(c) else
+        let next = { c with census: D.welcome(c.census, people),
+          education: recruit_skilled(c.education, positions, arriving_workers(people), mood) }
+        reconcile_households(settle_immigrant_homes(next, listings, people))
+      end
+    end
+  end
   fn advance_population(c : City, census : NativeIntArr, labor : Labor, routes : NativeIntArr, departures : Int) : City do
     let homes = sum(c, 0, 0, 0) / 4
     let positions = skill_jobs(c, routes, 0, NativeArray.make_int(9, 0))
-    let connected_jobs = get(positions, 0) + get(positions, 1) + get(positions, 2) + get(positions, 3) + specialization_total(positions)
-    let unemployment = if labor.workforce == 0 do 0 else labor.unemployed * 12 / labor.workforce end
-    let cost_pressure = clamp(c.tax - 17, 0, 8) + clamp(c.energy - 7, 0, 5) * 2
     let mood = city_mood(c)
     let listings = immigrant_homes(c, routes, 0, Nil)
     let vacant = List.fold_left(listings, 0, fn (total, listing) -> total + listing.free * 4)
-    let change = D.advance_market(census, homes, connected_jobs, unemployment + cost_pressure + mood_strain(mood), c.immigration, vacant, departures, mood_pull(mood))
+    let change = D.advance_market(census, homes, connected_jobs(positions), newcomer_strain(c, labor), c.immigration, vacant, departures, mood_pull(mood))
     let sample = NativeArray.set_int(NativeArray.make_int(6, 0), 0, c.month)
     let sample = NativeArray.set_int(NativeArray.set_int(sample, 1, change.births), 2, change.deaths)
-    let sample = NativeArray.set_int(NativeArray.set_int(sample, 3, change.arrived), 4, change.left)
+    let sample = NativeArray.set_int(NativeArray.set_int(sample, 3, change.arrived + D.arrived(census)), 4, change.left)
     let sample = NativeArray.set_int(sample, 5, change.pupils)
     let old_workers = workforce({ c with census: census }, D.total(census))
     let new_workers = workforce({ c with census: change.census }, D.total(change.census))
     let education = lose_qualifications(c.education, old_workers, new_workers, change.workers_lost, 3)
-    let education = recruit_skilled(education, positions, (change.arrived * 3 + 2) / 5, mood)
+    let education = recruit_skilled(education, positions, arriving_workers(change.arrived), mood)
     let specializations = lose_specialists(c.specializations, old_workers, change.workers_lost, 4)
     let next = { c with census: change.census, education: education, specializations: specializations, population_history: Cons(sample, List.take(c.population_history, 23)) }
     settle_immigrant_homes(next, listings, change.arrived)
@@ -8222,7 +8250,7 @@ mod Ur.Sim do
     else if get(c.home_arrivals, i) > 0 do int_to_string(get(c.home_arrivals, i)) ++ " households moved here last month"
     else if occupied_homes(c, i) > 0 do "Occupied"
     else if building_access(c, st.routes, i) < 0 && commute_with(c, st.commutes, i) >= 999 do "No route to jobs"
-    else if home_offer(c, st.routes, st.commutes, st.labor, i) >= 2 do "Affordable now. Households move in when the month ends."
+    else if home_offer(c, st.routes, st.commutes, st.labor, i) >= 2 do (if c.founding_map do "Affordable now. New households look for homes every " ++ int_to_string(move_in_days()) ++ " days." else "Affordable now. Households move in when the month ends." end)
     else if commute_with(c, st.commutes, i) > 32 do "Long commute leaves too little after rent"
     else "Rent and living costs exceed local budgets" end end end end end end end end end
   end
@@ -8859,6 +8887,21 @@ mod Ur.Sim do
       end
     end
   end
+  -- Employers stop coming when the town has nobody to spare for the posts it already offers.
+  -- A tenth of the workforce out of work is enough to bring them anyway.
+  pfn lacks_workers(c : City, pop : Int, work : Int, labor : Labor) : Bool do
+    work >= pop + 24 || (labor.unemployed * 10 <= labor.workforce &&
+      work + coming_jobs(c, 0, 0) >= labor.workforce + 12 + labor.workforce / 10)
+  end
+  -- Jobs in the workplaces now being built.
+  pfn coming_jobs(c : City, i : Int, total : Int) : Int do
+    if i >= count() do total else
+      let zone = get(c.zones, i)
+      let jobs = if get(c.construction, i) == 0 do 0 else if zone == 2 do 12 else if zone == 4 do 8
+        else if zone == 3 && get(c.buildings, i) == 0 do 6 else 0 end end end end
+      coming_jobs(c, i + 1, total + jobs)
+    end
+  end
   pfn blocked(c : City, a : NativeIntArr, commutes : NativeIntArr, civic : NativeIntArr, walk : ParkWalk, i : Int, pop : Int, work : Int, labor : Labor, capacity : UtilityReservation, food_ok : Bool) : Development do
     let zone = get(c.zones, i)
     let founding_home = c.founding_map && c.founders > 0 &&
@@ -8893,7 +8936,7 @@ mod Ur.Sim do
     else if !c.founding_map && dist > 45 && trip > 32 do Remote
     else if (zone == 1 || zone == 3) && work > 0 && trip > commute_limit() do PoorJobAccess
     else if zone == 1 && !founding_home && pop >= work * 2 + 32 do NoJobs
-    else if (zone == 2 || zone == 4 || (zone == 3 && get(c.buildings, i) == 0)) && work >= pop + 24 do NoWorkers
+    else if (zone == 2 || zone == 4 || (zone == 3 && get(c.buildings, i) == 0)) && lacks_workers(c, pop, work, labor) do NoWorkers
     else if !founding_home && (zone == 1 || (zone == 3 && get(c.buildings, i) > 0)) &&
       margin(household_accounts(c, a, commutes, labor, i)) < 0 do Unaffordable
     else if (zone == 2 || zone == 4 || (zone == 3 && get(c.buildings, i) == 0)) &&
@@ -10572,7 +10615,7 @@ mod Ur.Sim do
     let networks = utility_report(c, roads, gen, people)
     -- service history is sampled every few days, though investors now look every day
     let c = if c.calendar_day % utility_sample_days() == 0 do record_service(c, networks) else c end
-    if !c.founding_map || !has_project_sites(c, 0) do c else
+    if !c.founding_map || (!move_in_due(c) && !has_project_sites(c, 0)) do c else
       let work = jobs(c)
       let (reserved_people, _) = construction_demand(c, roads, 0, people, 0)
       let power = power_total(gen)
@@ -10581,6 +10624,7 @@ mod Ur.Sim do
       let operating = operating_city(c, transport.buses)
       let commutes = economic_commutes(operating, transport.traffic, running, transport.buses)
       let period = c.month * days_per_month() + c.calendar_day
+      let c = if move_in_due(c) do move_in(c, transport.hiring.labor, roads) else c end
       develop(c, roads, commutes, civic_access_with(c, roads), park_walk(c), reserve_utilities(c, roads, networks),
         (period * 37) % count(), period, 0, people, work, labor_with_fares(transport.hiring.labor, transport.buses.fares),
         food_room(c, roads, reserved_people, networks, gen), investment_starts(people))

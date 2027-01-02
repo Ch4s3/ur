@@ -1,7 +1,7 @@
 // Zoning on the built game: what a drag takes, what its label says, and what the city reports about growth and jobs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bindCommands, bindSaves, dayProgress, instantiateUr, readString } from './core.mjs';
+import { bindCommands, bindSaves, dayProgress, instantiateUr, readOverview, readString } from './core.mjs';
 import { readInspector } from './inspector.mjs';
 import { readAttention } from './report.mjs';
 import { isZoneTool, zoneLabel } from './zone-tools.mjs';
@@ -79,15 +79,22 @@ assert.match(shortage, /^The sun is down/, 'more solar arrays do not help at nig
 const { buildings, zones } = city();
 const home = buildings.findIndex((floors, lot) => floors > 0 && zones[lot] === 1);
 assert.ok(home >= 0 && inspect(home).Growth, 'a finished building says when it can grow');
-assert.equal(inspect(home)['Homes occupied'], '0 / 4', 'nobody moves in before the month ends');
-assert.match(inspect(home).Tenants, /Households move in when the month ends/);
-const jobs = readAttention(core).find(item => /no worker$/.test(item.title));
-assert.match(jobs.detail, /home buildings? stands? empty/);
+// Founders and newcomers fill homes through the month, and employers stop at the workers there are.
+const early = readOverview(core);
+assert.ok(early.residents > 32, `newcomers arrive before the month ends: ${early.residents}`);
+assert.match(inspect(home)['Homes occupied'], /^[1-4] \/ 4$/);
+assert.ok(early.jobs - early.employed <= 24, `jobs wait for workers: ${early.employed} of ${early.jobs} filled`);
+const saves = bindSaves(core), bytes = saves.save({ cx: 0, cz: 0, zoom: 44, yaw: 0 });
+const arrived = city().census[17];
+assert.ok(arrived > 0 && arrived % 4 === 0, 'the month counts its newcomers in whole households');
+assert.ok(saves.load(bytes));
+assert.equal(city().census[17], arrived, 'a save keeps the count');
 
 // Changing the zone under a building is allowed, and says who it moves out.
 days(12);
 const lived = city().buildings.findIndex((floors, lot) => floors > 0 && zones[lot] === 1 && !inspect(lot)['Homes occupied'].startsWith('0'));
 assert.ok(lived >= 0, 'households arrived');
+assert.ok(city().population_history[0][3] >= arrived, 'the monthly record includes those who came during the month');
 assert.match(label(3, lived, lived), /moves out \d household/);
 const height = order(5, lived);
 assert.equal(height.explanation, 'Height limit set to 1 storey.');
